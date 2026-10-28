@@ -1,0 +1,23 @@
+[
+  {
+    "id": "period_night",
+    "name": "夜间深度休息",
+    "start": "23:30",
+    "end": "08:00",
+    "enabled": true
+  },
+  {
+    "id": "period_noon",
+    "name": "午间休息",
+    "start": "12:30",
+    "end": "13:30",
+    "enabled": false
+  },
+  {
+    "id": "period_1730_1900",
+    "name": "傍晚休息",
+    "start": "17:30",
+    "end": "19:00",
+    "enabled": true
+  }
+]

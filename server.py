@@ -1,0 +1,558 @@
+"""
+Twitter AI 运营控制台后端服务 (FastAPI)
+--------------------------------------
+提供 RESTful API 与实时日志 SSE 推流服务，驱动前端可视化 Dashboard。
+"""
+
+import os
+import sys
+import json
+import time
+import re
+import queue
+import asyncio
+import subprocess
+from datetime import datetime
+from typing import Dict, Any, Optional
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+import config
+import llm_client
+from bot_service import bot_service
+
+app = FastAPI(title="Twitter AI Operator Dashboard")
+
+STATIC_DIR = os.path.join(config.BASE_DIR, "static")
+if not os.path.exists(STATIC_DIR):
+    STATIC_DIR = os.path.join(getattr(config, "RESOURCE_DIR", config.BASE_DIR), "static")
+os.makedirs(STATIC_DIR, exist_ok=True)
+
+# 数据模型定义
+class TargetModel(BaseModel):
+    username: str
+    name: str = ""
+    category: str = "泛流量"
+    priority: str = "medium"
+
+class TestGenerateRequest(BaseModel):
+    tweet_text: str
+
+class CookieLoginRequest(BaseModel):
+    cookie_str: str
+
+class TestLLMRequest(BaseModel):
+    llm_provider: str = "openai_compatible"
+    llm_api_key: str = ""
+    llm_base_url: str = ""
+    llm_model: str = ""
+
+class KeywordRequest(BaseModel):
+    keyword: str
+
+class RestPeriodRequest(BaseModel):
+    id: Optional[str] = ""
+    name: Optional[str] = "休息时段"
+    start: str
+    end: str
+    enabled: Optional[bool] = True
+
+class ConfigUpdateRequest(BaseModel):
+    llm_provider: str
+    llm_api_key: str
+    llm_base_url: str
+    llm_model: str
+    daily_limit: int
+    min_delay: int
+    max_delay: int
+    comment_mode: str = "mixed"
+    use_cdp: bool = False
+    cdp_url: str = "http://127.0.0.1:9222"
+    headless: bool = False
+    close_to_tray: bool = True
+    max_comment_length: int = 25
+
+def parse_twitter_cookies(text: str) -> dict:
+    text = text.strip()
+    if not text:
+        return {}
+    if ";" not in text and "=" not in text and len(text) >= 20:
+        return {"auth_token": text}
+    res = {}
+    for item in text.split(";"):
+        if "=" in item:
+            k, v = item.strip().split("=", 1)
+            k_clean = k.strip()
+            if k_clean in ["auth_token", "ct0"]:
+                res[k_clean] = v.strip()
+    return res
+
+def update_env_variable(key: str, value: str):
+    env_path = os.path.join(config.BASE_DIR, ".env")
+    lines = []
+    if os.path.exists(env_path):
+        with open(env_path, "r", encoding="utf-8") as f:
+            lines = f.readlines()
+    
+    found = False
+    new_lines = []
+    for line in lines:
+        if line.strip().startswith(f"{key}="):
+            new_lines.append(f"{key}={value}\n")
+            found = True
+        else:
+            new_lines.append(line)
+    if not found:
+        new_lines.append(f"{key}={value}\n")
+    with open(env_path, "w", encoding="utf-8") as f:
+        f.writelines(new_lines)
+
+
+@app.get("/api/status")
+def get_status():
+    history = bot_service.get_history()
+    targets = []
+    if os.path.exists(config.TARGETS_FILE):
+        with open(config.TARGETS_FILE, "r", encoding="utf-8") as f:
+            targets = json.load(f)
+
+    today = datetime.now().strftime("%Y-%m-%d")
+    today_count = history.get("daily_stats", {}).get(today, 0)
+    total_count = len(history.get("replied_ids", {}))
+
+    has_token = bool(config.TWITTER_AUTH_TOKEN)
+    token_preview = (config.TWITTER_AUTH_TOKEN[:6] + "..." + config.TWITTER_AUTH_TOKEN[-4:]) if has_token else ""
+
+    return {
+        "is_running": bot_service.is_running,
+        "current_action": bot_service.current_action,
+        "today_count": today_count,
+        "daily_limit": config.DAILY_LIMIT,
+        "total_history": total_count,
+        "targets_count": len(targets),
+        "min_delay": config.MIN_DELAY_SECONDS,
+        "max_delay": config.MAX_DELAY_SECONDS,
+        "comment_mode": getattr(config, "COMMENT_MODE", "mixed"),
+        "has_auth_token": has_token,
+        "token_preview": token_preview,
+        "use_cdp": getattr(config, "USE_CDP", False),
+        "active_rest_period": bot_service.get_active_rest_period(),
+        "is_resting": bool(bot_service.get_active_rest_period())
+    }
+
+@app.post("/api/twitter/cookie")
+def save_twitter_cookie(req: CookieLoginRequest):
+    cookies = parse_twitter_cookies(req.cookie_str)
+    if "auth_token" not in cookies:
+        raise HTTPException(status_code=400, detail="未解析到有效 auth_token！请直接粘贴 auth_token 字符串或包含 auth_token 的整串 Cookie")
+    
+    config.TWITTER_AUTH_TOKEN = cookies["auth_token"]
+    update_env_variable("TWITTER_AUTH_TOKEN", config.TWITTER_AUTH_TOKEN)
+    
+    if "ct0" in cookies:
+        config.TWITTER_CT0 = cookies["ct0"]
+        update_env_variable("TWITTER_CT0", config.TWITTER_CT0)
+
+    bot_service.log("Twitter auth_token 凭证已成功保存生效！无需新建或弹窗任何浏览器。", "success")
+    return {
+        "status": "success",
+        "preview": config.TWITTER_AUTH_TOKEN[:6] + "..." + config.TWITTER_AUTH_TOKEN[-4:],
+        "has_ct0": "ct0" in cookies
+    }
+
+@app.post("/api/bot/start")
+def start_bot():
+    if bot_service.is_running:
+        return {"status": "already_running"}
+    success = bot_service.start()
+    return {"status": "started" if success else "failed"}
+
+@app.post("/api/bot/stop")
+def stop_bot():
+    if not bot_service.is_running:
+        return {"status": "not_running"}
+    bot_service.stop()
+    return {"status": "stopping"}
+
+@app.post("/api/twitter/login")
+def trigger_login():
+    """在后台独立进程中启动登录辅助工具，弹开 Chrome"""
+    # 如果 bot 正在运行，先停止以释放 profile 锁
+    if bot_service.is_running:
+        bot_service.stop()
+        import time
+        time.sleep(2)
+
+    try:
+        if getattr(sys, 'frozen', False):
+            args = [sys.executable, "--login"]
+        else:
+            args = [sys.executable, os.path.join(config.BASE_DIR, "run_gui.py"), "--login"]
+
+        creationflags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        subprocess.Popen(args, creationflags=creationflags)
+        bot_service.log("已弹出 Chrome 浏览器登录窗口，登录推特后直接关闭该网页即可", "info")
+        return {"status": "launched"}
+    except Exception as e:
+        bot_service.log(f"启动登录窗口失败: {e}", "error")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/targets")
+def get_targets():
+    if os.path.exists(config.TARGETS_FILE):
+        with open(config.TARGETS_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return []
+
+@app.post("/api/targets")
+def add_target(target: TargetModel):
+    targets = []
+    if os.path.exists(config.TARGETS_FILE):
+        with open(config.TARGETS_FILE, "r", encoding="utf-8") as f:
+            targets = json.load(f)
+
+    clean_username = target.username.lstrip("@").strip()
+    # 检查是否已存在
+    for t in targets:
+        if t.get("username").lower() == clean_username.lower():
+            raise HTTPException(status_code=400, detail="该账号已在列表中")
+
+    new_entry = {
+        "username": clean_username,
+        "name": target.name or clean_username,
+        "category": target.category or "泛流量",
+        "priority": target.priority or "medium"
+    }
+    targets.append(new_entry)
+
+    with open(config.TARGETS_FILE, "w", encoding="utf-8") as f:
+        json.dump(targets, f, ensure_ascii=False, indent=2)
+
+    bot_service.log(f"已将 @{clean_username} 添加到监控清单", "success")
+    return {"status": "success", "targets": targets}
+
+@app.delete("/api/targets/{username}")
+def delete_target(username: str):
+    targets = []
+    if os.path.exists(config.TARGETS_FILE):
+        with open(config.TARGETS_FILE, "r", encoding="utf-8") as f:
+            targets = json.load(f)
+
+    clean_username = username.lstrip("@").strip().lower()
+    filtered = [t for t in targets if t.get("username").lower() != clean_username]
+
+    with open(config.TARGETS_FILE, "w", encoding="utf-8") as f:
+        json.dump(filtered, f, ensure_ascii=False, indent=2)
+
+    bot_service.log(f"已将 @{username} 移出监控清单", "info")
+    return {"status": "success", "targets": filtered}
+
+@app.get("/api/blocked-keywords")
+def get_blocked_keywords():
+    if os.path.exists(config.BLOCKED_KEYWORDS_FILE):
+        try:
+            with open(config.BLOCKED_KEYWORDS_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return getattr(config, "DEFAULT_BLOCKED_KEYWORDS", [])
+
+@app.post("/api/blocked-keywords")
+def add_blocked_keywords(req: KeywordRequest):
+    current = get_blocked_keywords()
+    raw = req.keyword.strip()
+    if not raw:
+        raise HTTPException(status_code=400, detail="关键词不能为空")
+    split_words = [w.strip() for w in re.split(r"[,，、\s\n]+", raw) if w.strip()]
+    added_count = 0
+    for w in split_words:
+        if w not in current:
+            current.append(w)
+            added_count += 1
+    
+    with open(config.BLOCKED_KEYWORDS_FILE, "w", encoding="utf-8") as f:
+        json.dump(current, f, ensure_ascii=False, indent=2)
+
+    bot_service.log(f"已添加 {added_count} 个屏蔽词到过滤库", "success")
+    return {"status": "success", "keywords": current}
+
+@app.delete("/api/blocked-keywords/{keyword}")
+def delete_blocked_keyword(keyword: str):
+    current = get_blocked_keywords()
+    keyword = keyword.strip()
+    filtered = [w for w in current if w != keyword]
+    with open(config.BLOCKED_KEYWORDS_FILE, "w", encoding="utf-8") as f:
+        json.dump(filtered, f, ensure_ascii=False, indent=2)
+
+    bot_service.log(f"已移出屏蔽词: {keyword}", "info")
+    return {"status": "success", "keywords": filtered}
+
+@app.post("/api/blocked-keywords/reset")
+def reset_blocked_keywords():
+    defaults = getattr(config, "DEFAULT_BLOCKED_KEYWORDS", [])
+    with open(config.BLOCKED_KEYWORDS_FILE, "w", encoding="utf-8") as f:
+        json.dump(defaults, f, ensure_ascii=False, indent=2)
+    bot_service.log("已恢复系统推荐的默认屏蔽过滤词库", "info")
+    return {"status": "success", "keywords": defaults}
+
+@app.get("/api/rest-periods")
+def get_rest_periods():
+    return bot_service.get_rest_periods()
+
+@app.post("/api/rest-periods")
+def save_rest_period(req: RestPeriodRequest):
+    try:
+        periods = bot_service.get_rest_periods()
+        start = (req.start or "").strip()
+        end = (req.end or "").strip()
+        if not start or not end:
+            raise HTTPException(status_code=400, detail="开始时间和结束时间均不能为空")
+
+        req_id = (req.id or "").strip()
+        period_id = req_id if req_id else f"period_{int(time.time()*1000)}"
+        name = (req.name or "").strip() or "休息时段"
+        is_enabled = True if req.enabled is None else bool(req.enabled)
+
+        found = False
+        new_periods = []
+        for p in periods:
+            if p.get("id") == period_id:
+                new_periods.append({
+                    "id": period_id,
+                    "name": name,
+                    "start": start,
+                    "end": end,
+                    "enabled": is_enabled
+                })
+                found = True
+            else:
+                new_periods.append(p)
+        if not found:
+            new_periods.append({
+                "id": period_id,
+                "name": name,
+                "start": start,
+                "end": end,
+                "enabled": is_enabled
+            })
+
+        with open(config.REST_PERIODS_FILE, "w", encoding="utf-8") as f:
+            json.dump(new_periods, f, ensure_ascii=False, indent=2)
+
+        bot_service.log(f"已保存休息时间段【{name} ({start} ~ {end})】", "success")
+        return {"status": "success", "periods": new_periods}
+    except HTTPException:
+        raise
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"保存休息时段失败: {str(e)}")
+
+@app.put("/api/rest-periods/{period_id}/toggle")
+def toggle_rest_period(period_id: str):
+    periods = bot_service.get_rest_periods()
+    toggled_name = ""
+    new_state = False
+    for p in periods:
+        if p.get("id") == period_id:
+            p["enabled"] = not p.get("enabled", True)
+            toggled_name = p.get("name", "休息时段")
+            new_state = p["enabled"]
+            break
+
+    with open(config.REST_PERIODS_FILE, "w", encoding="utf-8") as f:
+        json.dump(periods, f, ensure_ascii=False, indent=2)
+
+    state_desc = "已开启" if new_state else "已停用"
+    bot_service.log(f"休息时段【{toggled_name}】{state_desc}", "info")
+    return {"status": "success", "periods": periods}
+
+@app.delete("/api/rest-periods/{period_id}")
+def delete_rest_period(period_id: str):
+    periods = bot_service.get_rest_periods()
+    del_name = ""
+    filtered = []
+    for p in periods:
+        if p.get("id") == period_id:
+            del_name = p.get("name", "休息时段")
+        else:
+            filtered.append(p)
+
+    with open(config.REST_PERIODS_FILE, "w", encoding="utf-8") as f:
+        json.dump(filtered, f, ensure_ascii=False, indent=2)
+
+    bot_service.log(f"已删除休息时段【{del_name}】", "info")
+    return {"status": "success", "periods": filtered}
+
+@app.post("/api/rest-periods/reset")
+def reset_rest_periods():
+    defaults = getattr(config, "DEFAULT_REST_PERIODS", [])
+    with open(config.REST_PERIODS_FILE, "w", encoding="utf-8") as f:
+        json.dump(defaults, f, ensure_ascii=False, indent=2)
+    bot_service.log("已恢复系统默认推荐的休息作息时段", "info")
+    return {"status": "success", "periods": defaults}
+
+@app.get("/api/history")
+def get_history():
+    history = bot_service.get_history()
+    replied_ids = history.get("replied_ids", {})
+    # 转换为数组，倒序返回全部已发布记录
+    items = []
+    for tweet_id, data in replied_ids.items():
+        items.append({
+            "tweet_id": tweet_id,
+            "author": data.get("author", "未知"),
+            "tweet_text": data.get("tweet_text", ""),
+            "reply_text": data.get("reply_text", ""),
+            "timestamp": data.get("timestamp", "")
+        })
+    items.sort(key=lambda x: x["timestamp"], reverse=True)
+    return items
+
+@app.post("/api/test-generate")
+def test_generate(req: TestGenerateRequest):
+    if not req.tweet_text.strip():
+        raise HTTPException(status_code=400, detail="推文内容不能为空")
+    max_len = getattr(config, "MAX_COMMENT_LENGTH", 25)
+    hit_kw = bot_service.find_blocked_keyword(req.tweet_text)
+    reply = llm_client.generate_reply(req.tweet_text, max_chars=max_len)
+    return {
+        "reply": reply,
+        "length": len(reply),
+        "is_valid": len(reply) <= max_len,
+        "max_length": max_len,
+        "blocked_keyword": hit_kw
+    }
+
+@app.get("/api/config")
+def get_config():
+    # 隐藏 API Key 部分字符
+    key_display = config.LLM_API_KEY
+    if key_display and len(key_display) > 8:
+        key_display = key_display[:4] + "*" * (len(key_display) - 8) + key_display[-4:]
+
+    return {
+        "llm_provider": config.LLM_PROVIDER,
+        "llm_api_key": key_display,
+        "llm_base_url": config.LLM_BASE_URL,
+        "llm_model": config.LLM_MODEL,
+        "daily_limit": config.DAILY_LIMIT,
+        "min_delay": config.MIN_DELAY_SECONDS,
+        "max_delay": config.MAX_DELAY_SECONDS,
+        "comment_mode": getattr(config, "COMMENT_MODE", "mixed"),
+        "use_cdp": getattr(config, "USE_CDP", False),
+        "cdp_url": getattr(config, "CDP_URL", "http://127.0.0.1:9222"),
+        "has_auth_token": bool(getattr(config, "TWITTER_AUTH_TOKEN", "")),
+        "auth_token_preview": (config.TWITTER_AUTH_TOKEN[:6] + "..." + config.TWITTER_AUTH_TOKEN[-4:]) if getattr(config, "TWITTER_AUTH_TOKEN", "") else "",
+        "headless": config.HEADLESS,
+        "close_to_tray": getattr(config, "CLOSE_TO_TRAY", True),
+        "max_comment_length": getattr(config, "MAX_COMMENT_LENGTH", 25)
+    }
+
+@app.post("/api/config")
+def update_config(req: ConfigUpdateRequest):
+    env_path = os.path.join(config.BASE_DIR, ".env")
+    lines = []
+    if os.path.exists(env_path):
+        with open(env_path, "r", encoding="utf-8") as f:
+            lines = f.readlines()
+
+    # 如果传入的不是星号占位符，更新 key
+    new_key = req.llm_api_key
+    if "*" in new_key:
+        new_key = config.LLM_API_KEY # 维持原值
+
+    new_env_content = f"""# Auto-generated by UI Dashboard
+LLM_PROVIDER={req.llm_provider}
+LLM_API_KEY={new_key}
+LLM_BASE_URL={req.llm_base_url}
+LLM_MODEL={req.llm_model}
+DAILY_LIMIT={req.daily_limit}
+MAX_COMMENT_LENGTH={req.max_comment_length}
+MIN_DELAY_SECONDS={req.min_delay}
+MAX_DELAY_SECONDS={req.max_delay}
+COMMENT_MODE={req.comment_mode}
+USE_CDP={str(req.use_cdp).lower()}
+CDP_URL={req.cdp_url}
+TWITTER_AUTH_TOKEN={getattr(config, "TWITTER_AUTH_TOKEN", "")}
+TWITTER_CT0={getattr(config, "TWITTER_CT0", "")}
+BROWSER_CHANNEL={config.BROWSER_CHANNEL}
+HEADLESS={str(req.headless).lower()}
+CLOSE_TO_TRAY={str(req.close_to_tray).lower()}
+"""
+    with open(env_path, "w", encoding="utf-8") as f:
+        f.write(new_env_content)
+
+    # 动态热更新当前内存配置
+    config.LLM_PROVIDER = req.llm_provider
+    config.LLM_API_KEY = new_key
+    config.LLM_BASE_URL = req.llm_base_url
+    config.LLM_MODEL = req.llm_model
+    config.DAILY_LIMIT = req.daily_limit
+    config.MAX_COMMENT_LENGTH = req.max_comment_length
+    config.MIN_DELAY_SECONDS = req.min_delay
+    config.MAX_DELAY_SECONDS = req.max_delay
+    config.COMMENT_MODE = req.comment_mode
+    config.USE_CDP = req.use_cdp
+    config.CDP_URL = req.cdp_url
+    config.HEADLESS = req.headless
+    config.CLOSE_TO_TRAY = req.close_to_tray
+    config.CDP_URL = req.cdp_url
+    config.HEADLESS = req.headless
+    config.CLOSE_TO_TRAY = req.close_to_tray
+
+    bot_service.log("系统运行参数已更新并保存至 .env", "success")
+    return {"status": "success"}
+
+@app.post("/api/config/test-llm")
+def test_llm_api(req: TestLLMRequest):
+    # 如果传入星号占位符，还原为系统当前存储的真实密钥
+    key = req.llm_api_key.strip()
+    if "*" in key:
+        key = config.LLM_API_KEY
+    
+    return llm_client.test_llm_connection(
+        provider=req.llm_provider,
+        api_key=key,
+        base_url=req.llm_base_url,
+        model=req.llm_model
+    )
+
+@app.get("/api/logs")
+def get_logs():
+    return list(bot_service.logs)
+
+@app.get("/api/logs/stream")
+async def stream_logs(request: Request):
+    """Server-Sent Events 实时推送日志"""
+    q = queue.Queue()
+    bot_service.log_subscribers.append(q)
+
+    async def event_generator():
+        try:
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    entry = q.get_nowait()
+                    data = json.dumps(entry, ensure_ascii=False)
+                    yield f"data: {data}\n\n"
+                except queue.Empty:
+                    await asyncio.sleep(0.5)
+        finally:
+            if q in bot_service.log_subscribers:
+                bot_service.log_subscribers.remove(q)
+
+    return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+# 挂载前端页面
+@app.get("/", response_class=HTMLResponse)
+def index():
+    html_file = os.path.join(STATIC_DIR, "index.html")
+    if os.path.exists(html_file):
+        with open(html_file, "r", encoding="utf-8") as f:
+            return f.read()
+    return "<h1>可视化前端 index.html 正在生成...</h1>"

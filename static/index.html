@@ -1,0 +1,1189 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Twitter (X) AI 自动化运营工作台</title>
+  <link rel="icon" type="image/png" href="/static/favicon.png">
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Vue 3 CDN -->
+  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+  <!-- Lucide Icons CDN -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background-color: #0b0e14;
+      color: #e2e8f0;
+    }
+    .font-mono {
+      font-family: 'JetBrains Mono', monospace;
+    }
+    /* 自定义滚动条 */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #11151f;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #252d3d;
+      border-radius: 3px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #3b82f6;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+  <div id="app" class="flex-1 flex flex-col">
+    <!-- 顶部导航栏 -->
+    <header class="bg-[#111622] border-b border-[#1f293d] px-6 py-4 flex items-center justify-between sticky top-0 z-50">
+      <div class="flex items-center space-x-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-sky-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-sky-500/20">
+          <svg class="w-5 h-5 text-white" fill="currentColor" viewBox="0 0 24 24">
+            <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-lg font-bold text-white tracking-wide flex items-center gap-2">
+            Twitter AI 自动化运营中枢
+            <span class="text-xs px-2 py-0.5 rounded-full font-medium"
+                  :class="status.is_running ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'bg-slate-700/50 text-slate-400 border border-slate-600/30'">
+              {{ status.is_running ? '● 正在运行' : '○ 已停止' }}
+            </span>
+            <span class="text-xs px-2 py-0.5 rounded-full font-medium bg-sky-500/20 text-sky-300 border border-sky-500/30">
+              {{ status.comment_mode === 'foryou' ? '🔥 个人时间线模式' : (status.comment_mode === 'targets' ? '🎯 仅监控指定博主' : '⚡ 监控博主优先 + 个人时间线日常回复') }}
+            </span>
+            <span v-if="status.is_resting" class="text-xs px-2 py-0.5 rounded-full font-medium bg-purple-500/25 text-purple-300 border border-purple-500/40 animate-pulse">
+              💤 休息中 ({{ status.active_rest_period ? status.active_rest_period.name : '休眠中' }})
+            </span>
+          </h1>
+          <p class="text-xs text-slate-400">每日定制上限短评 · ≤ {{ settings.max_comment_length || 25 }} 字精准网感 · 拟人防封调度</p>
+        </div>
+      </div>
+
+      <!-- 核心快捷操作区 -->
+      <div class="flex items-center space-x-3">
+        <button @click="showLoginModal = true"
+                class="flex items-center space-x-2 px-3.5 py-2 text-xs font-medium rounded-lg bg-[#1a2233] hover:bg-[#253047] text-slate-200 border border-[#2c3954] transition shadow-sm">
+          <span>🔑 登录 Twitter (X)</span>
+          <span v-if="status.has_auth_token" class="inline-flex items-center px-1.5 py-0.2 text-[10px] bg-emerald-500/20 text-emerald-400 rounded-full border border-emerald-500/30">已配置</span>
+          <span v-else class="inline-flex items-center px-1.5 py-0.2 text-[10px] bg-amber-500/20 text-amber-400 rounded-full border border-amber-500/30">未配置</span>
+        </button>
+
+        <button v-if="!status.is_running" @click="startBot"
+                class="flex items-center space-x-2 px-4 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-600/20 transition">
+          <span>▶ 启动自动运营</span>
+        </button>
+
+        <button v-else @click="stopBot"
+                class="flex items-center space-x-2 px-4 py-2 text-xs font-semibold rounded-lg bg-rose-600 hover:bg-rose-500 text-white shadow-lg shadow-rose-600/20 transition animate-pulse">
+          <span>⏹ 停止任务</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- 主体内容 -->
+    <main class="flex-1 max-w-7xl w-full mx-auto p-6 space-y-6">
+      
+      <!-- 核心指标卡片 -->
+      <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <!-- 卡片 1: 今日完成进度 -->
+        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 shadow-sm">
+          <div class="flex items-center justify-between text-xs text-slate-400 mb-2">
+            <span>今日评论进度</span>
+            <span class="text-sky-400 font-semibold">{{ Math.round((status.today_count / (status.daily_limit || 200)) * 100) }}%</span>
+          </div>
+          <div class="text-2xl font-bold text-white flex items-baseline gap-2">
+            <span>{{ status.today_count }}</span>
+            <span class="text-sm text-slate-500 font-normal">/ {{ status.daily_limit }} 条</span>
+          </div>
+          <!-- 进度条 -->
+          <div class="w-full bg-[#1e2738] h-2 rounded-full mt-3 overflow-hidden">
+            <div class="bg-gradient-to-r from-sky-500 to-emerald-400 h-2 rounded-full transition-all duration-500"
+                 :style="{ width: Math.min(100, Math.round((status.today_count / (status.daily_limit || 200)) * 100)) + '%' }"></div>
+          </div>
+        </div>
+
+        <!-- 卡片 2: 当前工作状态 -->
+        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 shadow-sm">
+          <div class="text-xs text-slate-400 mb-2">当前动作状态</div>
+          <div class="text-sm font-semibold text-sky-400 truncate mt-1">
+            {{ status.current_action }}
+          </div>
+          <div class="text-xs text-slate-500 mt-3 flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full" :class="status.is_running ? 'bg-emerald-400 animate-ping' : 'bg-slate-600'"></span>
+            <span>{{ status.is_running ? '自动寻源中...' : '等待操作指令' }}</span>
+          </div>
+        </div>
+
+        <!-- 卡片 3: 监控账号池 -->
+        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 shadow-sm">
+          <div class="text-xs text-slate-400 mb-2">监控顶流池</div>
+          <div class="text-2xl font-bold text-white flex items-baseline gap-2">
+            <span>{{ status.targets_count }}</span>
+            <span class="text-sm text-slate-500 font-normal">位博主</span>
+          </div>
+          <div class="text-xs text-slate-500 mt-3">包含科技、梗图、社会热点</div>
+        </div>
+
+        <!-- 卡片 4: 累计发送历史 -->
+        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 shadow-sm">
+          <div class="text-xs text-slate-400 mb-2">累计成功评论</div>
+          <div class="text-2xl font-bold text-white flex items-baseline gap-2">
+            <span>{{ status.total_history }}</span>
+            <span class="text-sm text-slate-500 font-normal">次</span>
+          </div>
+          <div class="text-xs text-slate-500 mt-3">安全间隔 {{ status.min_delay }}~{{ status.max_delay }} 秒</div>
+        </div>
+      </div>
+
+      <!-- 标签页导航 -->
+      <div class="flex items-center space-x-1 border-b border-[#1f293d] pb-2">
+        <button v-for="tab in tabs" :key="tab.id"
+                @click="activeTab = tab.id"
+                class="px-4 py-2 text-xs font-semibold rounded-lg transition flex items-center space-x-2"
+                :class="activeTab === tab.id ? 'bg-[#1e2738] text-sky-400 shadow' : 'text-slate-400 hover:text-slate-200 hover:bg-[#151b29]'">
+          <span>{{ tab.icon }}</span>
+          <span>{{ tab.name }}</span>
+        </button>
+      </div>
+
+      <!-- Tab 1: 实时运行控制台 (Live Logs) -->
+      <div v-show="activeTab === 'console'" class="space-y-4">
+        <div class="bg-[#0e121a] border border-[#1f293d] rounded-2xl p-4 shadow-inner">
+          <div class="flex items-center justify-between pb-3 border-b border-[#1f293d] mb-3">
+            <div class="flex items-center space-x-2">
+              <span class="w-3 h-3 rounded-full bg-rose-500 inline-block"></span>
+              <span class="w-3 h-3 rounded-full bg-amber-500 inline-block"></span>
+              <span class="w-3 h-3 rounded-full bg-emerald-500 inline-block"></span>
+              <span class="text-xs font-mono text-slate-400 ml-2">Console Live Logs Stream</span>
+            </div>
+            <button @click="clearLogs" class="text-xs text-slate-500 hover:text-slate-300">清空日志</button>
+          </div>
+
+          <!-- 终端日志输出框 -->
+          <div ref="logContainer" class="h-96 overflow-y-auto font-mono text-xs space-y-1.5 pr-2">
+            <div v-if="logs.length === 0" class="text-slate-600 py-10 text-center">
+              暂无日志输出，启动运营任务后此处将实时推流...
+            </div>
+            <div v-for="(log, idx) in logs" :key="idx" class="leading-relaxed flex items-start space-x-2">
+              <span class="text-slate-500 shrink-0">[{{ log.time }}]</span>
+              <span v-if="log.level === 'success'" class="text-emerald-400 font-semibold shrink-0">[成功]</span>
+              <span v-else-if="log.level === 'error'" class="text-rose-400 font-semibold shrink-0">[错误]</span>
+              <span v-else-if="log.level === 'warning'" class="text-amber-400 font-semibold shrink-0">[警告]</span>
+              <span v-else-if="log.level === 'ai'" class="text-sky-300 font-bold shrink-0">[AI回复]</span>
+              <span v-else class="text-blue-400 shrink-0">[信息]</span>
+              <span :class="{
+                'text-emerald-300': log.level === 'success',
+                'text-rose-300': log.level === 'error',
+                'text-amber-300': log.level === 'warning',
+                'text-sky-200': log.level === 'ai',
+                'text-slate-300': log.level === 'info'
+              }">{{ log.message }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 2: 监控账号池管理 -->
+      <div v-show="activeTab === 'targets'" class="space-y-4">
+        <!-- 添加目标表单 -->
+        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5">
+          <h3 class="text-sm font-bold text-white mb-3">➕ 添加监控博主</h3>
+          <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+            <div>
+              <label class="text-xs text-slate-400 block mb-1">账号 Handle (无需带@)</label>
+              <input v-model="newTarget.username" placeholder="username"
+                     class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
+            </div>
+            <div>
+              <label class="text-xs text-slate-400 block mb-1">备注名称</label>
+              <input v-model="newTarget.name" placeholder="博主名称/备注"
+                     class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
+            </div>
+            <div>
+              <label class="text-xs text-slate-400 block mb-1">内容分类</label>
+              <input v-model="newTarget.category" placeholder="科技/梗图/社会热点"
+                     class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
+            </div>
+            <div class="flex items-end">
+              <button @click="addTarget"
+                      class="w-full bg-sky-600 hover:bg-sky-500 text-white font-semibold text-xs py-2 rounded-lg transition shadow">
+                添加至监控清单
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 列表表格 -->
+        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl overflow-hidden">
+          <table class="w-full text-left text-xs text-slate-300">
+            <thead class="bg-[#161d2d] text-slate-400 font-semibold border-b border-[#1f293d]">
+              <tr>
+                <th class="py-3 px-4">博主用户名</th>
+                <th class="py-3 px-4">备注名称</th>
+                <th class="py-3 px-4">分类</th>
+                <th class="py-3 px-4 text-right">操作</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-[#1f293d]">
+              <tr v-for="t in targets" :key="t.username" class="hover:bg-[#151c2a] transition">
+                <td class="py-3 px-4 font-mono font-medium text-sky-400">@{{ t.username }}</td>
+                <td class="py-3 px-4 text-white font-medium">{{ t.name }}</td>
+                <td class="py-3 px-4"><span class="px-2 py-0.5 rounded bg-[#1e2738] text-slate-300">{{ t.category }}</span></td>
+                <td class="py-3 px-4 text-right">
+                  <button @click="deleteTarget(t.username)" class="text-rose-400 hover:text-rose-300 font-medium">移除</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Tab 3: AI 评论 -->
+      <div v-show="activeTab === 'sandbox'" class="bg-[#111622] border border-[#1f293d] rounded-2xl p-6 space-y-4">
+        <div>
+          <h3 class="text-sm font-bold text-white mb-1">💬 推文与 AI 即兴短评生成</h3>
+          <p class="text-xs text-slate-400">输入或粘贴推文内容，查看大模型根据原推生成的“ ≤ {{ settings.max_comment_length || 25 }} 个字 + 高网感”评论效果。</p>
+        </div>
+
+        <div>
+          <label class="text-xs text-slate-400 block mb-1">原推文内容</label>
+          <textarea v-model="testInput" rows="3"
+                    placeholder="例如：今天宣布最新脑机接口技术已经进入临床第三阶段，未来十年内瘫痪患者将彻底恢复行走！"
+                    class="w-full bg-[#182030] border border-[#2a3752] rounded-xl p-3 text-xs text-white focus:outline-none focus:border-sky-500"></textarea>
+        </div>
+
+        <button @click="runTestGenerate" :disabled="testing"
+                class="bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs px-5 py-2.5 rounded-lg transition shadow flex items-center space-x-2">
+          <span v-if="testing">正在调用 LLM 分析...</span>
+          <span v-else>✨ 立即生成 AI 评论</span>
+        </button>
+
+        <div v-if="testResult" class="bg-[#161d2d] border border-sky-500/30 rounded-xl p-4 space-y-3 mt-4">
+          <div v-if="testResult.blocked_keyword" class="p-2.5 bg-rose-500/15 border border-rose-500/30 rounded-lg text-xs text-rose-300 flex items-center gap-2">
+            <span>🚫 提示：该推文命中屏蔽词【{{ testResult.blocked_keyword }}】，在实际自动挂机运行时将被自动跳过，绝不发评！</span>
+          </div>
+          <div class="flex items-center justify-between">
+            <span class="text-xs text-sky-400 font-semibold">AI 生成结果：</span>
+            <span class="text-xs px-2 py-0.5 rounded-full"
+                  :class="testResult.is_valid ? 'bg-emerald-500/20 text-emerald-400' : 'bg-amber-500/20 text-amber-300'">
+              字数：{{ testResult.length }} / {{ testResult.max_length || settings.max_comment_length || 25 }} 字 ({{ testResult.is_valid ? '篇幅适宜 · 语意闭合' : '字数超标' }})
+            </span>
+          </div>
+          <div class="text-base font-bold text-white tracking-wide">
+            "{{ testResult.reply }}"
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 4: 评论历史记录 -->
+      <div v-show="activeTab === 'history'" class="bg-[#111622] border border-[#1f293d] rounded-2xl overflow-hidden">
+        <div class="p-4 border-b border-[#1f293d] flex justify-between items-center">
+          <div class="flex items-center gap-2">
+            <h3 class="text-sm font-bold text-white">📜 评论发布历史明细</h3>
+            <span class="text-xs px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/30">
+              共 {{ history.length }} 条记录
+            </span>
+          </div>
+          <button @click="fetchHistory" class="text-xs text-sky-400 hover:text-sky-300 hover:underline flex items-center gap-1">
+            <span>🔄</span> 刷新
+          </button>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs text-slate-300">
+            <thead class="bg-[#161d2d] text-slate-400 font-semibold border-b border-[#1f293d]">
+              <tr>
+                <th class="py-3 px-4 w-36">目标账号</th>
+                <th class="py-3 px-4 w-5/12">推文原内容</th>
+                <th class="py-3 px-4">AI 实际评论内容</th>
+                <th class="py-3 px-4 w-44 text-right">发送时间</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-[#1f293d]">
+              <tr v-if="history.length === 0">
+                <td colspan="4" class="py-8 text-center text-slate-500">暂无评论记录，启动机器人后会自动汇总在此</td>
+              </tr>
+              <tr v-for="h in history" :key="h.tweet_id" class="hover:bg-[#151c2a] transition">
+                <td class="py-3.5 px-4 font-mono font-medium text-sky-400 align-top">@{{ h.author }}</td>
+                <td class="py-3.5 px-4 text-slate-300 break-words leading-relaxed align-top">{{ h.tweet_text }}</td>
+                <td class="py-3.5 px-4 font-semibold text-emerald-400 break-words leading-relaxed align-top">"{{ h.reply_text }}"</td>
+                <td class="py-3.5 px-4 text-right text-slate-400 font-mono text-[11px] whitespace-nowrap align-top">{{ formatTime(h.timestamp) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Tab 5: 参数与系统设置 -->
+      <div v-show="activeTab === 'settings'" class="space-y-5">
+        
+        <!-- 卡片 1: 🤖 AI 大语言模型接口配置 -->
+        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-4">
+          <div class="border-b border-[#1f293d] pb-3">
+            <h3 class="text-sm font-bold text-white flex items-center gap-2">
+              <span>🤖</span> AI 大语言模型配置 (LLM API)
+            </h3>
+            <p class="text-xs text-slate-400 mt-0.5">配置用于智能分析推文并生成高网感神评的大模型服务</p>
+          </div>
+          
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label class="text-xs text-slate-400 block mb-1">LLM 协议类型</label>
+              <select v-model="settings.llm_provider"
+                      class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
+                <option value="openai_compatible">OpenAI 兼容协议 (DeepSeek, Kimi, 智谱, 本地 Ollama 等)</option>
+                <option value="gemini">Google Gemini 官方协议</option>
+              </select>
+            </div>
+
+            <div>
+              <label class="text-xs text-slate-400 block mb-1">API Key</label>
+              <input type="password" v-model="settings.llm_api_key" placeholder="sk-..."
+                     class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
+            </div>
+
+            <div>
+              <label class="text-xs text-slate-400 block mb-1">API Base URL</label>
+              <input v-model="settings.llm_base_url" placeholder="https://api.deepseek.com/v1"
+                     class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
+            </div>
+
+            <div>
+              <label class="text-xs text-slate-400 block mb-1">模型名称 (Model Name)</label>
+              <input v-model="settings.llm_model" placeholder="deepseek-chat"
+                     class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
+            </div>
+          </div>
+
+          <!-- 测试连接区域 -->
+          <div class="pt-1 space-y-2">
+            <div class="flex items-center space-x-3">
+              <button @click="testLLMConnection" :disabled="testingLLM"
+                      class="bg-[#1e2738] hover:bg-[#2a3750] border border-[#3b4c6b] text-sky-400 hover:text-sky-300 font-semibold text-xs px-4 py-2 rounded-lg transition flex items-center space-x-1.5 shadow-sm">
+                <span v-if="testingLLM" class="inline-block animate-spin mr-1">⌛</span>
+                <span>{{ testingLLM ? '正在测试连接...' : '⚡ 测试 AI API 连接' }}</span>
+              </button>
+              <span class="text-[11px] text-slate-400">填完 Key 和模型后点此测试，实时验证网络与密钥是否可用</span>
+            </div>
+
+            <div v-if="llmTestResult" class="p-3 rounded-xl border text-xs transition animate-fade-in"
+                 :class="llmTestResult.success ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-rose-500/10 border-rose-500/30 text-rose-300'">
+              <div class="flex items-center justify-between font-semibold mb-1">
+                <span>{{ llmTestResult.success ? '✅ AI 模型连接测试通过' : '❌ AI 模型连接测试失败' }}</span>
+                <span v-if="llmTestResult.latency_ms" class="font-mono text-[11px] text-slate-400">响应耗时: {{ llmTestResult.latency_ms }} ms</span>
+              </div>
+              <div class="text-[11px] break-all leading-relaxed">
+                <span v-if="llmTestResult.success">{{ llmTestResult.message }}</span>
+                <span v-else class="text-rose-300">{{ llmTestResult.error }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 卡片 2: 🎯 推特抓取与评论策略 -->
+        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-4">
+          <div class="border-b border-[#1f293d] pb-3">
+            <h3 class="text-sm font-bold text-white flex items-center gap-2">
+              <span>🎯</span> 推特抓取与评论策略
+            </h3>
+            <p class="text-xs text-slate-400 mt-0.5">设定推文发现模式、每日任务上限与防风控冷却间隔</p>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label class="text-xs text-slate-400 block mb-1">推文抓取与评论策略</label>
+              <select v-model="settings.comment_mode"
+                      class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
+                <option value="mixed">⚡ 监控博主优先 + 个人主页时间线日常回复 (默认推荐)</option>
+                <option value="foryou">🔥 仅个人主页时间线 (Home Timeline)</option>
+                <option value="targets">🎯 仅监控指定博主 (Targets)</option>
+              </select>
+            </div>
+
+            <div>
+              <label class="text-xs text-slate-400 block mb-1">每日评论上限 (条)</label>
+              <input type="number" v-model.number="settings.daily_limit"
+                     class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
+            </div>
+
+            <div>
+              <label class="text-xs text-slate-400 block mb-1">单条回复字数上限 (字)</label>
+              <input type="number" v-model.number="settings.max_comment_length" placeholder="25"
+                     class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
+              <span class="text-[10px] text-slate-500 block mt-0.5">建议 15 ~ 40 字，大模型将以此严格精炼神评并保证语句完整闭合</span>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="text-xs text-slate-400 block mb-1">最小休眠间隔 (秒)</label>
+                <input type="number" v-model.number="settings.min_delay"
+                       class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
+              </div>
+              <div>
+                <label class="text-xs text-slate-400 block mb-1">最大休眠间隔 (秒)</label>
+                <input type="number" v-model.number="settings.max_delay"
+                       class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 卡片 3: 💤 拟人休眠与休息时间段设置 (支持多时段暂停发评) -->
+        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-4">
+          <div class="border-b border-[#1f293d] pb-3 flex items-center justify-between">
+            <div>
+              <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                <span>💤</span> 拟人休眠与休息时间段设置
+                <span class="px-2 py-0.2 text-[10px] bg-purple-500/20 text-purple-300 rounded-full border border-purple-500/30">
+                  {{ restPeriods.length }} 个时段配置
+                </span>
+                <span v-if="status.is_resting" class="px-2 py-0.2 text-[10px] bg-amber-500/20 text-amber-300 rounded-full border border-amber-500/30 animate-pulse">
+                  ● 当前正处于休息期
+                </span>
+              </h3>
+              <p class="text-xs text-slate-400 mt-0.5">
+                在设定的休息时间段内，系统将自动暂停所有推文扫描与发评，模拟真实人类昼夜/午间作息以极致防封。时段结束后自动恢复。
+              </p>
+            </div>
+            <button @click="resetRestPeriods" class="text-xs text-sky-400 hover:text-sky-300 hover:underline">
+              恢复默认推荐时段
+            </button>
+          </div>
+
+          <!-- 添加新休息时段表单 -->
+          <div class="bg-[#182030]/80 border border-[#2a3752] rounded-xl p-3.5 space-y-3">
+            <span class="text-xs font-semibold text-slate-200 block">➕ 添加自定义休息时间段：</span>
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
+              <div>
+                <label class="text-[11px] text-slate-400 block mb-1">时段备注名称</label>
+                <input v-model="newRestPeriod.name" placeholder="例如: 夜间休息 / 午休"
+                       class="w-full bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500">
+              </div>
+
+              <div>
+                <label class="text-[11px] text-slate-400 block mb-1">开始休息时间 (24小时制)</label>
+                <input type="time" v-model="newRestPeriod.start"
+                       class="w-full bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500">
+              </div>
+
+              <div>
+                <label class="text-[11px] text-slate-400 block mb-1">结束唤醒时间 (24小时制)</label>
+                <input type="time" v-model="newRestPeriod.end"
+                       class="w-full bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500">
+              </div>
+
+              <div>
+                <button @click="addRestPeriod" :disabled="!newRestPeriod.start || !newRestPeriod.end"
+                        class="w-full bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white font-semibold text-xs py-2 px-3 rounded-lg transition shadow-sm flex items-center justify-center gap-1">
+                  <span>➕ 添加该时段</span>
+                </button>
+              </div>
+            </div>
+            <p class="text-[10px] text-slate-500">
+              💡 智能跨午夜支持：如夜间作息设置为 <code class="text-purple-300">23:30</code> 至次日 <code class="text-purple-300">08:00</code>，系统将自动处理跨夜判定。
+            </p>
+          </div>
+
+          <!-- 已配置的休息时间段列表 -->
+          <div class="space-y-2">
+            <div v-if="restPeriods.length === 0" class="p-6 text-center text-xs text-slate-500 bg-[#182030]/40 rounded-xl border border-[#232d42]">
+              暂未配置任何休息时段，机器人将 24 小时全天候按休眠间隔持续运行。建议添加夜间休息时段。
+            </div>
+
+            <div v-for="p in restPeriods" :key="p.id"
+                 class="flex items-center justify-between p-3.5 rounded-xl border transition"
+                 :class="p.enabled ? (isPeriodActive(p) ? 'bg-purple-950/30 border-purple-500/50 text-white' : 'bg-[#182030] border-[#2a3752] text-slate-200') : 'bg-[#141b29]/50 border-[#202a3f] text-slate-500'">
+              <div class="flex items-center space-x-3">
+                <span class="text-base">{{ isPeriodActive(p) ? '🌙' : (p.enabled ? '⏰' : '⏸️') }}</span>
+                <div>
+                  <div class="flex items-center gap-2">
+                    <span class="font-bold text-xs" :class="p.enabled ? 'text-white' : 'text-slate-500'">{{ p.name }}</span>
+                    <span v-if="isPeriodActive(p)" class="px-2 py-0.2 text-[10px] bg-purple-500/30 text-purple-300 rounded-full border border-purple-500/40 animate-pulse font-medium">
+                      ● 正在休眠生效中
+                    </span>
+                    <span v-else-if="p.enabled" class="px-1.5 py-0.2 text-[10px] bg-emerald-500/20 text-emerald-400 rounded-full border border-emerald-500/30">
+                      已启用
+                    </span>
+                    <span v-else class="px-1.5 py-0.2 text-[10px] bg-slate-700/50 text-slate-400 rounded-full border border-slate-600/30">
+                      已停用
+                    </span>
+                  </div>
+                  <div class="text-xs font-mono mt-0.5" :class="p.enabled ? 'text-purple-300 font-semibold' : 'text-slate-500'">
+                    {{ p.start }} ~ {{ p.end }}
+                    <span v-if="p.start > p.end" class="text-[10px] font-sans text-slate-400 ml-1">(跨次日)</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="flex items-center space-x-2">
+                <button @click="toggleRestPeriod(p.id)"
+                        class="text-xs px-3 py-1 rounded-lg border transition font-medium"
+                        :class="p.enabled ? 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border-amber-500/30' : 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border-emerald-500/30'">
+                  {{ p.enabled ? '停用' : '启用' }}
+                </button>
+                <button @click="deleteRestPeriod(p.id)"
+                        class="text-xs px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 transition">
+                  🗑️
+                </button>
+              </div>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- 卡片 4: 🚫 敏感词与屏蔽关键词过滤 -->
+        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-4">
+          <div class="border-b border-[#1f293d] pb-3 flex items-center justify-between">
+            <div>
+              <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                <span>🚫</span> 敏感词与屏蔽关键词过滤 (Blacklist)
+                <span class="px-2 py-0.2 text-[10px] bg-rose-500/20 text-rose-300 rounded-full border border-rose-500/30">
+                  {{ blockedKeywords.length }} 个屏蔽词生效中
+                </span>
+              </h3>
+              <p class="text-xs text-slate-400 mt-0.5">当推文内容、原推作者或正文中包含以下任何关键词时，系统将自动跳过并不予评论</p>
+            </div>
+            <button @click="resetKeywords" class="text-xs text-sky-400 hover:text-sky-300 hover:underline">
+              恢复推荐词库
+            </button>
+          </div>
+
+          <!-- 添加屏蔽词输入框 -->
+          <div class="flex gap-2">
+            <input v-model="newKeywordInput" @keyup.enter="addKeyword"
+                   placeholder="输入屏蔽词 (支持逗号、空格批量添加，如: 共产党 政治 抽奖 菠菜)"
+                   class="flex-1 bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-rose-500">
+            <button @click="addKeyword"
+                    class="px-4 py-2 bg-rose-600/80 hover:bg-rose-600 text-white text-xs font-semibold rounded-lg transition shadow-sm flex items-center gap-1">
+              <span>➕</span><span>添加屏蔽词</span>
+            </button>
+          </div>
+
+          <!-- 关键词标签区 -->
+          <div class="flex flex-wrap gap-1.5 max-h-44 overflow-y-auto p-3 bg-[#182030]/60 rounded-xl border border-[#232d42]">
+            <span v-for="kw in blockedKeywords" :key="kw"
+                  class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-md bg-[#1f293d] hover:bg-rose-950/40 text-slate-200 border border-[#2e3e5b] group transition">
+              <span>{{ kw }}</span>
+              <button @click="removeKeyword(kw)" class="text-slate-400 hover:text-rose-400 font-bold text-xs" title="删除该屏蔽词">✕</button>
+            </span>
+            <span v-if="blockedKeywords.length === 0" class="text-xs text-slate-500 py-2">
+              暂未设置任何屏蔽词，建议点击右上角“恢复推荐词库”
+            </span>
+          </div>
+        </div>
+
+        <!-- 卡片 4: 💻 客户端窗口与系统托盘行为 -->
+        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-4">
+          <div class="border-b border-[#1f293d] pb-3">
+            <h3 class="text-sm font-bold text-white flex items-center gap-2">
+              <span>💻</span> 客户端窗口与系统托盘行为
+            </h3>
+            <p class="text-xs text-slate-400 mt-0.5">控制关闭窗口时的后台运行方式及浏览器显示模式</p>
+          </div>
+
+          <div class="space-y-4">
+            <!-- 关闭窗口行为设置 -->
+            <div>
+              <label class="text-xs text-slate-300 font-semibold block mb-2">关闭主界面时的行为：</label>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <label class="flex items-start space-x-3 p-3.5 rounded-xl border cursor-pointer transition"
+                       :class="settings.close_to_tray ? 'bg-sky-500/10 border-sky-500/50 text-white' : 'bg-[#182030] border-[#2a3752] text-slate-400 hover:border-slate-600'">
+                  <input type="radio" :value="true" v-model="settings.close_to_tray" class="mt-0.5 text-sky-500 focus:ring-0">
+                  <div class="text-xs">
+                    <span class="font-bold text-sky-400 block text-xs">是：最小化到右下角托盘图标 (后台继续运行)</span>
+                    <span class="text-[11px] text-slate-400 block mt-1 leading-relaxed">
+                      点击右上角关闭(✕)时界面不会退出，而是隐藏并在 Windows 右下角显示托盘图标，自动化任务持续在后台挂机运行。
+                    </span>
+                  </div>
+                </label>
+
+                <label class="flex items-start space-x-3 p-3.5 rounded-xl border cursor-pointer transition"
+                       :class="!settings.close_to_tray ? 'bg-rose-500/10 border-rose-500/50 text-white' : 'bg-[#182030] border-[#2a3752] text-slate-400 hover:border-slate-600'">
+                  <input type="radio" :value="false" v-model="settings.close_to_tray" class="mt-0.5 text-rose-500 focus:ring-0">
+                  <div class="text-xs">
+                    <span class="font-bold text-rose-400 block text-xs">否：无右下角图标，关闭即完全结束</span>
+                    <span class="text-[11px] text-slate-400 block mt-1 leading-relaxed">
+                      点击右上角关闭(✕)时立即终止所有服务与后台进程，右下角无任何托盘图标驻留，程序彻底退出。
+                    </span>
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            <!-- 无头静默模式 -->
+            <div class="pt-2 border-t border-[#1f293d]/60">
+              <label class="flex items-center space-x-2.5 cursor-pointer">
+                <input type="checkbox" id="headless-chk" v-model="settings.headless" class="rounded bg-[#182030] border-slate-700 text-sky-500 focus:ring-0">
+                <span class="text-xs text-slate-300">无头静默模式 (勾选后挂机时不弹出真实 Chrome 浏览器窗口，完全在后台无感执行)</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <!-- 底部保存按钮栏 -->
+        <div class="flex items-center justify-between pt-2">
+          <span class="text-xs text-slate-500">提示：修改参数后请点击右侧保存，配置将永久保存并实时生效。</span>
+          <button @click="saveSettings"
+                  class="bg-sky-600 hover:bg-sky-500 text-white font-semibold text-xs px-7 py-2.5 rounded-xl transition shadow-lg flex items-center gap-1.5">
+            <span>💾</span>
+            <span>保存所有配置</span>
+          </button>
+        </div>
+
+      </div>
+
+    </main>
+
+    <!-- 登录方式选择 / Cookie 快速免登模态对话框 (无需新建浏览器) -->
+    <div v-if="showLoginModal" class="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+      <div class="bg-[#111622] border border-[#232f48] rounded-2xl max-w-xl w-full p-6 shadow-2xl space-y-5">
+        <div class="flex items-center justify-between border-b border-[#1f293d] pb-3">
+          <div class="flex items-center space-x-2">
+            <span class="text-base">🔑</span>
+            <h3 class="text-sm font-bold text-white">Twitter (X) 账号授权绑定</h3>
+          </div>
+          <button @click="showLoginModal = false" class="text-slate-400 hover:text-white text-lg font-mono">✕</button>
+        </div>
+
+        <!-- 状态提示 -->
+        <div class="p-3 rounded-xl border flex items-center justify-between text-xs"
+             :class="status.has_auth_token ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-amber-500/10 border-amber-500/30 text-amber-300'">
+          <div class="flex items-center space-x-2">
+            <span>{{ status.has_auth_token ? '● 已配置 Cookie 授权' : '○ 尚未配置 Cookie' }}</span>
+            <span v-if="status.has_auth_token" class="font-mono text-slate-400">({{ status.token_preview }})</span>
+          </div>
+          <span class="text-[11px] opacity-80">{{ status.has_auth_token ? '系统已自动免弹窗发评' : '请在下方粘贴凭据即可秒登' }}</span>
+        </div>
+
+        <!-- 方案 1：Cookie / auth_token 快速免登（推荐） -->
+        <div class="space-y-3">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold text-white flex items-center gap-1.5">
+              <span>⚡ 方案 A: 粘贴 Cookie / auth_token (强烈推荐，免新建浏览器)</span>
+            </span>
+          </div>
+          <p class="text-[11px] text-slate-400 leading-relaxed">
+            无需新建任何浏览器或重新输入密码！直接粘贴您日常已登录 Twitter 的 <code class="text-sky-300 font-mono bg-sky-950/60 px-1 py-0.5 rounded">auth_token</code>（或整串 Cookie），系统自动注入凭据，直接进入已登录状态。
+          </p>
+          <textarea v-model="cookieInput" rows="3" placeholder="在此粘贴 auth_token 的值，或整串 Cookie (支持: auth_token=xxxx; ct0=yyyy; ...)"
+                    class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-sky-500"></textarea>
+          
+          <div class="flex items-center justify-between">
+            <span class="text-[10px] text-slate-500">💡 提示：在平时浏览 Twitter 的页面按 F12 ➜ 应用程序(Application) ➜ Cookie 即可复制</span>
+            <button @click="submitCookie" :disabled="submittingCookie || !cookieInput.trim()"
+                    class="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold text-xs px-4 py-2 rounded-lg transition shadow">
+              {{ submittingCookie ? '正在保存...' : '立即保存并生效' }}
+            </button>
+          </div>
+        </div>
+
+        <!-- 方案 2：接管当前运行的本地 Chrome -->
+        <div class="border-t border-[#1f293d] pt-4 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold text-slate-300">🔌 方案 B: 接管本地已打开的 Chrome (CDP 调试端口)</span>
+          </div>
+          <p class="text-[11px] text-slate-500">
+            若您的 Chrome 已经打开了 Twitter，可用 <code class="text-slate-400 font-mono">--remote-debugging-port=9222</code> 启动它，无需任何新浏览器即可直接接管操作。
+          </p>
+          <div class="flex items-center space-x-2 text-xs">
+            <input type="checkbox" id="cdp-toggle" v-model="settings.use_cdp" class="rounded bg-[#182030] border-slate-700">
+            <label for="cdp-toggle" class="text-slate-300">启用 CDP 接管模式</label>
+            <input v-model="settings.cdp_url" class="bg-[#182030] border border-[#2a3752] px-2 py-1 rounded text-xs font-mono text-sky-300 ml-2 w-48">
+            <button @click="saveSettings" class="bg-[#1e2738] hover:bg-[#28354c] text-slate-200 text-xs px-2.5 py-1 rounded border border-[#2f3e5c]">保存</button>
+          </div>
+        </div>
+
+        <!-- 方案 3：独立浏览器登录（次选） -->
+        <div class="border-t border-[#1f293d] pt-3 flex items-center justify-between text-xs text-slate-400">
+          <span>确实需要打开浏览器手动输入密码？</span>
+          <button @click="triggerBrowserLogin" class="text-sky-400 hover:text-sky-300 underline text-xs">
+            弹开 Chrome 窗口手动登录 ➜
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const { createApp, ref, onMounted, nextTick } = Vue;
+
+    createApp({
+      setup() {
+        const activeTab = ref('console');
+        const tabs = [
+          { id: 'console', name: '实时控制台', icon: '💻' },
+          { id: 'targets', name: '监控账号管理', icon: '🎯' },
+          { id: 'sandbox', name: 'AI 评论', icon: '💬' },
+          { id: 'history', name: '评论历史', icon: '📜' },
+          { id: 'settings', name: '参数设置', icon: '⚙️' }
+        ];
+
+        const status = ref({
+          is_running: false,
+          current_action: '正在加载...',
+          today_count: 0,
+          daily_limit: 200,
+          total_history: 0,
+          targets_count: 0,
+          min_delay: 240,
+          max_delay: 420,
+          comment_mode: 'mixed'
+        });
+
+        const logs = ref([]);
+        const logContainer = ref(null);
+        const targets = ref([]);
+        const history = ref([]);
+
+        const newTarget = ref({ username: '', name: '', category: '泛流量' });
+        const testInput = ref('刚刚看到最新数据，人工智能已经替程序员完成了 50% 的初级代码！');
+        const testResult = ref(null);
+        const testing = ref(false);
+
+        const blockedKeywords = ref([]);
+        const newKeywordInput = ref('');
+
+        const restPeriods = ref([]);
+        const newRestPeriod = ref({ name: '夜间休息', start: '23:30', end: '08:00' });
+
+        const isPeriodActive = (p) => {
+          if (!p || !p.enabled || !p.start || !p.end) return false;
+          const now = new Date();
+          const cur = now.getHours() * 60 + now.getMinutes();
+          const [sh, sm] = p.start.split(':').map(Number);
+          const [eh, em] = p.end.split(':').map(Number);
+          const s = sh * 60 + sm, e = eh * 60 + em;
+          return s > e ? (cur >= s || cur < e) : (cur >= s && cur < e);
+        };
+
+        const settings = ref({
+          llm_provider: 'openai_compatible',
+          llm_api_key: '',
+          llm_base_url: 'https://api.deepseek.com/v1',
+          llm_model: 'deepseek-chat',
+          daily_limit: 200,
+          max_comment_length: 25,
+          min_delay: 240,
+          max_delay: 420,
+          comment_mode: 'mixed',
+          headless: false,
+          close_to_tray: true
+        });
+
+        const fetchStatus = async () => {
+          try {
+            const res = await fetch('/api/status');
+            const data = await res.json();
+            status.value = data;
+          } catch (e) {
+            console.error('获取状态失败', e);
+          }
+        };
+
+        const fetchTargets = async () => {
+          try {
+            const res = await fetch('/api/targets');
+            targets.value = await res.json();
+          } catch (e) {
+            console.error(e);
+          }
+        };
+
+        const fetchHistory = async () => {
+          try {
+            const res = await fetch('/api/history');
+            history.value = await res.json();
+          } catch (e) {
+            console.error(e);
+          }
+        };
+
+        const fetchSettings = async () => {
+          try {
+            const res = await fetch('/api/config');
+            settings.value = await res.json();
+          } catch (e) {
+            console.error(e);
+          }
+        };
+
+        const startBot = async () => {
+          await fetch('/api/bot/start', { method: 'POST' });
+          fetchStatus();
+        };
+
+        const stopBot = async () => {
+          await fetch('/api/bot/stop', { method: 'POST' });
+          fetchStatus();
+        };
+
+        const showLoginModal = ref(false);
+        const cookieInput = ref('');
+        const submittingCookie = ref(false);
+
+        const submitCookie = async () => {
+          if (!cookieInput.value.trim()) return;
+          submittingCookie.value = true;
+          try {
+            const res = await fetch('/api/twitter/cookie', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ cookie_str: cookieInput.value.trim() })
+            });
+            const data = await res.json();
+            if (res.ok) {
+              alert('Twitter Cookie 授权成功保存！系统将直接免登录发评，无需新建任何浏览器。');
+              cookieInput.value = '';
+              showLoginModal.value = false;
+              await fetchStatus();
+            } else {
+              alert(data.detail || '保存失败，请检查 Cookie 内容');
+            }
+          } catch (e) {
+            alert('提交失败: ' + e);
+          } finally {
+            submittingCookie.value = false;
+          }
+        };
+
+        const triggerBrowserLogin = async () => {
+          try {
+            await fetch('/api/twitter/login', { method: 'POST' });
+            alert('已弹出 Chrome 登录窗口，在网页中登录后直接关闭浏览器即可！');
+            showLoginModal.value = false;
+          } catch (e) {
+            alert('启动登录窗口失败: ' + e);
+          }
+        };
+
+        const addTarget = async () => {
+          if (!newTarget.value.username) return;
+          try {
+            const res = await fetch('/api/targets', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(newTarget.value)
+            });
+            if (res.ok) {
+              newTarget.value = { username: '', name: '', category: '泛流量' };
+              fetchTargets();
+              fetchStatus();
+            } else {
+              const err = await res.json();
+              alert(err.detail || '添加失败');
+            }
+          } catch (e) {
+            alert('添加失败: ' + e);
+          }
+        };
+
+        const deleteTarget = async (username) => {
+          if (!confirm(`确定要移除 @${username} 吗？`)) return;
+          await fetch(`/api/targets/${username}`, { method: 'DELETE' });
+          fetchTargets();
+          fetchStatus();
+        };
+
+        const runTestGenerate = async () => {
+          testing.value = true;
+          try {
+            const res = await fetch('/api/test-generate', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ tweet_text: testInput.value })
+            });
+            testResult.value = await res.json();
+          } catch (e) {
+            alert('测试失败: ' + e);
+          } finally {
+            testing.value = false;
+          }
+        };
+
+        const testingLLM = ref(false);
+        const llmTestResult = ref(null);
+
+        const testLLMConnection = async () => {
+          testingLLM.value = true;
+          llmTestResult.value = null;
+          try {
+            const res = await fetch('/api/config/test-llm', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                llm_provider: settings.value.llm_provider,
+                llm_api_key: settings.value.llm_api_key,
+                llm_base_url: settings.value.llm_base_url,
+                llm_model: settings.value.llm_model
+              })
+            });
+            llmTestResult.value = await res.json();
+          } catch (e) {
+            llmTestResult.value = {
+              success: false,
+              error: '网络请求异常: ' + e
+            };
+          } finally {
+            testingLLM.value = false;
+          }
+        };
+
+        const fetchBlockedKeywords = async () => {
+          try {
+            const res = await fetch('/api/blocked-keywords');
+            blockedKeywords.value = await res.json();
+          } catch (e) {
+            console.error('获取屏蔽词失败', e);
+          }
+        };
+
+        const addKeyword = async () => {
+          if (!newKeywordInput.value.trim()) return;
+          try {
+            const res = await fetch('/api/blocked-keywords', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ keyword: newKeywordInput.value.trim() })
+            });
+            if (res.ok) {
+              const data = await res.json();
+              blockedKeywords.value = data.keywords;
+              newKeywordInput.value = '';
+            }
+          } catch (e) {
+            alert('添加屏蔽词失败: ' + e);
+          }
+        };
+
+        const removeKeyword = async (kw) => {
+          try {
+            const res = await fetch(`/api/blocked-keywords/${encodeURIComponent(kw)}`, {
+              method: 'DELETE'
+            });
+            if (res.ok) {
+              const data = await res.json();
+              blockedKeywords.value = data.keywords;
+            }
+          } catch (e) {
+            alert('删除屏蔽词失败: ' + e);
+          }
+        };
+
+        const resetKeywords = async () => {
+          if (!confirm('确定要恢复默认的推荐敏感词与屏蔽词库吗？')) return;
+          try {
+            const res = await fetch('/api/blocked-keywords/reset', { method: 'POST' });
+            if (res.ok) {
+              const data = await res.json();
+              blockedKeywords.value = data.keywords;
+            }
+          } catch (e) {
+            alert('恢复默认词库失败: ' + e);
+          }
+        };
+
+        const fetchRestPeriods = async () => {
+          try {
+            const res = await fetch('/api/rest-periods');
+            restPeriods.value = await res.json();
+          } catch (e) {
+            console.error('获取休息时间段失败', e);
+          }
+        };
+
+        const parseResponse = async (res) => {
+          const text = await res.text();
+          let data = null;
+          try {
+            data = JSON.parse(text);
+          } catch (e) {
+            throw new Error(text || `HTTP ${res.status}`);
+          }
+          if (!res.ok) {
+            throw new Error(data && data.detail ? data.detail : (text || `HTTP ${res.status}`));
+          }
+          return data;
+        };
+
+        const addRestPeriod = async () => {
+          if (!newRestPeriod.value.start || !newRestPeriod.value.end) {
+            alert('请完整填写开始时间和结束时间');
+            return;
+          }
+          if (!newRestPeriod.value.name) {
+            newRestPeriod.value.name = '自定义休息时段';
+          }
+          try {
+            const res = await fetch('/api/rest-periods', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(newRestPeriod.value)
+            });
+            const data = await parseResponse(res);
+            restPeriods.value = data.periods;
+            newRestPeriod.value = { name: '', start: '12:00', end: '13:00' };
+            fetchStatus();
+          } catch (e) {
+            alert('添加休息时段失败: ' + (e.message || e));
+          }
+        };
+
+        const toggleRestPeriod = async (id) => {
+          try {
+            const res = await fetch(`/api/rest-periods/${id}/toggle`, { method: 'PUT' });
+            const data = await parseResponse(res);
+            restPeriods.value = data.periods;
+            fetchStatus();
+          } catch (e) {
+            alert('切换状态失败: ' + (e.message || e));
+          }
+        };
+
+        const deleteRestPeriod = async (id) => {
+          if (!confirm('确定要删除该休息时间段吗？')) return;
+          try {
+            const res = await fetch(`/api/rest-periods/${id}`, { method: 'DELETE' });
+            const data = await parseResponse(res);
+            restPeriods.value = data.periods;
+            fetchStatus();
+          } catch (e) {
+            alert('删除时段失败: ' + (e.message || e));
+          }
+        };
+
+        const resetRestPeriods = async () => {
+          if (!confirm('确定要恢复默认推荐的作息时间段设置吗？')) return;
+          try {
+            const res = await fetch('/api/rest-periods/reset', { method: 'POST' });
+            const data = await parseResponse(res);
+            restPeriods.value = data.periods;
+            fetchStatus();
+          } catch (e) {
+            alert('重置休息时间段失败: ' + (e.message || e));
+          }
+        };
+
+        const saveSettings = async () => {
+          try {
+            const res = await fetch('/api/config', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(settings.value)
+            });
+            if (res.ok) {
+              alert('设置已成功保存！');
+              fetchStatus();
+            }
+          } catch (e) {
+            alert('保存失败: ' + e);
+          }
+        };
+
+        const clearLogs = () => {
+          logs.value = [];
+        };
+
+        const formatTime = (isoStr) => {
+          if (!isoStr) return '';
+          try {
+            const d = new Date(isoStr);
+            const pad = (n) => String(n).padStart(2, '0');
+            const year = d.getFullYear();
+            const month = pad(d.getMonth() + 1);
+            const day = pad(d.getDate());
+            const hours = pad(d.getHours());
+            const minutes = pad(d.getMinutes());
+            const seconds = pad(d.getSeconds());
+            return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`;
+          } catch {
+            return isoStr;
+          }
+        };
+
+        // 建立 SSE 实时日志推流
+        const setupLogStream = () => {
+          const eventSource = new EventSource('/api/logs/stream');
+          eventSource.onmessage = (event) => {
+            try {
+              const logEntry = JSON.parse(event.data);
+              logs.value.push(logEntry);
+              if (logs.value.length > 400) logs.value.shift();
+              nextTick(() => {
+                if (logContainer.value) {
+                  logContainer.value.scrollTop = logContainer.value.scrollHeight;
+                }
+              });
+            } catch (e) {
+              console.error(e);
+            }
+          };
+        };
+
+        onMounted(() => {
+          fetchStatus();
+          fetchTargets();
+          fetchHistory();
+          fetchSettings();
+          fetchBlockedKeywords();
+          fetchRestPeriods();
+          setupLogStream();
+
+          // 定时轮询状态 (每 3 秒刷新一次指标卡片)
+          setInterval(fetchStatus, 3000);
+        });
+
+        return {
+          activeTab,
+          tabs,
+          status,
+          logs,
+          logContainer,
+          targets,
+          history,
+          newTarget,
+          testInput,
+          testResult,
+          testing,
+          blockedKeywords,
+          newKeywordInput,
+          addKeyword,
+          removeKeyword,
+          resetKeywords,
+          restPeriods,
+          newRestPeriod,
+          isPeriodActive,
+          fetchRestPeriods,
+          addRestPeriod,
+          toggleRestPeriod,
+          deleteRestPeriod,
+          resetRestPeriods,
+          settings,
+          startBot,
+          stopBot,
+          showLoginModal,
+          cookieInput,
+          submittingCookie,
+          submitCookie,
+          triggerBrowserLogin,
+          addTarget,
+          deleteTarget,
+          runTestGenerate,
+          testingLLM,
+          llmTestResult,
+          testLLMConnection,
+          saveSettings,
+          clearLogs,
+          fetchHistory,
+          formatTime
+        };
+      }
+    }).mount('#app');
+  </script>
+</body>
+</html>
