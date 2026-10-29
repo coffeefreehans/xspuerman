@@ -272,7 +272,12 @@ class BotService:
                 self.current_action = "AI 正在分析并生成短评..."
                 reply = llm_client.generate_reply(tweet_text)
                 if not reply or not reply.strip():
-                    self.log("AI 未能生成有效短评（模型异常/超时），严格遵循不兜底原则，已放弃发评并跳过该推文", "warning")
+                    err_msg = llm_client.get_last_error()
+                    if err_msg:
+                        self.log(f"AI 未能生成短评（{err_msg}），严格遵循不兜底原则，已跳过该推文", "warning")
+                    else:
+                        self.log("AI 未能生成有效短评（模型返回空），严格遵循不兜底原则，已跳过该推文", "warning")
+                    time.sleep(3)
                     continue
 
                 full_tweet_url = f"https://x.com{href}" if href.startswith("/") else href
@@ -381,7 +386,12 @@ class BotService:
                     self.current_action = "AI 正在分析并生成短评..."
                     reply = llm_client.generate_reply(tweet_text)
                     if not reply or not reply.strip():
-                        self.log("AI 未能生成有效短评（模型异常/超时），严格遵循不兜底原则，已放弃发评并跳过该推文", "warning")
+                        err_msg = llm_client.get_last_error()
+                        if err_msg:
+                            self.log(f"AI 未能生成短评（{err_msg}），严格遵循不兜底原则，已跳过该推文", "warning")
+                        else:
+                            self.log("AI 未能生成有效短评（模型返回空），严格遵循不兜底原则，已跳过该推文", "warning")
+                        time.sleep(3)
                         continue
 
                     full_tweet_url = f"https://x.com{href}" if href.startswith("/") else href

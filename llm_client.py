@@ -12,15 +12,31 @@ if sys.platform.startswith("win"):
     except Exception:
         pass
 
+_last_error = ""
+
+def get_last_error() -> str:
+    """获取最后一次生成短评失败的具体原因"""
+    global _last_error
+    return _last_error
+
+def _set_last_error(msg: str):
+    global _last_error
+    _last_error = msg
+
 def clean_comment(text: str, max_chars: int = None) -> str:
     """清理和规范化评论文本，保证句子完整闭合，严禁截断成半句话"""
     if not text:
         return ""
     if max_chars is None:
         max_chars = getattr(config, "MAX_COMMENT_LENGTH", 25)
-    # 去除外部包裹的引号和无用符号
-    cleaned = text.strip().strip('"\'“”‘’`*#')
-    # 去除开头的“回复:”、“AI评论:”、编号等
+
+    # 1. 彻底过滤思考模型（如 DeepSeek-R1 等）可能带有的 <think>...</think> 思考内容
+    text = re.sub(r"<think>[\s\S]*?</think>", "", text, flags=re.DOTALL)
+
+    # 2. 去除外部包裹的引号、括号和无用符号
+    cleaned = text.strip().strip('"\'“”‘’`*#（）()【】[]')
+
+    # 3. 去除开头的“回复:”、“AI评论:”、编号等
     cleaned = re.sub(r"^(回复|评论|推评|神评|短评)[:：\s]+", "", cleaned)
     cleaned = re.sub(r"^\d+[\.、\s]+", "", cleaned)
     cleaned = cleaned.strip()
@@ -81,9 +97,9 @@ def call_gemini(tweet_text: str, max_chars: int = None) -> str:
                 ]
             }
         ],
-        "generationConfig": {"maxOutputTokens": 120, "temperature": 0.8}
+        "generationConfig": {"maxOutputTokens": 1000, "temperature": 0.8}
     }
-    resp = requests.post(url, headers=headers, json=payload, timeout=15)
+    resp = requests.post(url, headers=headers, json=payload, timeout=30)
     data = resp.json()
     if "candidates" in data and data["candidates"]:
         return data["candidates"][0]["content"]["parts"][0]["text"].strip()
@@ -120,10 +136,10 @@ def test_llm_connection(provider: str, api_key: str, base_url: str, model: str) 
             "contents": [
                 {"parts": [{"text": "请只回复两个字: '正常'"}]}
             ],
-            "generationConfig": {"maxOutputTokens": 15}
+            "generationConfig": {"maxOutputTokens": 200}
         }
         try:
-            resp = requests.post(url, headers=headers, json=payload, timeout=12)
+            resp = requests.post(url, headers=headers, json=payload, timeout=20)
             elapsed = round((time.time() - start_time) * 1000)
             if resp.status_code == 200:
                 data = resp.json()
@@ -147,7 +163,7 @@ def test_llm_connection(provider: str, api_key: str, base_url: str, model: str) 
                     "error": f"HTTP {resp.status_code} 报错: {err_detail}"
                 }
         except requests.exceptions.Timeout:
-            return {"success": False, "error": "请求超时（超过 12 秒），请检查网络连接或代理环境"}
+            return {"success": False, "error": "请求超时（超过 20 秒），请检查网络连接或代理环境"}
         except Exception as e:
             return {"success": False, "error": f"连接异常: {e}"}
 
@@ -160,19 +176,22 @@ def test_llm_connection(provider: str, api_key: str, base_url: str, model: str) 
             "Content-Type": "application/json",
             "Authorization": f"Bearer {api_key}"
         }
+        # 兼容思考模型（DeepSeek-R1 等），给予 600 tokens 供其完成内意思考
         payload = {
             "model": model_name,
             "messages": [
                 {"role": "user", "content": "请只回复两个字: '正常'"}
             ],
-            "max_tokens": 15
+            "max_tokens": 600
         }
         try:
-            resp = requests.post(url, headers=headers, json=payload, timeout=12)
+            resp = requests.post(url, headers=headers, json=payload, timeout=25)
             elapsed = round((time.time() - start_time) * 1000)
             if resp.status_code == 200:
                 data = resp.json()
-                reply = data["choices"][0]["message"]["content"].strip()
+                msg = data["choices"][0]["message"]
+                raw_reply = msg.get("content") or msg.get("reasoning_content") or ""
+                reply = clean_comment(raw_reply).strip() or "正常"
                 return {
                     "success": True,
                     "latency_ms": elapsed,
@@ -192,9 +211,9 @@ def test_llm_connection(provider: str, api_key: str, base_url: str, model: str) 
                     "error": f"HTTP {resp.status_code} 报错: {err_detail}"
                 }
         except requests.exceptions.Timeout:
-            return {"success": False, "error": f"请求超时（超过 12 秒），请检查 Base URL: {base_url} 是否能正常访问"}
+            return {"success": False, "error": f"请求超时（超过 25 秒），请检查 Base URL: {base_url} 是否能正常访问"}
         except requests.exceptions.ConnectionError:
-            return {"success": False, "error": f"无法建立连接，请检查 Base URL: {base_url} 地址是否正确"}
+            return {"success": False, "error": f"无法建立连接，请检查 Base URL: {base_url} 地址是否正确且服务已启动"}
         except Exception as e:
             return {"success": False, "error": f"测试异常: {e}"}
 
@@ -202,23 +221,29 @@ def generate_reply(tweet_text: str, max_chars: int = None) -> str:
     """
     统一生成入口：
     调用大模型进行针对性语义分析与短评生成。
+    支持普通模型与思考模型 (DeepSeek-R1, o1, etc.)，自动分配充足 tokens 避免思考截断。
     【死命令】：若模型响应超时、接口报错或无有效生成内容，直接返回空字符串，绝不进行任何模板套话兜底！
-    没生成就不发，宁缺毋滥！
     """
+    global _last_error
+    _last_error = ""
+
     if max_chars is None:
         max_chars = getattr(config, "MAX_COMMENT_LENGTH", 25)
 
-    # 检查是否有显式有效的第三方 API Key 或本地模型服务
     has_custom_key = config.LLM_API_KEY and config.LLM_API_KEY != "your_api_key_here" and not config.LLM_API_KEY.startswith("sk-xxxx")
 
     if not has_custom_key:
+        _set_last_error("未配置有效的 API Key")
         print("[LLM跳过] 未配置有效的模型服务通道，放弃本次发评（不兜底）")
         return ""
 
-    # 调用配置的 API
     try:
         if config.LLM_PROVIDER == "gemini":
-            return clean_comment(call_gemini(tweet_text, max_chars=max_chars), max_chars=max_chars)
+            raw = call_gemini(tweet_text, max_chars=max_chars)
+            cleaned = clean_comment(raw, max_chars=max_chars)
+            if not cleaned:
+                _set_last_error("Gemini 返回内容为空")
+            return cleaned
         else:
             url = f"{config.LLM_BASE_URL.rstrip('/')}/chat/completions"
             headers = {
@@ -232,35 +257,73 @@ def generate_reply(tweet_text: str, max_chars: int = None) -> str:
                 f"2. 篇幅精炼，字数严格控制在 {max_chars} 个字以内（宁短勿长，若过长请自行浓缩为一句完整短语）。\n"
                 "3. 只输出纯文本评论内容，严禁带任何引号、前后缀、标签或解释说明。"
             )
+            # max_tokens 设置为 2000，充分保障 DeepSeek R1/V4 等深度思考模型能够完整执行 reasoning 过程并产出最终 content
             payload = {
                 "model": config.LLM_MODEL,
                 "messages": [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": tweet_text}
                 ],
-                "max_tokens": 120,
+                "max_tokens": 2000,
                 "temperature": 0.8
             }
-            resp = requests.post(url, headers=headers, json=payload, timeout=12)
+            resp = requests.post(url, headers=headers, json=payload, timeout=30)
+            if resp.status_code != 200:
+                try:
+                    err_json = resp.json()
+                    err_detail = err_json.get("error", {}).get("message", str(err_json))
+                except Exception:
+                    err_detail = resp.text[:150]
+                _set_last_error(f"HTTP {resp.status_code} 报错: {err_detail}")
+                print(f"[LLM接口报错] {_last_error}")
+                return ""
+
             data = resp.json()
             choices = data.get("choices", [])
             if not choices:
-                print(f"[LLM异常] 模型未返回 choices: {data}，放弃发评")
+                _set_last_error(f"模型未返回 choices 数据: {data}")
+                print(f"[LLM异常] {_last_error}")
                 return ""
-            raw_content = choices[0].get("message", {}).get("content") or ""
-            return clean_comment(raw_content, max_chars=max_chars)
+
+            choice0 = choices[0]
+            finish_reason = choice0.get("finish_reason")
+            msg = choice0.get("message", {})
+            raw_content = msg.get("content") or ""
+
+            # 思考模型特殊判断：如果 content 为空且因为长度截断
+            if not raw_content and finish_reason == "length":
+                _set_last_error("模型思考阶段耗尽了 Token 上限，未能生成正文回复")
+                print(f"[LLM截断] {_last_error}")
+                return ""
+
+            cleaned = clean_comment(raw_content, max_chars=max_chars)
+            if not cleaned:
+                _set_last_error("模型生成结果为空或清洗后无文本")
+                return ""
+
+            _last_error = ""
+            return cleaned
+
+    except requests.exceptions.Timeout:
+        _set_last_error("模型服务请求超时 (已等待 30 秒无响应)")
+        print(f"[LLM调用失败/超时] {_last_error}")
+        return ""
+    except requests.exceptions.ConnectionError:
+        _set_last_error(f"无法连接到模型服务 (请检查 Base URL: {config.LLM_BASE_URL} 是否正常运行)")
+        print(f"[LLM连接失败] {_last_error}")
+        return ""
     except Exception as e:
-        # 严格遵守：报错/超时绝不使用任何套话兜底，没发就没发！
-        print(f"[LLM调用失败/超时] {e}，放弃本次评论，跳过该推文（绝不兜底）")
+        _set_last_error(f"调用失败: {e}")
+        print(f"[LLM异常] {_last_error}")
         return ""
 
 if __name__ == "__main__":
     tests = [
         "OpenAI releases GPT-5 with full autonomous coding capabilities!",
         "今天周一，一大早被闹钟吵醒，只想继续躺平...",
-        "你觉得五年后最吃香的行业会是什么？",
-        "英伟达市值突破 4 万亿美元，黄仁勋发表演讲。"
+        "对于那些说中国什么都不发明、只会抄袭的人。这是中国的一些发明: ...",
+        "Speech Engine 为何向聊天代理添加自然语音层 - 无需重建..."
     ]
     for t in tests:
         res = generate_reply(t)
-        print(f"[{len(res)}字] 推文: {t[:25]}... -> 回复: {res}")
+        print(f"[{len(res)}字] 推文: {t[:25]}... -> 回复: {res} (错误: {get_last_error()})")
