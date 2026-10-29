@@ -97,7 +97,7 @@ def call_gemini(tweet_text: str, max_chars: int = None) -> str:
                 ]
             }
         ],
-        "generationConfig": {"maxOutputTokens": 1000, "temperature": 0.8}
+        "generationConfig": {"temperature": 0.8}
     }
     resp = requests.post(url, headers=headers, json=payload, timeout=30)
     data = resp.json()
@@ -176,13 +176,12 @@ def test_llm_connection(provider: str, api_key: str, base_url: str, model: str) 
             "Content-Type": "application/json",
             "Authorization": f"Bearer {api_key}"
         }
-        # 兼容思考模型（DeepSeek-R1 等），给予 600 tokens 供其完成内意思考
+        # 完全不限制 max_tokens，避免对任何模型造成人为截断
         payload = {
             "model": model_name,
             "messages": [
                 {"role": "user", "content": "请只回复两个字: '正常'"}
-            ],
-            "max_tokens": 600
+            ]
         }
         try:
             resp = requests.post(url, headers=headers, json=payload, timeout=25)
@@ -257,14 +256,13 @@ def generate_reply(tweet_text: str, max_chars: int = None) -> str:
                 f"2. 篇幅精炼，字数严格控制在 {max_chars} 个字以内（宁短勿长，若过长请自行浓缩为一句完整短语）。\n"
                 "3. 只输出纯文本评论内容，严禁带任何引号、前后缀、标签或解释说明。"
             )
-            # max_tokens 设置为 2000，充分保障 DeepSeek R1/V4 等深度思考模型能够完整执行 reasoning 过程并产出最终 content
+            # 彻底取消任何人为的 max_tokens 限制！由模型在提示词引导下自然结束，彻底杜绝任何思考模型因 token 上限被中断
             payload = {
                 "model": config.LLM_MODEL,
                 "messages": [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": tweet_text}
                 ],
-                "max_tokens": 2000,
                 "temperature": 0.8
             }
             resp = requests.post(url, headers=headers, json=payload, timeout=30)
