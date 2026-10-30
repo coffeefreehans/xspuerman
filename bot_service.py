@@ -256,7 +256,10 @@ class BotService:
                 self.log(f"评论已成功发送至推文！", "success")
 
                 # P1 算法加权: 顺手给原推点赞，模拟真实高互动用户
-                if getattr(config, "AUTO_LIKE_ORIGINAL", True):
+                auto_like = getattr(config, "AUTO_LIKE_ORIGINAL", True)
+                if isinstance(auto_like, str):
+                    auto_like = auto_like.strip().lower() in ("true", "1", "yes")
+                if auto_like:
                     try:
                         like_btn = page.locator("article button[data-testid='like']").first
                         if like_btn.count() > 0 and like_btn.is_visible():

@@ -294,6 +294,26 @@ def generate_reply(tweet_text: str, max_chars: int = None) -> str:
                 print(f"[LLM截断] {_last_error}")
                 return ""
 
+            # 过滤大模型政治或安全拒答套话（避免把大模型的自我拒答当做评论发出去）
+            refusal_patterns = [
+                "对不起，我还没有学会",
+                "抱歉，我无法",
+                "抱歉，我不能",
+                "作为一个人工智能",
+                "作为ai",
+                "无法回答此类问题",
+                "无法提供此类内容",
+                "我无法对此进行评论",
+                "sorry, as an ai",
+                "i cannot assist with",
+                "i am unable to"
+            ]
+            raw_lower = raw_content.lower()
+            if any(rp in raw_lower for rp in refusal_patterns):
+                _set_last_error("模型针对敏感推文触发安全拒答，严格遵循不兜底原则放弃发评")
+                print(f"[LLM拒答过滤] {_last_error}")
+                return ""
+
             cleaned = clean_comment(raw_content, max_chars=max_chars)
             if not cleaned:
                 _set_last_error("模型生成结果为空或清洗后无文本")
