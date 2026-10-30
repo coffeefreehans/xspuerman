@@ -6,6 +6,7 @@ Twitter Bot 服务控制中心
 
 import os
 import sys
+import re
 import time
 import json
 import random
@@ -17,6 +18,30 @@ from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeo
 import config
 import llm_client
 
+def parse_twitter_metric(text: str) -> int:
+    """解析 Twitter 页面中的点赞数、回复数、浏览量字符串 (支持 1.2K, 3.5M, 1.2万 等)"""
+    if not text:
+        return 0
+    text = text.strip().replace(",", "")
+    match = re.search(r"([\d\.]+)\s*([KMBkmb万]?)", text)
+    if not match:
+        return 0
+    val_str, unit = match.groups()
+    try:
+        val = float(val_str)
+        unit = unit.upper()
+        if unit == "K":
+            return int(val * 1000)
+        elif unit == "M":
+            return int(val * 1000000)
+        elif unit == "B":
+            return int(val * 1000000000)
+        elif unit == "万":
+            return int(val * 10000)
+        return int(val)
+    except Exception:
+        return 0
+
 class BotService:
     def __init__(self):
         self.is_running = False
@@ -27,6 +52,8 @@ class BotService:
         self.log_subscribers = []
         self.lock = threading.Lock()
         self._in_rest_logged = False
+        self._active_page = None
+        self._last_auto_health_check = 0
 
     def log(self, message: str, level: str = "info"):
         now_str = datetime.now().strftime("%H:%M:%S")
@@ -66,7 +93,7 @@ class BotService:
         today = datetime.now().strftime("%Y-%m-%d")
         return history["daily_stats"].get(today, 0)
 
-    def mark_replied(self, tweet_id: str, author: str, tweet_text: str, reply_text: str):
+    def mark_replied(self, tweet_id: str, author: str, tweet_text: str, reply_text: str, tweet_url: str = ""):
         history = self.get_history()
         today = datetime.now().strftime("%Y-%m-%d")
         history["daily_stats"][today] = history["daily_stats"].get(today, 0) + 1
@@ -74,6 +101,12 @@ class BotService:
             "author": author,
             "tweet_text": tweet_text,
             "reply_text": reply_text,
+            "tweet_url": tweet_url,
+            "likes": 0,
+            "replies_count": 0,
+            "views": 0,
+            "visibility": "normal",
+            "last_checked": datetime.now().isoformat(),
             "timestamp": datetime.now().isoformat()
         }
         self.save_history(history)
@@ -221,6 +254,17 @@ class BotService:
                 submit_btn.click()
                 time.sleep(3)
                 self.log(f"评论已成功发送至推文！", "success")
+
+                # P1 算法加权: 顺手给原推点赞，模拟真实高互动用户
+                if getattr(config, "AUTO_LIKE_ORIGINAL", True):
+                    try:
+                        like_btn = page.locator("article button[data-testid='like']").first
+                        if like_btn.count() > 0 and like_btn.is_visible():
+                            like_btn.click()
+                            time.sleep(1)
+                            self.log("❤️ [算法加权] 已自动点赞原推，提升推文互动加权与博主亲密度", "info")
+                    except Exception as e:
+                        pass
                 return True
             else:
                 self.log("发送按钮未激活，跳过此条", "warning")
@@ -329,7 +373,7 @@ class BotService:
                 success = self.reply_to_tweet(page, full_tweet_url, reply)
 
                 if success:
-                    self.mark_replied(tweet_id, author, tweet_text, reply)
+                    self.mark_replied(tweet_id, author, tweet_text, reply, full_tweet_url)
                     done = self.get_today_count()
                     self.log(f"今日进度更新: {done}/{config.DAILY_LIMIT} 条", "success")
 
@@ -452,7 +496,7 @@ class BotService:
                     success = self.reply_to_tweet(page, full_tweet_url, reply)
 
                     if success:
-                        self.mark_replied(tweet_id, author, tweet_text, reply)
+                        self.mark_replied(tweet_id, author, tweet_text, reply, full_tweet_url)
                         done = self.get_today_count()
                         self.log(f"今日进度更新: {done}/{config.DAILY_LIMIT} 条", "success")
 
@@ -478,6 +522,320 @@ class BotService:
             self.log(f"扫描主页时间线异常: {e}", "error")
 
         return 0
+
+    def check_reply_visibility_on_tweet(self, page, tweet_url: str, reply_text: str) -> dict:
+        """
+        P0 防坑自检 & P3 互动数据复盘:
+        访问已回复的推文页面，检测我们的评论是否被正常公开展示、被折叠 (probable spam)，
+        同时抓取点赞数、二次回复数、浏览量。
+        """
+        res = {
+            "visibility": "normal",
+            "likes": 0,
+            "replies_count": 0,
+            "views": 0
+        }
+        if not tweet_url:
+            return res
+
+        try:
+            page.goto(tweet_url, timeout=30000)
+            page.wait_for_load_state("domcontentloaded")
+            time.sleep(3)
+
+            page.evaluate("window.scrollBy(0, 500)")
+            time.sleep(1.5)
+
+            page_text = page.content().lower()
+            spam_indicators = ["probable spam", "可能存在垃圾内容", "offensive content", "冒犯性内容", "show more replies"]
+            has_spam_warning = any(ind in page_text for ind in spam_indicators)
+
+            search_prefix = reply_text[:12] if len(reply_text) >= 12 else reply_text
+            articles = page.locator("article").all()
+            matched_article = None
+
+            for art in articles[1:]:
+                try:
+                    art_text = art.inner_text()
+                    if search_prefix in art_text:
+                        matched_article = art
+                        break
+                except Exception:
+                    continue
+
+            if matched_article:
+                res["visibility"] = "normal"
+                try:
+                    like_loc = matched_article.locator("button[data-testid='like'], button[data-testid='unlike']")
+                    if like_loc.count() > 0:
+                        txt = like_loc.first.inner_text() or like_loc.first.get_attribute("aria-label") or ""
+                        res["likes"] = parse_twitter_metric(txt)
+
+                    reply_loc = matched_article.locator("button[data-testid='reply']")
+                    if reply_loc.count() > 0:
+                        txt = reply_loc.first.inner_text() or reply_loc.first.get_attribute("aria-label") or ""
+                        res["replies_count"] = parse_twitter_metric(txt)
+
+                    view_loc = matched_article.locator("a[href*='/analytics']")
+                    if view_loc.count() > 0:
+                        txt = view_loc.first.inner_text() or view_loc.first.get_attribute("aria-label") or ""
+                        res["views"] = parse_twitter_metric(txt)
+                except Exception:
+                    pass
+            else:
+                if has_spam_warning:
+                    res["visibility"] = "folded"
+                else:
+                    res["visibility"] = "normal"
+        except Exception as e:
+            pass
+
+        return res
+
+    def run_health_check(self, page, limit: int = 3) -> dict:
+        """
+        P0 批量防坑自检：抽检最近 limit 条已评推文，检查账号是否遭遇 shadowban 或折叠
+        """
+        history = self.get_history()
+        replied_dict = history.get("replied_ids", {})
+        if not replied_dict:
+            self.log("[防坑自检] 暂无已发布的评论历史记录，无需自检", "info")
+            return {"total": 0, "normal": 0, "health_rate": 100}
+
+        sorted_items = sorted(
+            replied_dict.items(),
+            key=lambda item: item[1].get("timestamp", ""),
+            reverse=True
+        )
+        sample = [x for x in sorted_items if x[1].get("tweet_url")][:limit]
+        if not sample:
+            self.log("[防坑自检] 历史记录中未包含完整推文 URL，自检跳过", "info")
+            return {"total": 0, "normal": 0, "health_rate": 100}
+
+        self.log(f"🛡️ 启动 P0 防坑可见度自检，正在抽查最近 {len(sample)} 条已发短评...", "info")
+        normal_count = 0
+        for tid, data in sample:
+            url = data.get("tweet_url")
+            author = data.get("author", "博主")
+            reply_text = data.get("reply_text", "")
+            self.log(f"正在核验推文: @{author} ({url})...", "info")
+            chk = self.check_reply_visibility_on_tweet(page, url, reply_text)
+
+            data["visibility"] = chk["visibility"]
+            data["likes"] = max(data.get("likes", 0), chk["likes"])
+            data["replies_count"] = max(data.get("replies_count", 0), chk["replies_count"])
+            data["views"] = max(data.get("views", 0), chk["views"])
+            data["last_checked"] = datetime.now().isoformat()
+
+            if chk["visibility"] == "normal":
+                normal_count += 1
+                self.log(f" 自检结果 [@{author}]: 正常公开展示 (获赞: {chk['likes']}, 二次互动: {chk['replies_count']})", "success")
+            elif chk["visibility"] == "folded":
+                self.log(f"⚠️ 自检预警 [@{author}]: 评论疑似被 Twitter 系统折叠（Probable Spam），建议提高发评间隔与文案多样性！", "warning")
+            time.sleep(2)
+
+        self.save_history(history)
+        rate = round((normal_count / len(sample)) * 100, 1)
+        self.log(f"🛡️ 防坑自检完成！抽检 {len(sample)} 条，正常公开展示率: {rate}%", "success" if rate >= 80 else "warning")
+        return {"total": len(sample), "normal": normal_count, "health_rate": rate}
+
+    def refresh_interaction_analytics(self, page, limit: int = 10) -> int:
+        """
+        P3 效果复盘：批量回访最近已发布的神评，拉取最新的点赞数、回复数和曝光数据
+        """
+        history = self.get_history()
+        replied_dict = history.get("replied_ids", {})
+        if not replied_dict:
+            self.log("[效果复盘] 暂无可复盘的评论数据", "info")
+            return 0
+
+        sorted_items = sorted(
+            replied_dict.items(),
+            key=lambda item: item[1].get("timestamp", ""),
+            reverse=True
+        )
+        sample = [x for x in sorted_items if x[1].get("tweet_url")][:limit]
+        self.log(f"🔄 启动 P3 效果复盘，正在回访最近 {len(sample)} 条神评互动数据...", "info")
+
+        refreshed = 0
+        for tid, data in sample:
+            url = data.get("tweet_url")
+            author = data.get("author", "未知")
+            reply_text = data.get("reply_text", "")
+            chk = self.check_reply_visibility_on_tweet(page, url, reply_text)
+
+            data["likes"] = chk["likes"]
+            data["replies_count"] = chk["replies_count"]
+            data["views"] = chk["views"]
+            data["visibility"] = chk["visibility"]
+            data["last_checked"] = datetime.now().isoformat()
+            refreshed += 1
+            time.sleep(1.5)
+
+        self.save_history(history)
+        self.log(f" 效果复盘完成！已同步更新 {refreshed} 条神评互动数据", "success")
+        return refreshed
+
+    def check_notifications_and_followup(self, page):
+        """
+        P1 算法加权 - 巡检通知中心并自动二阶跟帖互动:
+        检测是否有博主或网友回复了我们的神评，由 AI 接梗二次回复，形成高热度互动帖
+        """
+        if not getattr(config, "ENABLE_SECOND_REPLY", True):
+            return
+
+        try:
+            self.log("🔔 [算法加权] 巡检通知中心，检查是否有网友或博主跟帖回复...", "info")
+            page.goto("https://x.com/notifications", timeout=30000)
+            page.wait_for_load_state("domcontentloaded")
+            time.sleep(3)
+
+            history = self.get_history()
+            second_replied = history.get("second_replied_ids", [])
+
+            cells = page.locator("div[data-testid='cellInnerDiv']").all()
+            for cell in cells[:4]:
+                try:
+                    txt = cell.inner_text()
+                    if "replied" in txt.lower() or "回复" in txt or "提及" in txt:
+                        link = cell.locator("a[href*='/status/']").first
+                        if link.count() == 0:
+                            continue
+                        href = link.get_attribute("href")
+                        if not href:
+                            continue
+                        tweet_url = f"https://x.com{href}" if href.startswith("/") else href
+
+                        status_match = re.search(r"/status/(\d+)", tweet_url)
+                        status_id = status_match.group(1) if status_match else tweet_url
+                        if status_id in second_replied:
+                            continue
+
+                        self.log(f"发现新的互动跟帖！准备由 AI 进行二阶接梗互动: {tweet_url}", "info")
+                        reply_prompt = f"有推特网友对我刚才的神评回复了内容：“{txt[:60]}”。请针对性输出一句简短、幽默、高网感的互动接梗："
+                        followup_comment = llm_client.generate_reply(reply_prompt)
+                        if followup_comment:
+                            if self.reply_to_tweet(page, tweet_url, followup_comment):
+                                second_replied.append(status_id)
+                                history["second_replied_ids"] = second_replied
+                                self.save_history(history)
+                                self.log(f" [二阶跟帖] 成功回复网友跟帖: \"{followup_comment}\"！互动热度加权成功", "success")
+                                time.sleep(random.randint(15, 30))
+                                break
+                except Exception:
+                    continue
+        except Exception as e:
+            pass
+
+    def _run_standalone_action(self, action_name: str, action_func):
+        """支持在工作线程运行中复用 page，或者在停止时启动独立临时浏览器执行"""
+        def _exec():
+            if self.is_running and hasattr(self, "_active_page") and self._active_page:
+                try:
+                    action_func(self._active_page)
+                except Exception as e:
+                    self.log(f"{action_name} 执行异常: {e}", "error")
+            else:
+                try:
+                    self.log(f"正在调起后台浏览器执行: {action_name}...", "info")
+                    with sync_playwright() as p:
+                        try:
+                            browser = p.chromium.launch(channel=config.BROWSER_CHANNEL, headless=True)
+                        except Exception:
+                            browser = p.chromium.launch(headless=True)
+                        context = browser.new_context(
+                            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
+                        )
+                        auth_token = getattr(config, "TWITTER_AUTH_TOKEN", "").strip()
+                        if auth_token:
+                            context.add_cookies([{
+                                "name": "auth_token",
+                                "value": auth_token,
+                                "domain": ".x.com",
+                                "path": "/",
+                                "secure": True,
+                                "httpOnly": True
+                            }])
+                        page = context.new_page()
+                        action_func(page)
+                        browser.close()
+                except Exception as e:
+                    self.log(f"{action_name} 临时浏览器执行失败: {e}", "error")
+
+        th = threading.Thread(target=_exec, daemon=True)
+        th.start()
+        return True
+
+    def trigger_health_check(self) -> bool:
+        return self._run_standalone_action("防坑自检", lambda p: self.run_health_check(p, limit=3))
+
+    def trigger_refresh_analytics(self) -> bool:
+        return self._run_standalone_action("复盘互动数据", lambda p: self.refresh_interaction_analytics(p, limit=8))
+
+    def get_analytics_overview(self) -> dict:
+        """
+        P3 汇总神评获赞、二次回复、账号可见度健康率、爆款金榜 Top 5 与引流博主榜
+        """
+        history = self.get_history()
+        replied_dict = history.get("replied_ids", {})
+
+        total_replied = len(replied_dict)
+        total_likes = 0
+        total_second_replies = 0
+        max_likes = 0
+        normal_count = 0
+        checked_count = 0
+
+        author_likes = {}
+        all_items = []
+
+        for tid, data in replied_dict.items():
+            l = data.get("likes", 0)
+            r = data.get("replies_count", 0)
+            v = data.get("views", 0)
+            vis = data.get("visibility", "normal")
+            author = data.get("author", "未知")
+
+            total_likes += l
+            total_second_replies += r
+            if l > max_likes:
+                max_likes = l
+
+            if "last_checked" in data:
+                checked_count += 1
+                if vis == "normal":
+                    normal_count += 1
+
+            author_likes[author] = author_likes.get(author, 0) + l
+
+            all_items.append({
+                "tweet_id": tid,
+                "author": author,
+                "tweet_text": data.get("tweet_text", ""),
+                "reply_text": data.get("reply_text", ""),
+                "tweet_url": data.get("tweet_url", ""),
+                "likes": l,
+                "replies_count": r,
+                "views": v,
+                "visibility": vis,
+                "timestamp": data.get("timestamp", "")
+            })
+
+        top_comments = sorted(all_items, key=lambda x: (x["likes"], x["replies_count"]), reverse=True)[:5]
+        top_authors = sorted(author_likes.items(), key=lambda x: x[1], reverse=True)[:5]
+        top_authors_list = [{"author": a, "likes": l} for a, l in top_authors]
+        health_rate = round((normal_count / checked_count * 100), 1) if checked_count > 0 else 100.0
+
+        return {
+            "total_replied": total_replied,
+            "total_likes": total_likes,
+            "total_second_replies": total_second_replies,
+            "max_likes": max_likes,
+            "health_rate": health_rate,
+            "checked_count": checked_count,
+            "top_comments": top_comments,
+            "top_authors": top_authors_list
+        }
 
     def _clean_lingering_locks(self):
         """清理残留的 Chrome 锁文件与僵尸进程，防止 ProcessSingleton 冲突"""
@@ -583,6 +941,7 @@ class BotService:
                         self.log(f"注入 Cookie 失败: {ck_err}", "warning")
 
                 page = browser_context.pages[0] if browser_context.pages else browser_context.new_page()
+                self._active_page = page
 
                 while not self.stop_requested:
                     # 检查是否处于设定的休息时间段 (支持多时段暂停不发评)
@@ -669,6 +1028,23 @@ class BotService:
                             if res == 1:
                                 replied_in_round += 1
 
+                    # P1 算法加权: 巡检通知中心并二阶跟帖接梗互动
+                    if getattr(config, "ENABLE_SECOND_REPLY", True) and not self.stop_requested:
+                        try:
+                            self.check_notifications_and_followup(page)
+                        except Exception:
+                            pass
+
+                    # P0 防坑自检: 定期轻量自检（每 45 分钟巡查一次最近已发评论的展示状态）
+                    if getattr(config, "ENABLE_HEALTH_CHECK", True) and not self.stop_requested:
+                        now_t = time.time()
+                        if now_t - getattr(self, "_last_auto_health_check", 0) > 2700:
+                            try:
+                                self.run_health_check(page, limit=2)
+                            except Exception:
+                                pass
+                            self._last_auto_health_check = now_t
+
                     if not self.stop_requested and replied_in_round == 0:
                         idle_wait = random.randint(120, 200)
                         self.current_action = f"本轮扫描完毕，等待 {idle_wait}s 刷新"
@@ -683,6 +1059,7 @@ class BotService:
         except Exception as e:
             self.log(f"工作线程异常退出: {e}", "error")
         finally:
+            self._active_page = None
             self.is_running = False
             self.current_action = "已停止"
             self.log("Twitter AI 自动运营工作线程已停止", "warning")

@@ -114,6 +114,11 @@ MAX_DELAY_SECONDS = int(os.getenv("MAX_DELAY_SECONDS", "420"))
 ENABLE_FRESH_FILTER = os.getenv("ENABLE_FRESH_FILTER", "false").lower() == "true"
 MAX_TWEET_AGE_MINUTES = int(os.getenv("MAX_TWEET_AGE_MINUTES", "20"))
 
+# 算法加权与运营自检设置
+AUTO_LIKE_ORIGINAL = os.getenv("AUTO_LIKE_ORIGINAL", "true").lower() == "true"
+ENABLE_SECOND_REPLY = os.getenv("ENABLE_SECOND_REPLY", "true").lower() == "true"
+ENABLE_HEALTH_CHECK = os.getenv("ENABLE_HEALTH_CHECK", "true").lower() == "true"
+
 # 运行模式: mixed(智能混合-监控+主页推荐), foryou(仅主页为你推荐流), targets(仅监控账号)
 COMMENT_MODE = os.getenv("COMMENT_MODE", "mixed").lower()
 

@@ -282,41 +282,187 @@
         </div>
       </div>
 
-      <!-- Tab 4: 评论历史记录 -->
-      <div v-show="activeTab === 'history'" class="bg-[#111622] border border-[#1f293d] rounded-2xl overflow-hidden">
-        <div class="p-4 border-b border-[#1f293d] flex justify-between items-center">
-          <div class="flex items-center gap-2">
-            <h3 class="text-sm font-bold text-white">📜 评论发布历史明细</h3>
-            <span class="text-xs px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/30">
-              共 {{ history.length }} 条记录
+      <!-- Tab 4: 评论历史与效果复盘 -->
+      <div v-show="activeTab === 'history'" class="space-y-5">
+        
+        <!-- P3 效果复盘与 P0 防坑自检数据大盘 -->
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-3.5">
+          <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-4 flex flex-col justify-between">
+            <span class="text-xs text-slate-400 font-medium flex items-center gap-1.5">
+              <span>👍</span> 累计神评获赞
             </span>
+            <div class="mt-2 flex items-baseline gap-2">
+              <span class="text-2xl font-black text-amber-400 font-mono">{{ analyticsData.total_likes }}</span>
+              <span class="text-[11px] text-slate-500">点赞总数</span>
+            </div>
           </div>
-          <button @click="fetchHistory" class="text-xs text-sky-400 hover:text-sky-300 hover:underline flex items-center gap-1">
-            <span>🔄</span> 刷新
-          </button>
+
+          <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-4 flex flex-col justify-between">
+            <span class="text-xs text-slate-400 font-medium flex items-center gap-1.5">
+              <span>💬</span> 网友二次回复
+            </span>
+            <div class="mt-2 flex items-baseline gap-2">
+              <span class="text-2xl font-black text-sky-400 font-mono">{{ analyticsData.total_second_replies }}</span>
+              <span class="text-[11px] text-slate-500">跟帖热度</span>
+            </div>
+          </div>
+
+          <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-4 flex flex-col justify-between">
+            <span class="text-xs text-slate-400 font-medium flex items-center gap-1.5">
+              <span>🏆</span> 最高单条获赞
+            </span>
+            <div class="mt-2 flex items-baseline gap-2">
+              <span class="text-2xl font-black text-purple-400 font-mono">{{ analyticsData.max_likes }}</span>
+              <span class="text-[11px] text-slate-500">单条爆发</span>
+            </div>
+          </div>
+
+          <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-4 flex flex-col justify-between">
+            <span class="text-xs text-slate-400 font-medium flex items-center gap-1.5">
+              <span>🛡️</span> 账号公开健康率
+            </span>
+            <div class="mt-2 flex items-baseline gap-2">
+              <span class="text-2xl font-black font-mono" :class="analyticsData.health_rate >= 80 ? 'text-emerald-400' : 'text-rose-400'">
+                {{ analyticsData.health_rate }}%
+              </span>
+              <span class="text-[11px]" :class="analyticsData.health_rate >= 80 ? 'text-emerald-500' : 'text-rose-400'">
+                {{ analyticsData.health_rate >= 80 ? '展示正常' : '疑似折叠' }}
+              </span>
+            </div>
+          </div>
         </div>
-        <div class="overflow-x-auto">
-          <table class="w-full text-left text-xs text-slate-300">
-            <thead class="bg-[#161d2d] text-slate-400 font-semibold border-b border-[#1f293d]">
-              <tr>
-                <th class="py-3 px-4 w-36">目标账号</th>
-                <th class="py-3 px-4 w-5/12">推文原内容</th>
-                <th class="py-3 px-4">AI 实际评论内容</th>
-                <th class="py-3 px-4 w-44 text-right">发送时间</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-[#1f293d]">
-              <tr v-if="history.length === 0">
-                <td colspan="4" class="py-8 text-center text-slate-500">暂无评论记录，启动机器人后会自动汇总在此</td>
-              </tr>
-              <tr v-for="h in history" :key="h.tweet_id" class="hover:bg-[#151c2a] transition">
-                <td class="py-3.5 px-4 font-mono font-medium text-sky-400 align-top">@{{ h.author }}</td>
-                <td class="py-3.5 px-4 text-slate-300 break-words leading-relaxed align-top">{{ h.tweet_text }}</td>
-                <td class="py-3.5 px-4 font-semibold text-emerald-400 break-words leading-relaxed align-top">"{{ h.reply_text }}"</td>
-                <td class="py-3.5 px-4 text-right text-slate-400 font-mono text-[11px] whitespace-nowrap align-top">{{ formatTime(h.timestamp) }}</td>
-              </tr>
-            </tbody>
-          </table>
+
+        <!-- 爆款金榜 & 引流博主榜 -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <!-- 🔥 爆款神评金榜 Top 5 -->
+          <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-4 space-y-3">
+            <div class="flex items-center justify-between border-b border-[#1f293d] pb-2.5">
+              <h4 class="text-xs font-bold text-white flex items-center gap-1.5">
+                <span>🔥</span> 爆款神评金榜 (Top 5)
+              </h4>
+              <span class="text-[11px] text-slate-500">互动最高短评</span>
+            </div>
+            <div v-if="!analyticsData.top_comments || analyticsData.top_comments.length === 0" class="py-6 text-center text-xs text-slate-500">
+              暂无已回访数据，点击右上角【🔄 刷新互动数据】拉取
+            </div>
+            <div v-else class="space-y-2.5">
+              <div v-for="(item, idx) in analyticsData.top_comments" :key="item.tweet_id" class="p-2.5 bg-[#161d2d] rounded-xl border border-[#232d42] flex flex-col gap-1.5">
+                <div class="flex items-center justify-between text-xs">
+                  <div class="flex items-center gap-1.5">
+                    <span class="w-4 h-4 rounded-full flex items-center justify-center text-[10px] font-bold"
+                          :class="idx === 0 ? 'bg-amber-500 text-black' : (idx === 1 ? 'bg-slate-300 text-black' : (idx === 2 ? 'bg-amber-700 text-white' : 'bg-slate-700 text-slate-300'))">
+                      {{ idx + 1 }}
+                    </span>
+                    <span class="text-sky-400 font-mono font-medium">@{{ item.author }}</span>
+                  </div>
+                  <div class="flex items-center gap-2 text-[11px] font-mono">
+                    <span class="text-amber-400">👍 {{ item.likes }}</span>
+                    <span class="text-sky-400">💬 {{ item.replies_count }}</span>
+                    <a v-if="item.tweet_url" :href="item.tweet_url" target="_blank" class="text-slate-400 hover:text-white">🔗</a>
+                  </div>
+                </div>
+                <div class="text-xs text-emerald-300 font-medium">"{{ item.reply_text }}"</div>
+                <div class="text-[10px] text-slate-400 truncate">原推: {{ item.tweet_text }}</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 🎯 最佳引流博主榜 Top 5 -->
+          <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-4 space-y-3">
+            <div class="flex items-center justify-between border-b border-[#1f293d] pb-2.5">
+              <h4 class="text-xs font-bold text-white flex items-center gap-1.5">
+                <span>🎯</span> 最佳引流博主榜 (Top 5)
+              </h4>
+              <span class="text-[11px] text-slate-500">获赞最多目标账号</span>
+            </div>
+            <div v-if="!analyticsData.top_authors || analyticsData.top_authors.length === 0" class="py-6 text-center text-xs text-slate-500">
+              暂无账号互动排行
+            </div>
+            <div v-else class="space-y-2">
+              <div v-for="(auth, idx) in analyticsData.top_authors" :key="auth.author" class="flex items-center justify-between p-2.5 bg-[#161d2d] rounded-xl border border-[#232d42]">
+                <div class="flex items-center gap-2">
+                  <span class="w-5 h-5 rounded-lg flex items-center justify-center text-[10px] font-bold bg-[#1e273a] text-sky-400">
+                    #{{ idx + 1 }}
+                  </span>
+                  <span class="text-xs font-mono font-medium text-white">@{{ auth.author }}</span>
+                </div>
+                <div class="flex items-center gap-1 text-xs font-mono text-amber-400 font-bold">
+                  <span>👍 {{ auth.likes }}</span>
+                  <span class="text-[10px] text-slate-500 font-normal">获赞贡献</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 详细评论历史表单 -->
+        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl overflow-hidden">
+          <div class="p-4 border-b border-[#1f293d] flex flex-wrap justify-between items-center gap-3">
+            <div class="flex items-center gap-2">
+              <h3 class="text-sm font-bold text-white">📜 评论发布历史与可见度检测</h3>
+              <span class="text-xs px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/30">
+                共 {{ history.length }} 条记录
+              </span>
+            </div>
+            <div class="flex items-center gap-2">
+              <button @click="triggerHealthCheck" :disabled="checkingHealth"
+                      class="px-2.5 py-1 text-xs rounded-lg font-medium bg-rose-500/10 text-rose-300 border border-rose-500/30 hover:bg-rose-500/20 transition flex items-center gap-1 disabled:opacity-50">
+                <span>🛡️</span> {{ checkingHealth ? '自检中...' : '一键防坑自检' }}
+              </button>
+              <button @click="triggerRefreshAnalytics" :disabled="refreshingAnalytics"
+                      class="px-2.5 py-1 text-xs rounded-lg font-medium bg-amber-500/10 text-amber-300 border border-amber-500/30 hover:bg-amber-500/20 transition flex items-center gap-1 disabled:opacity-50">
+                <span>🔄</span> {{ refreshingAnalytics ? '拉取中...' : '刷新互动数据' }}
+              </button>
+              <button @click="fetchHistory" class="text-xs text-sky-400 hover:text-sky-300 hover:underline flex items-center gap-1 ml-1">
+                <span>⚡</span> 刷新列表
+              </button>
+            </div>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs text-slate-300">
+              <thead class="bg-[#161d2d] text-slate-400 font-semibold border-b border-[#1f293d]">
+                <tr>
+                  <th class="py-3 px-4 w-32">目标账号</th>
+                  <th class="py-3 px-4 w-4/12">推文原内容</th>
+                  <th class="py-3 px-4">AI 实际评论</th>
+                  <th class="py-3 px-3 w-16 text-center">获赞</th>
+                  <th class="py-3 px-3 w-16 text-center">回复</th>
+                  <th class="py-3 px-3 w-24 text-center">展示状态</th>
+                  <th class="py-3 px-4 w-36 text-right">发送时间</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-[#1f293d]">
+                <tr v-if="history.length === 0">
+                  <td colspan="7" class="py-8 text-center text-slate-500">暂无评论记录，启动机器人后会自动汇总在此</td>
+                </tr>
+                <tr v-for="h in history" :key="h.tweet_id" class="hover:bg-[#151c2a] transition">
+                  <td class="py-3.5 px-4 font-mono font-medium text-sky-400 align-top">
+                    <a v-if="h.tweet_url" :href="h.tweet_url" target="_blank" class="hover:underline flex items-center gap-1">
+                      @{{ h.author }} <span class="text-[10px] text-slate-500">🔗</span>
+                    </a>
+                    <span v-else>@{{ h.author }}</span>
+                  </td>
+                  <td class="py-3.5 px-4 text-slate-300 break-words leading-relaxed align-top">{{ h.tweet_text }}</td>
+                  <td class="py-3.5 px-4 font-semibold text-emerald-400 break-words leading-relaxed align-top">"{{ h.reply_text }}"</td>
+                  <td class="py-3.5 px-3 text-center font-mono font-bold align-top" :class="h.likes > 0 ? 'text-amber-400' : 'text-slate-500'">
+                    {{ h.likes || 0 }}
+                  </td>
+                  <td class="py-3.5 px-3 text-center font-mono font-bold align-top" :class="h.replies_count > 0 ? 'text-sky-400' : 'text-slate-500'">
+                    {{ h.replies_count || 0 }}
+                  </td>
+                  <td class="py-3.5 px-3 text-center align-top">
+                    <span v-if="h.visibility === 'folded'" class="px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/30">
+                      疑似折叠
+                    </span>
+                    <span v-else class="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                      正常公开
+                    </span>
+                  </td>
+                  <td class="py-3.5 px-4 text-right text-slate-400 font-mono text-[11px] whitespace-nowrap align-top">{{ formatTime(h.timestamp) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
 
@@ -460,6 +606,69 @@
                   💡 推荐设置 <b>15 ~ 30</b> 分钟。系统将仅对发布时间在该时限内的新推文生成回复，超过时限自动跳过，绝不浪费发评名额。
                 </div>
               </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 卡片: 🚀 算法加权与推特运营防坑自检 -->
+        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-4">
+          <div class="border-b border-[#1f293d] pb-3">
+            <h3 class="text-sm font-bold text-white flex items-center gap-2">
+              <span>🚀</span> 算法加权与推特运营防坑自检 (Growth & Safety)
+            </h3>
+            <p class="text-xs text-slate-400 mt-0.5">Twitter 算法权重机制配置：原推加权互动、二阶对话跟帖接梗与 Shadowban 预防</p>
+          </div>
+
+          <div class="space-y-4">
+            <!-- 自动点赞原推 -->
+            <div class="flex items-start justify-between p-3.5 bg-[#182030]/60 rounded-xl border border-[#232d42]">
+              <div class="space-y-1">
+                <label class="text-xs text-white font-semibold flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" v-model="settings.auto_like_original" class="rounded bg-[#111622] border-slate-700 text-sky-500 focus:ring-0">
+                  <span>❤️ 发评后自动顺手点赞原推 (算法亲密度加权)</span>
+                </label>
+                <p class="text-[11px] text-slate-400 ml-5 leading-relaxed">
+                  发评成功后自动为原推文点赞。Twitter 算法偏好与原推形成双向互动的高粘性账号，能有效提升作者对你评论的亲密度和关注概率。
+                </p>
+              </div>
+              <span class="text-xs px-2 py-0.5 rounded-full font-medium"
+                    :class="settings.auto_like_original ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-slate-800 text-slate-500'">
+                {{ settings.auto_like_original ? '已启用' : '已停用' }}
+              </span>
+            </div>
+
+            <!-- 自动二阶跟帖互动 -->
+            <div class="flex items-start justify-between p-3.5 bg-[#182030]/60 rounded-xl border border-[#232d42]">
+              <div class="space-y-1">
+                <label class="text-xs text-white font-semibold flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" v-model="settings.enable_second_reply" class="rounded bg-[#111622] border-slate-700 text-sky-500 focus:ring-0">
+                  <span>💬 自动二阶跟帖互动 (网友回复时 AI 自动接梗)</span>
+                </label>
+                <p class="text-[11px] text-slate-400 ml-5 leading-relaxed">
+                  自动巡查通知中心。当原推博主或网友在你的神评下方二次回复时，AI 自动针对性接梗二次互动，将评论楼层推向全帖热评最高位！
+                </p>
+              </div>
+              <span class="text-xs px-2 py-0.5 rounded-full font-medium"
+                    :class="settings.enable_second_reply ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30' : 'bg-slate-800 text-slate-500'">
+                {{ settings.enable_second_reply ? '已启用' : '已停用' }}
+              </span>
+            </div>
+
+            <!-- 自动防坑健康巡检 -->
+            <div class="flex items-start justify-between p-3.5 bg-[#182030]/60 rounded-xl border border-[#232d42]">
+              <div class="space-y-1">
+                <label class="text-xs text-white font-semibold flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" v-model="settings.enable_health_check" class="rounded bg-[#111622] border-slate-700 text-sky-500 focus:ring-0">
+                  <span>🛡️ 自动防坑健康巡检 (Shadowban & 折叠检测)</span>
+                </label>
+                <p class="text-[11px] text-slate-400 ml-5 leading-relaxed">
+                  每隔 45 分钟自动抽检已发评论在推特上的实际可见状态。若发现评论被放入垃圾折叠区 (Probable Spam)，控制台会实时弹出预警。
+                </p>
+              </div>
+              <span class="text-xs px-2 py-0.5 rounded-full font-medium"
+                    :class="settings.enable_health_check ? 'bg-purple-500/20 text-purple-300 border border-purple-500/30' : 'bg-slate-800 text-slate-500'">
+                {{ settings.enable_health_check ? '已启用' : '已停用' }}
+              </span>
             </div>
           </div>
         </div>
@@ -804,6 +1013,9 @@
           comment_mode: 'mixed',
           enable_fresh_filter: false,
           max_tweet_age_minutes: 20,
+          auto_like_original: true,
+          enable_second_reply: true,
+          enable_health_check: true,
           headless: false,
           close_to_tray: true
         });
@@ -827,10 +1039,65 @@
           }
         };
 
+        const analyticsData = ref({
+          total_replied: 0,
+          total_likes: 0,
+          total_second_replies: 0,
+          max_likes: 0,
+          health_rate: 100,
+          checked_count: 0,
+          top_comments: [],
+          top_authors: []
+        });
+        const refreshingAnalytics = ref(false);
+        const checkingHealth = ref(false);
+
+        const fetchAnalytics = async () => {
+          try {
+            const res = await fetch('/api/analytics/overview');
+            if (res.ok) {
+              analyticsData.value = await res.json();
+            }
+          } catch (e) {
+            console.error('获取复盘数据失败', e);
+          }
+        };
+
+        const triggerRefreshAnalytics = async () => {
+          refreshingAnalytics.value = true;
+          try {
+            await fetch('/api/analytics/refresh', { method: 'POST' });
+            setTimeout(async () => {
+              await fetchAnalytics();
+              await fetchHistory();
+              refreshingAnalytics.value = false;
+            }, 4000);
+          } catch (e) {
+            console.error(e);
+            refreshingAnalytics.value = false;
+          }
+        };
+
+        const triggerHealthCheck = async () => {
+          checkingHealth.value = true;
+          try {
+            await fetch('/api/health/check', { method: 'POST' });
+            setTimeout(async () => {
+              await fetchAnalytics();
+              await fetchHistory();
+              checkingHealth.value = false;
+            }, 5000);
+          } catch (e) {
+            console.error(e);
+            checkingHealth.value = false;
+          }
+        };
+
         const fetchHistory = async () => {
           try {
             const res = await fetch('/api/history');
             history.value = await res.json();
+            fetchAnalytics();
           } catch (e) {
             console.error(e);
           }
@@ -1161,6 +1428,7 @@
           fetchStatus();
           fetchTargets();
           fetchHistory();
+          fetchAnalytics();
           fetchSettings();
           fetchBlockedKeywords();
           fetchRestPeriods();
@@ -1178,6 +1446,12 @@
           logContainer,
           targets,
           history,
+          analyticsData,
+          refreshingAnalytics,
+          checkingHealth,
+          fetchAnalytics,
+          triggerRefreshAnalytics,
+          triggerHealthCheck,
           newTarget,
           testInput,
           testResult,

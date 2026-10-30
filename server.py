@@ -76,6 +76,9 @@ class ConfigUpdateRequest(BaseModel):
     max_comment_length: int = 25
     enable_fresh_filter: bool = False
     max_tweet_age_minutes: int = 20
+    auto_like_original: bool = True
+    enable_second_reply: bool = True
+    enable_health_check: bool = True
 
 def parse_twitter_cookies(text: str) -> dict:
     text = text.strip()
@@ -409,10 +412,29 @@ def get_history():
             "author": data.get("author", "未知"),
             "tweet_text": data.get("tweet_text", ""),
             "reply_text": data.get("reply_text", ""),
+            "tweet_url": data.get("tweet_url", ""),
+            "likes": data.get("likes", 0),
+            "replies_count": data.get("replies_count", 0),
+            "views": data.get("views", 0),
+            "visibility": data.get("visibility", "normal"),
             "timestamp": data.get("timestamp", "")
         })
     items.sort(key=lambda x: x["timestamp"], reverse=True)
     return items
+
+@app.get("/api/analytics/overview")
+def get_analytics_overview():
+    return bot_service.get_analytics_overview()
+
+@app.post("/api/analytics/refresh")
+def refresh_analytics():
+    success = bot_service.trigger_refresh_analytics()
+    return {"status": "started" if success else "failed"}
+
+@app.post("/api/health/check")
+def trigger_health_check():
+    success = bot_service.trigger_health_check()
+    return {"status": "started" if success else "failed"}
 
 @app.post("/api/test-generate")
 def test_generate(req: TestGenerateRequest):
@@ -453,7 +475,10 @@ def get_config():
         "close_to_tray": getattr(config, "CLOSE_TO_TRAY", True),
         "max_comment_length": getattr(config, "MAX_COMMENT_LENGTH", 25),
         "enable_fresh_filter": getattr(config, "ENABLE_FRESH_FILTER", False),
-        "max_tweet_age_minutes": getattr(config, "MAX_TWEET_AGE_MINUTES", 20)
+        "max_tweet_age_minutes": getattr(config, "MAX_TWEET_AGE_MINUTES", 20),
+        "auto_like_original": getattr(config, "AUTO_LIKE_ORIGINAL", True),
+        "enable_second_reply": getattr(config, "ENABLE_SECOND_REPLY", True),
+        "enable_health_check": getattr(config, "ENABLE_HEALTH_CHECK", True)
     }
 
 @app.post("/api/config")
@@ -481,6 +506,9 @@ MAX_DELAY_SECONDS={req.max_delay}
 COMMENT_MODE={req.comment_mode}
 ENABLE_FRESH_FILTER={str(req.enable_fresh_filter).lower()}
 MAX_TWEET_AGE_MINUTES={req.max_tweet_age_minutes}
+AUTO_LIKE_ORIGINAL={str(req.auto_like_original).lower()}
+ENABLE_SECOND_REPLY={str(req.enable_second_reply).lower()}
+ENABLE_HEALTH_CHECK={str(req.enable_health_check).lower()}
 USE_CDP={str(req.use_cdp).lower()}
 CDP_URL={req.cdp_url}
 TWITTER_AUTH_TOKEN={getattr(config, "TWITTER_AUTH_TOKEN", "")}
@@ -504,6 +532,9 @@ CLOSE_TO_TRAY={str(req.close_to_tray).lower()}
     config.COMMENT_MODE = req.comment_mode
     config.ENABLE_FRESH_FILTER = req.enable_fresh_filter
     config.MAX_TWEET_AGE_MINUTES = req.max_tweet_age_minutes
+    config.AUTO_LIKE_ORIGINAL = req.auto_like_original
+    config.ENABLE_SECOND_REPLY = req.enable_second_reply
+    config.ENABLE_HEALTH_CHECK = req.enable_health_check
     config.USE_CDP = req.use_cdp
     config.CDP_URL = req.cdp_url
     config.HEADLESS = req.headless
