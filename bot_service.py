@@ -134,6 +134,35 @@ class BotService:
                 return str(kw).strip()
         return None
 
+    def is_political_or_sensitive(self, *texts) -> str | None:
+        """
+        专门识别时政、键政、政治辩论、敏感人物与体制话题，彻底避免去建政推文下发评
+        """
+        hit = self.find_blocked_keyword(*texts)
+        if hit:
+            return hit
+
+        combined = " ".join([t for t in texts if t]).lower()
+        # 强正则捕获常见建政组合词与代称
+        patterns = [
+            (r"(全会|公报|政治局|常委|军委|纪委|中纪委|监察委|统战部|网信办)", "政务/全会人事"),
+            (r"(总书记|国家主席|国务院总理|副主席|省委书记|市委书记)", "党政高层职务"),
+            (r"(包子|一尊|刁大犬|梁家河|总加速师)", "领导人代称"),
+            (r"(维稳|国保|便衣|晶哥|截访|黑监狱|上访)", "体制维稳管控"),
+            (r"(封杀|封号|禁言|炸号|删帖|敏感词|言论自由)", "舆论审查话题"),
+            (r"(走线|润学|润美|润日|政治庇护)", "走线润学话题"),
+            (r"(建政|键政|反贼|小粉红|自干五|战狼|支黑|图纸|屠支|献忠)", "网络键政黑话"),
+            (r"(暴政|独裁|专制|极权|洗脑|思想罪)", "政体批判争论"),
+            (r"(法轮|真善忍|大纪元|新唐人|退党|天灭)", "涉轮宗教政治"),
+            (r"(白纸运动|白纸革命|彭载舟|四通桥)", "群体抗议事件"),
+            (r"(台海战争|攻台|武统|民进党|赖清德|蔡英文)", "涉台时政争论")
+        ]
+        for pat, desc in patterns:
+            if re.search(pat, combined):
+                return desc
+
+        return None
+
     def get_tweet_age_minutes(self, tweet) -> float | None:
         """
         从推文卡片中提取发布时间并计算距离当前时间的分钟数 (支持 ISO 时间与相对描述 fallback)
@@ -342,11 +371,11 @@ class BotService:
 
                 author = href.strip("/").split("/status/")[0] if "/status/" in href else username
 
-                # 敏感词与屏蔽关键词前置拦截
+                # 敏感词与屏蔽关键词前置拦截（坚决不碰建政）
                 inner_text = tweet.inner_text()
-                blocked_kw = self.find_blocked_keyword(tweet_text, inner_text, author)
+                blocked_kw = self.is_political_or_sensitive(tweet_text, inner_text, author)
                 if blocked_kw:
-                    self.log(f"推文命中屏蔽词【{blocked_kw}】，已自动跳过: @{author}", "warning")
+                    self.log(f"推文涉及建政/敏感词【{blocked_kw}】，已自动跳过: @{author}", "warning")
                     continue
 
                 # 抢新鲜推文机制（时效过滤）
@@ -467,10 +496,10 @@ class BotService:
 
                     author = href.strip("/").split("/status/")[0]
 
-                    # 敏感词与屏蔽关键词前置拦截
-                    blocked_kw = self.find_blocked_keyword(tweet_text, inner_text, author)
+                    # 敏感词与屏蔽关键词前置拦截（坚决不碰建政）
+                    blocked_kw = self.is_political_or_sensitive(tweet_text, inner_text, author)
                     if blocked_kw:
-                        self.log(f"主页推文命中屏蔽词【{blocked_kw}】，已自动跳过: @{author}", "warning")
+                        self.log(f"主页推文涉及建政/敏感词【{blocked_kw}】，已自动跳过: @{author}", "warning")
                         continue
 
                     # 抢新鲜推文机制（时效过滤）
