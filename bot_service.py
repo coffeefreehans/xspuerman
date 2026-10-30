@@ -54,6 +54,7 @@ class BotService:
         self._in_rest_logged = False
         self._active_page = None
         self._last_auto_health_check = 0
+        self.recent_hot_posts = []
 
     def log(self, message: str, level: str = "info"):
         now_str = datetime.now().strftime("%H:%M:%S")
@@ -198,6 +199,77 @@ class BotService:
         except Exception:
             pass
         return None
+
+    def extract_tweet_metrics(self, tweet) -> dict:
+        """从推文卡片中提取实时互动指标 (赞数、评论数、浏览量、转推数)"""
+        metrics = {"likes": 0, "replies": 0, "views": 0, "retweets": 0}
+        try:
+            like_loc = tweet.locator("button[data-testid='like'], button[data-testid='unlike']")
+            if like_loc.count() > 0:
+                txt = like_loc.first.inner_text() or like_loc.first.get_attribute("aria-label") or ""
+                metrics["likes"] = parse_twitter_metric(txt)
+
+            reply_loc = tweet.locator("button[data-testid='reply']")
+            if reply_loc.count() > 0:
+                txt = reply_loc.first.inner_text() or reply_loc.first.get_attribute("aria-label") or ""
+                metrics["replies"] = parse_twitter_metric(txt)
+
+            rt_loc = tweet.locator("button[data-testid='retweet'], button[data-testid='unretweet']")
+            if rt_loc.count() > 0:
+                txt = rt_loc.first.inner_text() or rt_loc.first.get_attribute("aria-label") or ""
+                metrics["retweets"] = parse_twitter_metric(txt)
+
+            view_loc = tweet.locator("a[href*='/analytics']")
+            if view_loc.count() > 0:
+                txt = view_loc.first.inner_text() or view_loc.first.get_attribute("aria-label") or ""
+                metrics["views"] = parse_twitter_metric(txt)
+        except Exception:
+            pass
+        return metrics
+
+    def check_hot_post_threshold(self, metrics: dict) -> tuple[bool, str]:
+        """
+        判断推文是否达到【热帖】门槛标准。
+        若开启了 ENABLE_HOT_POST_FILTER，只有达到设定的点赞、评论或浏览量门槛才判定为热帖
+        """
+        if not getattr(config, "ENABLE_HOT_POST_FILTER", True):
+            return True, "未启用热帖过滤"
+
+        min_likes = getattr(config, "MIN_HOT_LIKES", 30)
+        min_replies = getattr(config, "MIN_HOT_REPLIES", 5)
+        min_views = getattr(config, "MIN_HOT_VIEWS", 1000)
+
+        # 只要有一项指标达到门槛，即可认定为已起量的热帖
+        is_hot = (
+            (min_likes > 0 and metrics["likes"] >= min_likes) or
+            (min_replies > 0 and metrics["replies"] >= min_replies) or
+            (min_views > 0 and metrics["views"] >= min_views)
+        )
+        status_str = f"赞:{metrics['likes']}/{min_likes}, 评:{metrics['replies']}/{min_replies}, 阅:{metrics['views']}/{min_views}"
+        return is_hot, status_str
+
+    def record_hot_post(self, tweet_id: str, author: str, tweet_text: str, tweet_url: str, metrics: dict, replied: bool = False):
+        """记录监听到的爆款热帖"""
+        # 去重更新
+        self.recent_hot_posts = [p for p in self.recent_hot_posts if p.get("tweet_id") != tweet_id]
+        item = {
+            "tweet_id": tweet_id,
+            "author": author,
+            "tweet_text": tweet_text[:120],
+            "tweet_url": tweet_url,
+            "likes": metrics.get("likes", 0),
+            "replies": metrics.get("replies", 0),
+            "views": metrics.get("views", 0),
+            "retweets": metrics.get("retweets", 0),
+            "time": datetime.now().strftime("%H:%M:%S"),
+            "status": "已发神评" if replied else "监听命中"
+        }
+        self.recent_hot_posts.insert(0, item)
+        if len(self.recent_hot_posts) > 30:
+            self.recent_hot_posts = self.recent_hot_posts[:30]
+
+    def get_recent_hot_posts(self) -> list:
+        return list(self.recent_hot_posts)
 
     def get_rest_periods(self) -> list:
         if os.path.exists(config.REST_PERIODS_FILE):
@@ -373,8 +445,18 @@ class BotService:
                         self.log(f"推文发布已超 {round(age_min, 1)} 分钟（超过抢沙发时限 {max_age} 分钟），已自动跳过: @{author}", "info")
                         continue
 
+                # 监听热帖机制（爆款热度过滤）
+                metrics = self.extract_tweet_metrics(tweet)
+                is_hot, hot_detail = self.check_hot_post_threshold(metrics)
+                if not is_hot:
+                    self.log(f"📉 推文未达到热帖门槛 ({hot_detail})，已自动跳过换下一个热帖: @{author}", "info")
+                    continue
+
+                full_tweet_url = f"https://x.com{href}" if href.startswith("/") else href
+                self.record_hot_post(tweet_id, author, tweet_text, full_tweet_url, metrics, replied=False)
+
                 age_desc = f" ({round(age_min, 1)}分钟前)" if age_min is not None else ""
-                self.log(f"发现新推文{age_desc} [@{author}]: {tweet_text[:35]}...", "info")
+                self.log(f"🔥 命中爆款热帖{age_desc} [{hot_detail}] [@{author}]: {tweet_text[:35]}...", "success")
 
                 # 调用 LLM
                 self.current_action = "AI 正在分析并生成短评..."
@@ -390,10 +472,10 @@ class BotService:
                     time.sleep(1.5)
                     continue
 
-                full_tweet_url = f"https://x.com{href}" if href.startswith("/") else href
                 success = self.reply_to_tweet(page, full_tweet_url, reply)
 
                 if success:
+                    self.record_hot_post(tweet_id, author, tweet_text, full_tweet_url, metrics, replied=True)
                     self.mark_replied(tweet_id, author, tweet_text, reply, full_tweet_url)
                     done = self.get_today_count()
                     self.log(f"今日进度更新: {done}/{config.DAILY_LIMIT} 条", "success")
@@ -499,8 +581,18 @@ class BotService:
                             self.log(f"时间线推文发布已超 {round(age_min, 1)} 分钟（超过抢沙发时限 {max_age} 分钟），已自动跳过: @{author}", "info")
                             continue
 
+                    # 监听热帖机制（爆款热度过滤）
+                    metrics = self.extract_tweet_metrics(tweet)
+                    is_hot, hot_detail = self.check_hot_post_threshold(metrics)
+                    if not is_hot:
+                        self.log(f"📉 时间线推文未达到热帖门槛 ({hot_detail})，已自动跳过换下一个热帖: @{author}", "info")
+                        continue
+
+                    full_tweet_url = f"https://x.com{href}" if href.startswith("/") else href
+                    self.record_hot_post(tweet_id, author, tweet_text, full_tweet_url, metrics, replied=False)
+
                     age_desc = f" ({round(age_min, 1)}分钟前)" if age_min is not None else ""
-                    self.log(f"发现时间线新推文{age_desc} [@{author}]: {tweet_text[:35]}...", "info")
+                    self.log(f"🔥 命中时间线爆款热帖{age_desc} [{hot_detail}] [@{author}]: {tweet_text[:35]}...", "success")
 
                     self.current_action = "AI 正在分析并生成短评..."
                     reply = llm_client.generate_reply(tweet_text)
@@ -515,10 +607,10 @@ class BotService:
                         time.sleep(1.5)
                         continue
 
-                    full_tweet_url = f"https://x.com{href}" if href.startswith("/") else href
                     success = self.reply_to_tweet(page, full_tweet_url, reply)
 
                     if success:
+                        self.record_hot_post(tweet_id, author, tweet_text, full_tweet_url, metrics, replied=True)
                         self.mark_replied(tweet_id, author, tweet_text, reply, full_tweet_url)
                         done = self.get_today_count()
                         self.log(f"今日进度更新: {done}/{config.DAILY_LIMIT} 条", "success")
@@ -857,7 +949,8 @@ class BotService:
             "health_rate": health_rate,
             "checked_count": checked_count,
             "top_comments": top_comments,
-            "top_authors": top_authors_list
+            "top_authors": top_authors_list,
+            "hot_posts": self.get_recent_hot_posts()
         }
 
     def _clean_lingering_locks(self):

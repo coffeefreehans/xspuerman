@@ -128,6 +128,12 @@ MAX_DELAY_SECONDS = int(os.getenv("MAX_DELAY_SECONDS", "420"))
 ENABLE_FRESH_FILTER = os.getenv("ENABLE_FRESH_FILTER", "false").lower() == "true"
 MAX_TWEET_AGE_MINUTES = int(os.getenv("MAX_TWEET_AGE_MINUTES", "20"))
 
+# 热帖监听机制 (专门监听高互动爆款推文，避免在冷门死水推文下浪费精力)
+ENABLE_HOT_POST_FILTER = os.getenv("ENABLE_HOT_POST_FILTER", "true").lower() == "true"
+MIN_HOT_LIKES = int(os.getenv("MIN_HOT_LIKES", "30"))
+MIN_HOT_REPLIES = int(os.getenv("MIN_HOT_REPLIES", "5"))
+MIN_HOT_VIEWS = int(os.getenv("MIN_HOT_VIEWS", "1000"))
+
 # 运营自检设置
 ENABLE_SECOND_REPLY = os.getenv("ENABLE_SECOND_REPLY", "true").lower() == "true"
 ENABLE_HEALTH_CHECK = os.getenv("ENABLE_HEALTH_CHECK", "true").lower() == "true"

@@ -332,64 +332,54 @@
           </div>
         </div>
 
-        <!-- 爆款金榜 & 引流博主榜 -->
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <!-- 🔥 爆款神评金榜 Top 5 -->
-          <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-4 space-y-3">
-            <div class="flex items-center justify-between border-b border-[#1f293d] pb-2.5">
+        <!-- 🔥 实时爆款热帖监听流 -->
+        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between border-b border-[#1f293d] pb-3 gap-2">
+            <div class="flex items-center gap-2">
               <h4 class="text-xs font-bold text-white flex items-center gap-1.5">
-                <span>🔥</span> 爆款神评金榜 (Top 5)
+                <span class="text-amber-400">🔥</span> 实时爆款热帖监听流
               </h4>
-              <span class="text-[11px] text-slate-500">互动最高短评</span>
+              <span class="text-[11px] px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/20 font-mono">
+                监听门槛: 赞 ≥ {{ settings.min_hot_likes }} | 评 ≥ {{ settings.min_hot_replies }} | 阅 ≥ {{ settings.min_hot_views }}
+              </span>
             </div>
-            <div v-if="!analyticsData.top_comments || analyticsData.top_comments.length === 0" class="py-6 text-center text-xs text-slate-500">
-              暂无已回访数据，点击右上角【🔄 刷新互动数据】拉取
-            </div>
-            <div v-else class="space-y-2.5">
-              <div v-for="(item, idx) in analyticsData.top_comments" :key="item.tweet_id" class="p-2.5 bg-[#161d2d] rounded-xl border border-[#232d42] flex flex-col gap-1.5">
-                <div class="flex items-center justify-between text-xs">
-                  <div class="flex items-center gap-1.5">
-                    <span class="w-4 h-4 rounded-full flex items-center justify-center text-[10px] font-bold"
-                          :class="idx === 0 ? 'bg-amber-500 text-black' : (idx === 1 ? 'bg-slate-300 text-black' : (idx === 2 ? 'bg-amber-700 text-white' : 'bg-slate-700 text-slate-300'))">
-                      {{ idx + 1 }}
-                    </span>
-                    <span class="text-sky-400 font-mono font-medium">@{{ item.author }}</span>
-                  </div>
-                  <div class="flex items-center gap-2 text-[11px] font-mono">
-                    <span class="text-amber-400">👍 {{ item.likes }}</span>
-                    <span class="text-sky-400">💬 {{ item.replies_count }}</span>
-                    <a v-if="item.tweet_url" :href="item.tweet_url" target="_blank" class="text-slate-400 hover:text-white">🔗</a>
-                  </div>
-                </div>
-                <div class="text-xs text-emerald-300 font-medium">"{{ item.reply_text }}"</div>
-                <div class="text-[10px] text-slate-400 truncate">原推: {{ item.tweet_text }}</div>
-              </div>
+            <div class="flex items-center gap-2">
+              <span class="text-[11px] text-slate-400">
+                已捕获 {{ (analyticsData.hot_posts || []).length }} 条热帖
+              </span>
+              <button @click="fetchAnalytics" class="text-xs text-amber-400 hover:text-amber-300 transition flex items-center gap-1">
+                <span>🔄</span> 刷新热帖
+              </button>
             </div>
           </div>
 
-          <!-- 🎯 最佳引流博主榜 Top 5 -->
-          <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-4 space-y-3">
-            <div class="flex items-center justify-between border-b border-[#1f293d] pb-2.5">
-              <h4 class="text-xs font-bold text-white flex items-center gap-1.5">
-                <span>🎯</span> 最佳引流博主榜 (Top 5)
-              </h4>
-              <span class="text-[11px] text-slate-500">获赞最多目标账号</span>
-            </div>
-            <div v-if="!analyticsData.top_authors || analyticsData.top_authors.length === 0" class="py-6 text-center text-xs text-slate-500">
-              暂无账号互动排行
-            </div>
-            <div v-else class="space-y-2">
-              <div v-for="(auth, idx) in analyticsData.top_authors" :key="auth.author" class="flex items-center justify-between p-2.5 bg-[#161d2d] rounded-xl border border-[#232d42]">
-                <div class="flex items-center gap-2">
-                  <span class="w-5 h-5 rounded-lg flex items-center justify-center text-[10px] font-bold bg-[#1e273a] text-sky-400">
-                    #{{ idx + 1 }}
+          <div v-if="!analyticsData.hot_posts || analyticsData.hot_posts.length === 0" class="py-6 text-center text-xs text-slate-500">
+            暂未捕获热帖。启动机器人后，将自动实时扫描大 V 或时间线中达到点赞/评论门槛的爆款热帖并在此列出。
+          </div>
+          <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div v-for="item in analyticsData.hot_posts" :key="item.tweet_id"
+                 class="p-3 bg-[#161d2d] rounded-xl border border-[#232d42] hover:border-amber-500/40 transition flex flex-col justify-between gap-2">
+              <div class="flex items-center justify-between text-xs">
+                <div class="flex items-center gap-1.5">
+                  <span class="text-sky-400 font-mono font-bold">@{{ item.author }}</span>
+                  <span class="text-[10px] text-slate-500 font-mono">{{ item.time }}</span>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <span class="text-[10px] px-2 py-0.5 rounded-full font-medium"
+                        :class="item.status === '已发神评' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'">
+                    {{ item.status }}
                   </span>
-                  <span class="text-xs font-mono font-medium text-white">@{{ auth.author }}</span>
+                  <a v-if="item.tweet_url" :href="item.tweet_url" target="_blank" class="text-slate-400 hover:text-white" title="打开推文">🔗</a>
                 </div>
-                <div class="flex items-center gap-1 text-xs font-mono text-amber-400 font-bold">
-                  <span>👍 {{ auth.likes }}</span>
-                  <span class="text-[10px] text-slate-500 font-normal">获赞贡献</span>
-                </div>
+              </div>
+              <p class="text-xs text-slate-300 line-clamp-2 leading-relaxed">
+                {{ item.tweet_text }}
+              </p>
+              <div class="flex items-center gap-3 text-[11px] font-mono text-slate-400 pt-1 border-t border-[#1f293d]/50">
+                <span class="text-amber-400 font-medium">👍 {{ item.likes }} 赞</span>
+                <span class="text-sky-400 font-medium">💬 {{ item.replies }} 评</span>
+                <span class="text-purple-400 font-medium">👁️ {{ item.views }} 阅</span>
+                <span v-if="item.retweets > 0" class="text-emerald-400 font-medium">🔁 {{ item.retweets }} 转</span>
               </div>
             </div>
           </div>
@@ -604,6 +594,46 @@
                 </div>
                 <div class="text-[11px] text-slate-400 leading-relaxed">
                   💡 推荐设置 <b>15 ~ 30</b> 分钟。系统将仅对发布时间在该时限内的新推文生成回复，超过时限自动跳过，绝不浪费发评名额。
+                </div>
+              </div>
+            </div>
+
+            <!-- 🔥 监听爆款热帖机制 (Viral Post Filter) -->
+            <div class="pt-3 border-t border-[#1f293d]/80 space-y-2.5">
+              <div class="flex items-center justify-between">
+                <div>
+                  <label class="text-xs text-white font-semibold flex items-center gap-1.5 cursor-pointer">
+                    <input type="checkbox" v-model="settings.enable_hot_post_filter" @change="autoSaveSettings" class="rounded bg-[#182030] border-slate-700 text-sky-500 focus:ring-0">
+                    <span>🔥 启用热帖监听模式 (只在爆款热帖下发评，过滤冷门推文)</span>
+                  </label>
+                  <p class="text-[11px] text-slate-400 mt-0.5 ml-5">
+                    过滤 0 赞 0 评的冷门死水推文，专注抢占已经起量或具备爆款潜力的热帖前排，大幅提升神评曝光量与吸粉转化率。
+                  </p>
+                </div>
+                <span class="text-xs px-2 py-0.5 rounded-full font-medium"
+                      :class="settings.enable_hot_post_filter ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' : 'bg-slate-800 text-slate-500'">
+                  {{ settings.enable_hot_post_filter ? '🔥 热帖模式开启' : '⚪ 已停用 (评所有)' }}
+                </span>
+              </div>
+
+              <div v-if="settings.enable_hot_post_filter" class="ml-5 grid grid-cols-1 md:grid-cols-3 gap-3 items-center bg-[#182030]/60 p-3 rounded-xl border border-[#232d42]">
+                <div>
+                  <label class="text-xs text-slate-300 block mb-1">最低点赞门槛 (赞)</label>
+                  <input type="number" v-model.number="settings.min_hot_likes" min="0" placeholder="30"
+                         class="w-full bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500">
+                </div>
+                <div>
+                  <label class="text-xs text-slate-300 block mb-1">最低评论数门槛 (条)</label>
+                  <input type="number" v-model.number="settings.min_hot_replies" min="0" placeholder="5"
+                         class="w-full bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500">
+                </div>
+                <div>
+                  <label class="text-xs text-slate-300 block mb-1">最低浏览量门槛 (次)</label>
+                  <input type="number" v-model.number="settings.min_hot_views" min="0" placeholder="1000"
+                         class="w-full bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500">
+                </div>
+                <div class="col-span-full text-[11px] text-slate-400">
+                  💡 只要目标推文满足<b>点赞、评论或浏览量任意一项</b>，系统即判定为热帖并执行发评；未达到门槛自动跳过换下一个热帖。
                 </div>
               </div>
             </div>
@@ -996,6 +1026,10 @@
           comment_mode: 'mixed',
           enable_fresh_filter: false,
           max_tweet_age_minutes: 20,
+          enable_hot_post_filter: true,
+          min_hot_likes: 30,
+          min_hot_replies: 5,
+          min_hot_views: 1000,
           enable_second_reply: true,
           enable_health_check: true,
           headless: false,
@@ -1028,6 +1062,7 @@
           max_likes: 0,
           health_rate: 100,
           checked_count: 0,
+          hot_posts: [],
           top_comments: [],
           top_authors: []
         });
