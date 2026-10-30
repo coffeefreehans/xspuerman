@@ -394,11 +394,13 @@ class BotService:
                 reply = llm_client.generate_reply(tweet_text)
                 if not reply or not reply.strip():
                     err_msg = llm_client.get_last_error()
-                    if err_msg:
-                        self.log(f"AI 未能生成短评（{err_msg}），严格遵循不兜底原则，已跳过该推文", "warning")
+                    if "建政" in err_msg or "政治" in err_msg:
+                        self.log(f"🚫 AI 话题识别：推文涉及建政/时政话题，放弃发评并直接换下一个推文: @{author}", "info")
+                    elif err_msg:
+                        self.log(f"AI 未能生成短评（{err_msg}），严格遵循不兜底原则，已自动换下一个: @{author}", "info")
                     else:
-                        self.log("AI 未能生成有效短评（模型返回空），严格遵循不兜底原则，已跳过该推文", "warning")
-                    time.sleep(3)
+                        self.log(f"AI 未能生成有效短评，已自动换下一个: @{author}", "info")
+                    time.sleep(1.5)
                     continue
 
                 full_tweet_url = f"https://x.com{href}" if href.startswith("/") else href
@@ -451,8 +453,8 @@ class BotService:
             if self.stop_requested:
                 return 0
 
-            # 滚动检查最多 3 屏，寻找一条未回复过的日常推文
-            for scroll_round in range(3):
+            # 滚动检查寻找一条非建政的正常推文（最多翻滚 6 屏）
+            for scroll_round in range(6):
                 if self.stop_requested:
                     return 0
 
@@ -517,11 +519,13 @@ class BotService:
                     reply = llm_client.generate_reply(tweet_text)
                     if not reply or not reply.strip():
                         err_msg = llm_client.get_last_error()
-                        if err_msg:
-                            self.log(f"AI 未能生成短评（{err_msg}），严格遵循不兜底原则，已跳过该推文", "warning")
+                        if "建政" in err_msg or "政治" in err_msg:
+                            self.log(f"🚫 AI 话题识别：推文涉及建政/时政话题，放弃发评并直接换下一个推文: @{author}", "info")
+                        elif err_msg:
+                            self.log(f"AI 未能生成短评（{err_msg}），严格遵循不兜底原则，已自动换下一个: @{author}", "info")
                         else:
-                            self.log("AI 未能生成有效短评（模型返回空），严格遵循不兜底原则，已跳过该推文", "warning")
-                        time.sleep(3)
+                            self.log(f"AI 未能生成有效短评，已自动换下一个: @{author}", "info")
+                        time.sleep(1.5)
                         continue
 
                     full_tweet_url = f"https://x.com{href}" if href.startswith("/") else href
