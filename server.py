@@ -74,6 +74,8 @@ class ConfigUpdateRequest(BaseModel):
     headless: bool = False
     close_to_tray: bool = True
     max_comment_length: int = 25
+    enable_fresh_filter: bool = False
+    max_tweet_age_minutes: int = 20
 
 def parse_twitter_cookies(text: str) -> dict:
     text = text.strip()
@@ -449,7 +451,9 @@ def get_config():
         "auth_token_preview": (config.TWITTER_AUTH_TOKEN[:6] + "..." + config.TWITTER_AUTH_TOKEN[-4:]) if getattr(config, "TWITTER_AUTH_TOKEN", "") else "",
         "headless": config.HEADLESS,
         "close_to_tray": getattr(config, "CLOSE_TO_TRAY", True),
-        "max_comment_length": getattr(config, "MAX_COMMENT_LENGTH", 25)
+        "max_comment_length": getattr(config, "MAX_COMMENT_LENGTH", 25),
+        "enable_fresh_filter": getattr(config, "ENABLE_FRESH_FILTER", False),
+        "max_tweet_age_minutes": getattr(config, "MAX_TWEET_AGE_MINUTES", 20)
     }
 
 @app.post("/api/config")
@@ -475,6 +479,8 @@ MAX_COMMENT_LENGTH={req.max_comment_length}
 MIN_DELAY_SECONDS={req.min_delay}
 MAX_DELAY_SECONDS={req.max_delay}
 COMMENT_MODE={req.comment_mode}
+ENABLE_FRESH_FILTER={str(req.enable_fresh_filter).lower()}
+MAX_TWEET_AGE_MINUTES={req.max_tweet_age_minutes}
 USE_CDP={str(req.use_cdp).lower()}
 CDP_URL={req.cdp_url}
 TWITTER_AUTH_TOKEN={getattr(config, "TWITTER_AUTH_TOKEN", "")}
@@ -496,10 +502,9 @@ CLOSE_TO_TRAY={str(req.close_to_tray).lower()}
     config.MIN_DELAY_SECONDS = req.min_delay
     config.MAX_DELAY_SECONDS = req.max_delay
     config.COMMENT_MODE = req.comment_mode
+    config.ENABLE_FRESH_FILTER = req.enable_fresh_filter
+    config.MAX_TWEET_AGE_MINUTES = req.max_tweet_age_minutes
     config.USE_CDP = req.use_cdp
-    config.CDP_URL = req.cdp_url
-    config.HEADLESS = req.headless
-    config.CLOSE_TO_TRAY = req.close_to_tray
     config.CDP_URL = req.cdp_url
     config.HEADLESS = req.headless
     config.CLOSE_TO_TRAY = req.close_to_tray

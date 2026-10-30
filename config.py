@@ -110,6 +110,10 @@ MAX_COMMENT_LENGTH = int(os.getenv("MAX_COMMENT_LENGTH", "25"))
 MIN_DELAY_SECONDS = int(os.getenv("MIN_DELAY_SECONDS", "240"))
 MAX_DELAY_SECONDS = int(os.getenv("MAX_DELAY_SECONDS", "420"))
 
+# 抢新鲜推文机制 (抢占大 V 发布前排黄金沙发期)
+ENABLE_FRESH_FILTER = os.getenv("ENABLE_FRESH_FILTER", "false").lower() == "true"
+MAX_TWEET_AGE_MINUTES = int(os.getenv("MAX_TWEET_AGE_MINUTES", "20"))
+
 # 运行模式: mixed(智能混合-监控+主页推荐), foryou(仅主页为你推荐流), targets(仅监控账号)
 COMMENT_MODE = os.getenv("COMMENT_MODE", "mixed").lower()
 

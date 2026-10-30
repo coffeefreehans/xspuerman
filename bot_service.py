@@ -10,7 +10,7 @@ import time
 import json
 import random
 import threading
-from datetime import datetime
+from datetime import datetime, timezone
 from collections import deque
 from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
 
@@ -99,6 +99,42 @@ class BotService:
             kw_clean = str(kw).strip().lower()
             if kw_clean and kw_clean in combined:
                 return str(kw).strip()
+        return None
+
+    def get_tweet_age_minutes(self, tweet) -> float | None:
+        """
+        从推文卡片中提取发布时间并计算距离当前时间的分钟数 (支持 ISO 时间与相对描述 fallback)
+        """
+        try:
+            time_el = tweet.locator("time").first
+            if not time_el.count():
+                return None
+            dt_str = time_el.get_attribute("datetime")
+            if dt_str:
+                # 兼容形如 2026-10-30T02:15:30.000Z 的 UTC 时间
+                clean_dt = dt_str.replace("Z", "+00:00")
+                tweet_dt = datetime.fromisoformat(clean_dt)
+                now_utc = datetime.now(timezone.utc)
+                diff_min = (now_utc - tweet_dt).total_seconds() / 60.0
+                return max(0.0, diff_min)
+
+            # 若无 datetime 属性，尝试解析展示文本（如 15m, 2h, 45s）
+            txt = time_el.inner_text().strip()
+            if txt:
+                if txt.endswith("s") or "秒" in txt:
+                    return 0.5
+                if txt.endswith("m") or "分" in txt:
+                    num = "".join(c for c in txt if c.isdigit())
+                    return float(num) if num else None
+                if txt.endswith("h") or "小时" in txt:
+                    num = "".join(c for c in txt if c.isdigit())
+                    return float(num) * 60.0 if num else None
+                if txt.endswith("d") or "天" in txt:
+                    num = "".join(c for c in txt if c.isdigit())
+                    return float(num) * 1440.0 if num else None
+                return 9999.0
+        except Exception:
+            pass
         return None
 
     def get_rest_periods(self) -> list:
@@ -266,7 +302,16 @@ class BotService:
                     self.log(f"推文命中屏蔽词【{blocked_kw}】，已自动跳过: @{author}", "warning")
                     continue
 
-                self.log(f"发现新推文 [@{author}]: {tweet_text[:35]}...", "info")
+                # 抢新鲜推文机制（时效过滤）
+                age_min = self.get_tweet_age_minutes(tweet)
+                if getattr(config, "ENABLE_FRESH_FILTER", False):
+                    max_age = getattr(config, "MAX_TWEET_AGE_MINUTES", 20)
+                    if age_min is not None and age_min > max_age:
+                        self.log(f"推文发布已超 {round(age_min, 1)} 分钟（超过抢沙发时限 {max_age} 分钟），已自动跳过: @{author}", "info")
+                        continue
+
+                age_desc = f" ({round(age_min, 1)}分钟前)" if age_min is not None else ""
+                self.log(f"发现新推文{age_desc} [@{author}]: {tweet_text[:35]}...", "info")
 
                 # 调用 LLM
                 self.current_action = "AI 正在分析并生成短评..."
@@ -381,7 +426,16 @@ class BotService:
                         self.log(f"主页推文命中屏蔽词【{blocked_kw}】，已自动跳过: @{author}", "warning")
                         continue
 
-                    self.log(f"发现时间线新推文 [@{author}]: {tweet_text[:35]}...", "info")
+                    # 抢新鲜推文机制（时效过滤）
+                    age_min = self.get_tweet_age_minutes(tweet)
+                    if getattr(config, "ENABLE_FRESH_FILTER", False):
+                        max_age = getattr(config, "MAX_TWEET_AGE_MINUTES", 20)
+                        if age_min is not None and age_min > max_age:
+                            self.log(f"时间线推文发布已超 {round(age_min, 1)} 分钟（超过抢沙发时限 {max_age} 分钟），已自动跳过: @{author}", "info")
+                            continue
+
+                    age_desc = f" ({round(age_min, 1)}分钟前)" if age_min is not None else ""
+                    self.log(f"发现时间线新推文{age_desc} [@{author}]: {tweet_text[:35]}...", "info")
 
                     self.current_action = "AI 正在分析并生成短评..."
                     reply = llm_client.generate_reply(tweet_text)

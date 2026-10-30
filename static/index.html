@@ -431,6 +431,36 @@
                        class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
               </div>
             </div>
+
+            <!-- ⚡ 抢占新鲜推文与黄金沙发期设置 -->
+            <div class="pt-3 border-t border-[#1f293d]/80 space-y-2.5">
+              <div class="flex items-center justify-between">
+                <div>
+                  <label class="text-xs text-white font-semibold flex items-center gap-1.5 cursor-pointer">
+                    <input type="checkbox" v-model="settings.enable_fresh_filter" class="rounded bg-[#182030] border-slate-700 text-sky-500 focus:ring-0">
+                    <span>⚡ 仅回复新鲜推文 (抢占大 V 黄金前排沙发位)</span>
+                  </label>
+                  <p class="text-[11px] text-slate-400 mt-0.5 ml-5">
+                    顶流推文发布后前 15~30 分钟内神评曝光量最大。开启后自动跳过超过时限的陈旧推文，集中名额抢占热评前排。
+                  </p>
+                </div>
+                <span class="text-xs px-2 py-0.5 rounded-full font-medium"
+                      :class="settings.enable_fresh_filter ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' : 'bg-slate-800 text-slate-500'">
+                  {{ settings.enable_fresh_filter ? '🔥 抢沙发已启用' : '⚪ 已停用 (评所有)' }}
+                </span>
+              </div>
+
+              <div v-if="settings.enable_fresh_filter" class="ml-5 grid grid-cols-1 md:grid-cols-2 gap-3 items-center bg-[#182030]/60 p-3 rounded-xl border border-[#232d42]">
+                <div>
+                  <label class="text-xs text-slate-300 block mb-1">新鲜推文时效上限 (分钟)</label>
+                  <input type="number" v-model.number="settings.max_tweet_age_minutes" min="1" max="1440" placeholder="20"
+                         class="w-full bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500">
+                </div>
+                <div class="text-[11px] text-slate-400 leading-relaxed">
+                  💡 推荐设置 <b>15 ~ 30</b> 分钟。系统将仅对发布时间在该时限内的新推文生成回复，超过时限自动跳过，绝不浪费发评名额。
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -772,6 +802,8 @@
           min_delay: 240,
           max_delay: 420,
           comment_mode: 'mixed',
+          enable_fresh_filter: false,
+          max_tweet_age_minutes: 20,
           headless: false,
           close_to_tray: true
         });
