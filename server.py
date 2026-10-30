@@ -76,7 +76,6 @@ class ConfigUpdateRequest(BaseModel):
     max_comment_length: int = 25
     enable_fresh_filter: bool = False
     max_tweet_age_minutes: int = 20
-    auto_like_original: bool = True
     enable_second_reply: bool = True
     enable_health_check: bool = True
 
@@ -476,7 +475,6 @@ def get_config():
         "max_comment_length": getattr(config, "MAX_COMMENT_LENGTH", 25),
         "enable_fresh_filter": getattr(config, "ENABLE_FRESH_FILTER", False),
         "max_tweet_age_minutes": getattr(config, "MAX_TWEET_AGE_MINUTES", 20),
-        "auto_like_original": getattr(config, "AUTO_LIKE_ORIGINAL", True),
         "enable_second_reply": getattr(config, "ENABLE_SECOND_REPLY", True),
         "enable_health_check": getattr(config, "ENABLE_HEALTH_CHECK", True)
     }
@@ -506,7 +504,6 @@ MAX_DELAY_SECONDS={req.max_delay}
 COMMENT_MODE={req.comment_mode}
 ENABLE_FRESH_FILTER={str(req.enable_fresh_filter).lower()}
 MAX_TWEET_AGE_MINUTES={req.max_tweet_age_minutes}
-AUTO_LIKE_ORIGINAL={str(req.auto_like_original).lower()}
 ENABLE_SECOND_REPLY={str(req.enable_second_reply).lower()}
 ENABLE_HEALTH_CHECK={str(req.enable_health_check).lower()}
 USE_CDP={str(req.use_cdp).lower()}
@@ -532,7 +529,6 @@ CLOSE_TO_TRAY={str(req.close_to_tray).lower()}
     config.COMMENT_MODE = req.comment_mode
     config.ENABLE_FRESH_FILTER = req.enable_fresh_filter
     config.MAX_TWEET_AGE_MINUTES = req.max_tweet_age_minutes
-    config.AUTO_LIKE_ORIGINAL = req.auto_like_original
     config.ENABLE_SECOND_REPLY = req.enable_second_reply
     config.ENABLE_HEALTH_CHECK = req.enable_health_check
     config.USE_CDP = req.use_cdp

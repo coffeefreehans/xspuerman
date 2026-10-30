@@ -243,12 +243,9 @@ def generate_reply(tweet_text: str, max_chars: int = None) -> str:
         return ""
 
     try:
+        raw_content = ""
         if config.LLM_PROVIDER == "gemini":
-            raw = call_gemini(tweet_text, max_chars=max_chars)
-            cleaned = clean_comment(raw, max_chars=max_chars)
-            if not cleaned:
-                _set_last_error("Gemini 返回内容为空")
-            return cleaned
+            raw_content = call_gemini(tweet_text, max_chars=max_chars)
         else:
             url = f"{config.LLM_BASE_URL.rstrip('/')}/chat/completions"
             headers = {
@@ -306,50 +303,54 @@ def generate_reply(tweet_text: str, max_chars: int = None) -> str:
                 print(f"[LLM截断] {_last_error}")
                 return ""
 
-            # 话题属性安全判定：若大模型识别该推文属于建政/政治讨论，直接放弃发评换下一个
-            raw_lower = raw_content.lower()
-            if "skip_politics" in raw_lower or "skippolitics" in raw_lower:
-                _set_last_error("推文话题判定为建政/政治讨论，已自动换下一个推文")
-                print(f"[话题安全跳过] {_last_error}")
-                return ""
+        if not raw_content:
+            _set_last_error("模型未生成任何回复内容")
+            return ""
 
-            # 过滤大模型政治或安全拒答套话（避免把大模型的自我拒答当做评论发出去）
-            refusal_patterns = [
-                "对不起，我还没有学会",
-                "抱歉，我无法",
-                "抱歉，我不能",
-                "作为一个人工智能",
-                "作为ai",
-                "无法回答此类问题",
-                "无法提供此类内容",
-                "我无法对此进行评论",
-                "sorry, as an ai",
-                "i cannot assist with",
-                "i am unable to"
-            ]
-            if any(rp in raw_lower for rp in refusal_patterns):
-                _set_last_error("模型针对敏感推文触发安全拒答，已自动换下一个推文")
-                print(f"[LLM拒答过滤] {_last_error}")
-                return ""
+        # 话题属性安全判定：若大模型识别该推文属于建政/政治讨论，直接放弃发评换下一个
+        raw_lower = raw_content.lower()
+        if "skip_politics" in raw_lower or "skippolitics" in raw_lower:
+            _set_last_error("推文话题判定为建政/政治讨论，已自动换下一个推文")
+            print(f"[话题安全跳过] {_last_error}")
+            return ""
 
-            cleaned = clean_comment(raw_content, max_chars=max_chars)
-            if not cleaned:
-                _set_last_error("模型生成结果为空或清洗后无文本")
-                return ""
+        # 过滤大模型政治或安全拒答套话（避免把大模型的自我拒答当做评论发出去）
+        refusal_patterns = [
+            "对不起，我还没有学会",
+            "抱歉，我无法",
+            "抱歉，我不能",
+            "作为一个人工智能",
+            "作为ai",
+            "无法回答此类问题",
+            "无法提供此类内容",
+            "我无法对此进行评论",
+            "sorry, as an ai",
+            "i cannot assist with",
+            "i am unable to"
+        ]
+        if any(rp in raw_lower for rp in refusal_patterns):
+            _set_last_error("模型针对敏感推文触发安全拒答，已自动换下一个推文")
+            print(f"[LLM拒答过滤] {_last_error}")
+            return ""
 
-            # 后置校验：如果生成的评论包含政治敏感或建政词汇，坚决拦截不发
-            political_post_check = [
-                "中共", "共产党", "军委", "政治局", "常委", "公报", "全会", "体制",
-                "习近平", "习总", "总书记", "包子", "独裁", "专制", "极权", "暴政",
-                "白纸", "六四", "台独", "港独", "法轮", "大纪元", "建政", "键政", "支那"
-            ]
-            if any(ppc in cleaned for ppc in political_post_check):
-                _set_last_error("生成的评论内容命中建政敏感词，已被自动拦截废弃")
-                print(f"[后置拦截] {_last_error}: {cleaned}")
-                return ""
+        cleaned = clean_comment(raw_content, max_chars=max_chars)
+        if not cleaned:
+            _set_last_error("模型生成结果为空或清洗后无文本")
+            return ""
 
-            _last_error = ""
-            return cleaned
+        # 后置校验：如果生成的评论包含政治敏感或建政词汇，坚决拦截不发
+        political_post_check = [
+            "中共", "共产党", "军委", "政治局", "常委", "公报", "全会", "体制",
+            "习近平", "习总", "总书记", "包子", "独裁", "专制", "极权", "暴政",
+            "白纸", "六四", "台独", "港独", "法轮", "大纪元", "建政", "键政", "支那"
+        ]
+        if any(ppc in cleaned for ppc in political_post_check):
+            _set_last_error("生成的评论内容命中建政敏感词，已被自动拦截废弃")
+            print(f"[后置拦截] {_last_error}: {cleaned}")
+            return ""
+
+        _last_error = ""
+        return cleaned
 
     except requests.exceptions.Timeout:
         _set_last_error("模型服务请求超时 (已等待 30 秒无响应)")

@@ -284,19 +284,6 @@ class BotService:
                 time.sleep(3)
                 self.log(f"评论已成功发送至推文！", "success")
 
-                # P1 算法加权: 顺手给原推点赞，模拟真实高互动用户
-                auto_like = getattr(config, "AUTO_LIKE_ORIGINAL", True)
-                if isinstance(auto_like, str):
-                    auto_like = auto_like.strip().lower() in ("true", "1", "yes")
-                if auto_like:
-                    try:
-                        like_btn = page.locator("article button[data-testid='like']").first
-                        if like_btn.count() > 0 and like_btn.is_visible():
-                            like_btn.click()
-                            time.sleep(1)
-                            self.log("❤️ [算法加权] 已自动点赞原推，提升推文互动加权与博主亲密度", "info")
-                    except Exception as e:
-                        pass
                 return True
             else:
                 self.log("发送按钮未激活，跳过此条", "warning")

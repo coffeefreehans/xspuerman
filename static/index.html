@@ -620,23 +620,6 @@
           </div>
 
           <div class="space-y-4">
-            <!-- 自动点赞原推 -->
-            <div class="flex items-start justify-between p-3.5 bg-[#182030]/60 rounded-xl border border-[#232d42]">
-              <div class="space-y-1">
-                <label class="text-xs text-white font-semibold flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" v-model="settings.auto_like_original" @change="autoSaveSettings" class="rounded bg-[#111622] border-slate-700 text-sky-500 focus:ring-0">
-                  <span>❤️ 发评后自动顺手点赞原推 (算法亲密度加权)</span>
-                </label>
-                <p class="text-[11px] text-slate-400 ml-5 leading-relaxed">
-                  发评成功后自动为原推文点赞。Twitter 算法偏好与原推形成双向互动的高粘性账号，能有效提升作者对你评论的亲密度和关注概率。
-                </p>
-              </div>
-              <span class="text-xs px-2 py-0.5 rounded-full font-medium"
-                    :class="settings.auto_like_original ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-slate-800 text-slate-500'">
-                {{ settings.auto_like_original ? '已启用' : '已停用' }}
-              </span>
-            </div>
-
             <!-- 自动二阶跟帖互动 -->
             <div class="flex items-start justify-between p-3.5 bg-[#182030]/60 rounded-xl border border-[#232d42]">
               <div class="space-y-1">
@@ -1013,7 +996,6 @@
           comment_mode: 'mixed',
           enable_fresh_filter: false,
           max_tweet_age_minutes: 20,
-          auto_like_original: true,
           enable_second_reply: true,
           enable_health_check: true,
           headless: false,
