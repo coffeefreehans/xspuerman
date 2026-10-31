@@ -77,10 +77,23 @@ class BotService:
         if os.path.exists(config.HISTORY_FILE):
             try:
                 with open(config.HISTORY_FILE, "r", encoding="utf-8") as f:
-                    return json.load(f)
+                    data = json.load(f, strict=False)
+                    if isinstance(data, dict):
+                        data.setdefault("daily_stats", {})
+                        data.setdefault("replied_ids", {})
+                        data.setdefault("second_replied_ids", [])
+                        data.setdefault("second_reply_counts", {})
+                        data.setdefault("daily_second_replies", {})
+                        return data
             except Exception:
                 pass
-        return {"daily_stats": {}, "replied_ids": {}}
+        return {
+            "daily_stats": {},
+            "replied_ids": {},
+            "second_replied_ids": [],
+            "second_reply_counts": {},
+            "daily_second_replies": {}
+        }
 
     def save_history(self, history: dict):
         try:
@@ -794,53 +807,125 @@ class BotService:
     def check_notifications_and_followup(self, page):
         """
         P1 算法加权 - 巡检通知中心并自动二阶跟帖互动:
-        检测是否有博主或网友回复了我们的神评，由 AI 接梗二次回复，形成高热度互动帖
+        检测是否有博主或网友回复了我们的神评，由 AI 接梗二次回复，形成高热度互动帖。
+        严格限制跟帖次数，防止自言自语与反复刷屏。
         """
         if not getattr(config, "ENABLE_SECOND_REPLY", True):
             return
 
+        max_followup = getattr(config, "MAX_SECOND_REPLIES_PER_TWEET", 1)
+        if max_followup <= 0:
+            return
+
+        daily_limit = getattr(config, "DAILY_SECOND_REPLY_LIMIT", 20)
+
         try:
-            self.log("🔔 [算法加权] 巡检通知中心，检查是否有网友或博主跟帖回复...", "info")
+            history = self.get_history()
+            today = datetime.now().strftime("%Y-%m-%d")
+            daily_second_replies = history.setdefault("daily_second_replies", {})
+            today_count = daily_second_replies.get(today, 0)
+
+            if today_count >= daily_limit:
+                self.log(f"⏸️ 今日二阶跟帖已达到上限 ({today_count}/{daily_limit}次)，跳过本次巡检", "info")
+                return
+
+            self.log("🔔 [二阶跟帖] 巡检通知中心，检查是否有网友或博主新回复...", "info")
             page.goto("https://x.com/notifications", timeout=30000)
             page.wait_for_load_state("domcontentloaded")
             time.sleep(3)
 
-            history = self.get_history()
-            second_replied = history.get("second_replied_ids", [])
+            second_replied_ids = history.setdefault("second_replied_ids", [])
+            second_reply_counts = history.setdefault("second_reply_counts", {})
 
             cells = page.locator("div[data-testid='cellInnerDiv']").all()
-            for cell in cells[:4]:
+            for cell in cells[:6]:
                 try:
-                    txt = cell.inner_text()
-                    if "replied" in txt.lower() or "回复" in txt or "提及" in txt:
-                        link = cell.locator("a[href*='/status/']").first
-                        if link.count() == 0:
-                            continue
-                        href = link.get_attribute("href")
-                        if not href:
-                            continue
-                        tweet_url = f"https://x.com{href}" if href.startswith("/") else href
+                    txt = cell.inner_text().strip()
+                    if not txt:
+                        continue
 
-                        status_match = re.search(r"/status/(\d+)", tweet_url)
-                        status_id = status_match.group(1) if status_match else tweet_url
-                        if status_id in second_replied:
-                            continue
+                    # 1. 严格排除自身发起的通知（防止自己跟帖自己，杜绝自言自语）
+                    if txt.startswith("你") or txt.startswith("You ") or "你回复了" in txt or "你转了" in txt:
+                        continue
 
-                        self.log(f"发现新的互动跟帖！准备由 AI 进行二阶接梗互动: {tweet_url}", "info")
-                        reply_prompt = f"有推特网友对我刚才的神评回复了内容：“{txt[:60]}”。请针对性输出一句简短、幽默、高网感的互动接梗："
-                        followup_comment = llm_client.generate_reply(reply_prompt)
-                        if followup_comment:
-                            if self.reply_to_tweet(page, tweet_url, followup_comment):
-                                second_replied.append(status_id)
-                                history["second_replied_ids"] = second_replied
-                                self.save_history(history)
-                                self.log(f" [二阶跟帖] 成功回复网友跟帖: \"{followup_comment}\"！互动热度加权成功", "success")
-                                time.sleep(random.randint(15, 30))
-                                break
-                except Exception:
+                    # 2. 识别回复/提及类通知
+                    txt_lower = txt.lower()
+                    if not ("replied" in txt_lower or "回复" in txt or "提及" in txt or "mentioned" in txt_lower):
+                        continue
+
+                    links = cell.locator("a[href*='/status/']").all()
+                    if not links:
+                        continue
+
+                    href = links[0].get_attribute("href")
+                    if not href:
+                        continue
+
+                    tweet_url = f"https://x.com{href}" if href.startswith("/") else href
+                    status_match = re.search(r"/status/(\d+)", tweet_url)
+                    if not status_match:
+                        continue
+
+                    status_id = status_match.group(1)
+
+                    # 3. 严格跟帖次数判断：单帖已达到上限则坚决不反复跟帖
+                    curr_count = second_reply_counts.get(status_id, 0)
+                    if curr_count >= max_followup or status_id in second_replied_ids:
+                        continue
+
+                    # 4. 进入推文详情页，前置防自评自复检测
+                    page.goto(tweet_url, timeout=30000)
+                    page.wait_for_load_state("domcontentloaded")
+                    time.sleep(2.5)
+
+                    if self.stop_requested:
+                        return
+
+                    # 提取对话流最后一篇推文的内容
+                    articles = page.locator("article").all()
+                    target_text = txt[:80]
+                    if articles:
+                        last_art = articles[-1]
+                        last_text = last_art.inner_text().strip()
+                        # 若最后一条内容过短或有特定特征，取最后一条正文作为接梗素材
+                        text_el = last_art.locator("div[data-testid='tweetText']").first
+                        if text_el.count() > 0:
+                            target_text = text_el.inner_text().strip()
+
+                    # 5. 安全合规前置检查：若网友回复涉及建政或违规词，坚决不跟帖
+                    if self.is_political_or_sensitive(target_text, txt):
+                        self.log(f"🚫 互动回复内容涉及建政/敏感词，放弃二阶跟帖: {status_id}", "warning")
+                        second_replied_ids.append(status_id)
+                        second_reply_counts[status_id] = max_followup
+                        self.save_history(history)
+                        continue
+
+                    self.log(f"发现网友回复，准备进行第 {curr_count + 1}/{max_followup} 次二阶接梗: \"{target_text[:35]}...\"", "info")
+                    reply_prompt = f"有推特网友对我刚才的神评回复了内容：“{target_text[:70]}”。请针对性输出一句简短、幽默、高网感的互动接梗（不超过25字，严禁建政）："
+                    followup_comment = llm_client.generate_reply(reply_prompt)
+
+                    if followup_comment:
+                        # 执行发送回复
+                        if self.reply_to_tweet(page, tweet_url, followup_comment):
+                            # 更新跟帖计数器与历史
+                            new_count = curr_count + 1
+                            second_reply_counts[status_id] = new_count
+                            if new_count >= max_followup:
+                                second_replied_ids.append(status_id)
+                            daily_second_replies[today] = today_count + 1
+
+                            history["second_reply_counts"] = second_reply_counts
+                            history["second_replied_ids"] = list(set(second_replied_ids))
+                            history["daily_second_replies"] = daily_second_replies
+                            self.save_history(history)
+
+                            self.log(f"💬 [二阶跟帖] 成功跟帖互动 ({new_count}/{max_followup}次): \"{followup_comment}\"！加权完成并锁定防反复", "success")
+                            time.sleep(random.randint(15, 25))
+                            break
+                except Exception as ce:
                     continue
         except Exception as e:
-            pass
+            self.log(f"二阶跟帖巡检异常: {e}", "warning")
 
     def _run_standalone_action(self, action_name: str, action_func):
         """支持在工作线程运行中复用 page，或者在停止时启动独立临时浏览器执行"""

@@ -136,6 +136,8 @@ MIN_HOT_VIEWS = int(os.getenv("MIN_HOT_VIEWS", "1000"))
 
 # 运营自检设置
 ENABLE_SECOND_REPLY = os.getenv("ENABLE_SECOND_REPLY", "true").lower() == "true"
+MAX_SECOND_REPLIES_PER_TWEET = int(os.getenv("MAX_SECOND_REPLIES_PER_TWEET", "1"))
+DAILY_SECOND_REPLY_LIMIT = int(os.getenv("DAILY_SECOND_REPLY_LIMIT", "20"))
 ENABLE_HEALTH_CHECK = os.getenv("ENABLE_HEALTH_CHECK", "true").lower() == "true"
 
 # 运行模式: mixed(智能混合-监控+主页推荐), foryou(仅主页为你推荐流), targets(仅监控账号)

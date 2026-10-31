@@ -651,20 +651,39 @@
 
           <div class="space-y-4">
             <!-- 自动二阶跟帖互动 -->
-            <div class="flex items-start justify-between p-3.5 bg-[#182030]/60 rounded-xl border border-[#232d42]">
-              <div class="space-y-1">
-                <label class="text-xs text-white font-semibold flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" v-model="settings.enable_second_reply" @change="autoSaveSettings" class="rounded bg-[#111622] border-slate-700 text-sky-500 focus:ring-0">
-                  <span>💬 自动二阶跟帖互动 (网友回复时 AI 自动接梗)</span>
-                </label>
-                <p class="text-[11px] text-slate-400 ml-5 leading-relaxed">
-                  自动巡查通知中心。当原推博主或网友在你的神评下方二次回复时，AI 自动针对性接梗二次互动，将评论楼层推向全帖热评最高位！
-                </p>
+            <div class="space-y-2.5 p-3.5 bg-[#182030]/60 rounded-xl border border-[#232d42]">
+              <div class="flex items-start justify-between">
+                <div class="space-y-1">
+                  <label class="text-xs text-white font-semibold flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" v-model="settings.enable_second_reply" @change="autoSaveSettings" class="rounded bg-[#111622] border-slate-700 text-sky-500 focus:ring-0">
+                    <span>💬 自动二阶跟帖互动 (网友回复时 AI 自动接梗)</span>
+                  </label>
+                  <p class="text-[11px] text-slate-400 ml-5 leading-relaxed">
+                    自动巡查通知中心。当网友在你的神评下方二次回复时，AI 自动针对性接梗互动；严格按设定次数跟帖，绝不反复刷屏。
+                  </p>
+                </div>
+                <span class="text-xs px-2 py-0.5 rounded-full font-medium"
+                      :class="settings.enable_second_reply ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30' : 'bg-slate-800 text-slate-500'">
+                  {{ settings.enable_second_reply ? '已启用' : '已停用' }}
+                </span>
               </div>
-              <span class="text-xs px-2 py-0.5 rounded-full font-medium"
-                    :class="settings.enable_second_reply ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30' : 'bg-slate-800 text-slate-500'">
-                {{ settings.enable_second_reply ? '已启用' : '已停用' }}
-              </span>
+
+              <!-- 跟帖次数限制配置 -->
+              <div v-if="settings.enable_second_reply" class="ml-5 grid grid-cols-1 md:grid-cols-2 gap-3 items-center bg-[#111622]/80 p-3 rounded-xl border border-[#1f293d]">
+                <div>
+                  <label class="text-xs text-slate-300 block mb-1">单条推文最大跟帖次数 (次)</label>
+                  <input type="number" v-model.number="settings.max_second_replies_per_tweet" @change="autoSaveSettings" min="1" max="10" placeholder="1"
+                         class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-sky-500">
+                </div>
+                <div>
+                  <label class="text-xs text-slate-300 block mb-1">每日二阶跟帖总上限 (次)</label>
+                  <input type="number" v-model.number="settings.daily_second_reply_limit" @change="autoSaveSettings" min="1" max="100" placeholder="20"
+                         class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-sky-500">
+                </div>
+                <div class="col-span-full text-[11px] text-slate-400">
+                  💡 推荐设置 <b>1 次</b>。每条推文收到网友回复后只接梗 1 次即自动锁定，杜绝自言自语或没完没了地反复互评，有效防封防风控。
+                </div>
+              </div>
             </div>
 
             <!-- 自动防坑健康巡检 -->
@@ -1031,6 +1050,8 @@
           min_hot_replies: 5,
           min_hot_views: 1000,
           enable_second_reply: true,
+          max_second_replies_per_tweet: 1,
+          daily_second_reply_limit: 20,
           enable_health_check: true,
           headless: false,
           close_to_tray: true

@@ -81,6 +81,8 @@ class ConfigUpdateRequest(BaseModel):
     min_hot_replies: int = 5
     min_hot_views: int = 1000
     enable_second_reply: bool = True
+    max_second_replies_per_tweet: int = 1
+    daily_second_reply_limit: int = 20
     enable_health_check: bool = True
 
 def parse_twitter_cookies(text: str) -> dict:
@@ -484,6 +486,8 @@ def get_config():
         "min_hot_replies": getattr(config, "MIN_HOT_REPLIES", 5),
         "min_hot_views": getattr(config, "MIN_HOT_VIEWS", 1000),
         "enable_second_reply": getattr(config, "ENABLE_SECOND_REPLY", True),
+        "max_second_replies_per_tweet": getattr(config, "MAX_SECOND_REPLIES_PER_TWEET", 1),
+        "daily_second_reply_limit": getattr(config, "DAILY_SECOND_REPLY_LIMIT", 20),
         "enable_health_check": getattr(config, "ENABLE_HEALTH_CHECK", True)
     }
 
@@ -517,6 +521,8 @@ MIN_HOT_LIKES={req.min_hot_likes}
 MIN_HOT_REPLIES={req.min_hot_replies}
 MIN_HOT_VIEWS={req.min_hot_views}
 ENABLE_SECOND_REPLY={str(req.enable_second_reply).lower()}
+MAX_SECOND_REPLIES_PER_TWEET={req.max_second_replies_per_tweet}
+DAILY_SECOND_REPLY_LIMIT={req.daily_second_reply_limit}
 ENABLE_HEALTH_CHECK={str(req.enable_health_check).lower()}
 USE_CDP={str(req.use_cdp).lower()}
 CDP_URL={req.cdp_url}
@@ -546,6 +552,8 @@ CLOSE_TO_TRAY={str(req.close_to_tray).lower()}
     config.MIN_HOT_REPLIES = req.min_hot_replies
     config.MIN_HOT_VIEWS = req.min_hot_views
     config.ENABLE_SECOND_REPLY = req.enable_second_reply
+    config.MAX_SECOND_REPLIES_PER_TWEET = req.max_second_replies_per_tweet
+    config.DAILY_SECOND_REPLY_LIMIT = req.daily_second_reply_limit
     config.ENABLE_HEALTH_CHECK = req.enable_health_check
     config.USE_CDP = req.use_cdp
     config.CDP_URL = req.cdp_url
