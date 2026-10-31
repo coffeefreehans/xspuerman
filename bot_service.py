@@ -586,6 +586,13 @@ class BotService:
                         self.log(f"主页推文涉及建政/敏感词【{blocked_kw}】，已自动跳过: @{author}", "warning")
                         continue
 
+                    # 大 V 认证过滤 (仅回复拥有蓝标/金标官方认证的大 V 账号)
+                    if getattr(config, "ONLY_VERIFIED_USERS", False):
+                        is_verified = tweet.locator("svg[data-testid='icon-verified']").count() > 0
+                        if not is_verified:
+                            self.log(f"⚪ 博主 @{author} 为非认证普通账号，已自动跳过（开启了仅评大 V 模式）", "info")
+                            continue
+
                     # 抢新鲜推文机制（时效过滤）
                     age_min = self.get_tweet_age_minutes(tweet)
                     if getattr(config, "ENABLE_FRESH_FILTER", False):

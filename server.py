@@ -80,6 +80,7 @@ class ConfigUpdateRequest(BaseModel):
     min_hot_likes: int = 30
     min_hot_replies: int = 5
     min_hot_views: int = 1000
+    only_verified_users: bool = False
     enable_second_reply: bool = True
     max_second_replies_per_tweet: int = 1
     daily_second_reply_limit: int = 20
@@ -485,6 +486,7 @@ def get_config():
         "min_hot_likes": getattr(config, "MIN_HOT_LIKES", 30),
         "min_hot_replies": getattr(config, "MIN_HOT_REPLIES", 5),
         "min_hot_views": getattr(config, "MIN_HOT_VIEWS", 1000),
+        "only_verified_users": getattr(config, "ONLY_VERIFIED_USERS", False),
         "enable_second_reply": getattr(config, "ENABLE_SECOND_REPLY", True),
         "max_second_replies_per_tweet": getattr(config, "MAX_SECOND_REPLIES_PER_TWEET", 1),
         "daily_second_reply_limit": getattr(config, "DAILY_SECOND_REPLY_LIMIT", 20),
@@ -520,6 +522,7 @@ ENABLE_HOT_POST_FILTER={str(req.enable_hot_post_filter).lower()}
 MIN_HOT_LIKES={req.min_hot_likes}
 MIN_HOT_REPLIES={req.min_hot_replies}
 MIN_HOT_VIEWS={req.min_hot_views}
+ONLY_VERIFIED_USERS={str(req.only_verified_users).lower()}
 ENABLE_SECOND_REPLY={str(req.enable_second_reply).lower()}
 MAX_SECOND_REPLIES_PER_TWEET={req.max_second_replies_per_tweet}
 DAILY_SECOND_REPLY_LIMIT={req.daily_second_reply_limit}
@@ -551,6 +554,7 @@ CLOSE_TO_TRAY={str(req.close_to_tray).lower()}
     config.MIN_HOT_LIKES = req.min_hot_likes
     config.MIN_HOT_REPLIES = req.min_hot_replies
     config.MIN_HOT_VIEWS = req.min_hot_views
+    config.ONLY_VERIFIED_USERS = req.only_verified_users
     config.ENABLE_SECOND_REPLY = req.enable_second_reply
     config.MAX_SECOND_REPLIES_PER_TWEET = req.max_second_replies_per_tweet
     config.DAILY_SECOND_REPLY_LIMIT = req.daily_second_reply_limit

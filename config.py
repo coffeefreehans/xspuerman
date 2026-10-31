@@ -133,6 +133,7 @@ ENABLE_HOT_POST_FILTER = os.getenv("ENABLE_HOT_POST_FILTER", "true").lower() == 
 MIN_HOT_LIKES = int(os.getenv("MIN_HOT_LIKES", "30"))
 MIN_HOT_REPLIES = int(os.getenv("MIN_HOT_REPLIES", "5"))
 MIN_HOT_VIEWS = int(os.getenv("MIN_HOT_VIEWS", "1000"))
+ONLY_VERIFIED_USERS = os.getenv("ONLY_VERIFIED_USERS", "false").lower() == "true"
 
 # 运营自检设置
 ENABLE_SECOND_REPLY = os.getenv("ENABLE_SECOND_REPLY", "true").lower() == "true"

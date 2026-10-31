@@ -637,6 +637,26 @@
                 </div>
               </div>
             </div>
+
+            <!-- 👑 仅回复认证大 V (蓝标/金标博主) -->
+            <div class="pt-3 border-t border-[#1f293d]/80 space-y-2.5">
+              <div class="flex items-center justify-between">
+                <div>
+                  <label class="text-xs text-white font-semibold flex items-center gap-1.5 cursor-pointer">
+                    <input type="checkbox" v-model="settings.only_verified_users" @change="autoSaveSettings" class="rounded bg-[#182030] border-slate-700 text-sky-500 focus:ring-0">
+                    <span>👑 仅回复认证大 V (过滤非蓝标普通账号)</span>
+                  </label>
+                  <p class="text-[11px] text-slate-400 mt-0.5 ml-5">
+                    在主页推荐流中自动识别作者资质。开启后只对拥有 Twitter 官方蓝标/金标认证的大 V 账号推文发评，自动过滤所有无认证的普通路人推文。
+                  </p>
+                </div>
+                <span class="text-xs px-2 py-0.5 rounded-full font-medium"
+                      :class="settings.only_verified_users ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30' : 'bg-slate-800 text-slate-500'">
+                  {{ settings.only_verified_users ? '👑 仅评大 V 已启用' : '⚪ 评所有博主' }}
+                </span>
+              </div>
+            </div>
+
           </div>
         </div>
 
@@ -1049,6 +1069,7 @@
           min_hot_likes: 30,
           min_hot_replies: 5,
           min_hot_views: 1000,
+          only_verified_users: false,
           enable_second_reply: true,
           max_second_replies_per_tweet: 1,
           daily_second_reply_limit: 20,
