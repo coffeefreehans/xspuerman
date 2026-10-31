@@ -382,8 +382,89 @@ class BotService:
             return False
 
     def scan_target(self, page, target: dict) -> int:
-        username = target.get("username")
-        url = f"https://x.com/{username}"
+        username = target.get("username", "")
+        target_type = target.get("type", "user")
+        tweet_url = target.get("tweet_url") or (target.get("url") if target_type == "tweet" else "")
+
+        # -------------------------------------------------------------
+        # 针对输入的是具体推文地址 (Tweet URL) 的直接定向发评与监听
+        # -------------------------------------------------------------
+        if target_type == "tweet" and tweet_url:
+            tweet_id = target.get("tweet_id") or tweet_url.split("/status/")[-1].split("?")[0].split("/")[0]
+            if self.is_replied(tweet_id):
+                return 0  # 已经发评过，跳过
+
+            self.current_action = f"正在扫描指定推文: @{username}"
+            self.log(f"正在检查指定监听推文: {tweet_url} ({target.get('name', '')})", "info")
+
+            try:
+                page.goto(tweet_url, timeout=30000)
+                page.wait_for_load_state("domcontentloaded")
+                try:
+                    page.wait_for_selector("article", timeout=10000)
+                except Exception:
+                    time.sleep(2)
+
+                if "login" in page.url or "onboarding" in page.url or "i/flow" in page.url:
+                    self.log("⚠️ 检测到尚未登录 Twitter！请在控制台点击【🔑 登录 Twitter】免弹窗登录", "warning")
+                    return 0
+
+                if self.stop_requested:
+                    return 0
+
+                articles = page.locator("article").all()
+                if not articles:
+                    self.log(f"指定推文页面未能加载推文内容: {tweet_url}", "warning")
+                    return 0
+
+                main_tweet = articles[0]
+                text_el = main_tweet.locator("div[data-testid='tweetText']").first
+                tweet_text = text_el.inner_text().strip() if text_el.count() else ""
+                if not tweet_text:
+                    self.log(f"指定推文未能提取到正文文本: {tweet_url}", "warning")
+                    return 0
+
+                inner_text = main_tweet.inner_text()
+                author = username or "unknown"
+                blocked_kw = self.is_political_or_sensitive(tweet_text, inner_text, author)
+                if blocked_kw:
+                    self.log(f"指定推文涉及建政/敏感词【{blocked_kw}】，放弃发评: {tweet_url}", "warning")
+                    return 0
+
+                metrics = self.extract_tweet_metrics(main_tweet)
+                self.log(f"🎯 正在为指定监听推文生成神评 [@{author}]: {tweet_text[:35]}...", "info")
+
+                self.current_action = "AI 正在分析并生成短评..."
+                reply = llm_client.generate_reply(tweet_text)
+                if not reply or not reply.strip():
+                    err_msg = llm_client.get_last_error()
+                    self.log(f"AI 未能生成有效短评（{err_msg}）", "warning")
+                    return 0
+
+                success = self.reply_to_tweet(page, tweet_url, reply)
+                if success:
+                    self.record_hot_post(tweet_id, author, tweet_text, tweet_url, metrics, replied=True)
+                    self.mark_replied(tweet_id, author, tweet_text, reply, tweet_url)
+                    done = self.get_today_count()
+                    self.log(f"已成功对指定监听推文发送神评！今日进度: {done}/{config.DAILY_LIMIT} 条", "success")
+
+                    # 冷却休眠
+                    sleep_time = random.randint(config.MIN_DELAY_SECONDS, config.MAX_DELAY_SECONDS)
+                    self.current_action = f"冷却休眠 ({sleep_time}s)"
+                    self.log(f"安全防风控休眠 {sleep_time} 秒 (~{round(sleep_time/60, 1)}分钟)...", "info")
+                    for _ in range(sleep_time):
+                        if self.stop_requested:
+                            break
+                        time.sleep(1)
+                    return 1
+            except Exception as e:
+                self.log(f"处理指定推文异常: {e}", "error")
+            return 0
+
+        # -------------------------------------------------------------
+        # 针对博主主页进行巡检并抢最新热帖 (原逻辑保持不变)
+        # -------------------------------------------------------------
+        url = target.get("url") if (target.get("url") and "status" not in target.get("url")) else f"https://x.com/{username}"
         self.current_action = f"正在扫描 @{username}"
         self.log(f"正在检查目标: @{username} ({target.get('name', '')})", "info")
 

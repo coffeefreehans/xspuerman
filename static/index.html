@@ -190,31 +190,50 @@
         </div>
       </div>
 
-      <!-- Tab 2: 监控账号池管理 -->
+      <!-- Tab 2: 监控账号与推文监听池管理 -->
       <div v-show="activeTab === 'targets'" class="space-y-4">
         <!-- 添加目标表单 -->
         <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5">
-          <h3 class="text-sm font-bold text-white mb-3">➕ 添加监控博主</h3>
+          <div class="border-b border-[#1f293d] pb-3 mb-4 flex items-center justify-between">
+            <div>
+              <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                <span>➕</span> 添加监控博主或推文地址
+              </h3>
+              <p class="text-xs text-slate-400 mt-0.5">
+                支持输入用户名（如 elonmusk 或 @elonmusk）、博主主页链接，或直接粘贴某条具体推文地址定向抢评
+              </p>
+            </div>
+            <span class="text-[11px] px-2.5 py-1 rounded-full bg-sky-500/15 text-sky-400 border border-sky-500/30 font-medium">
+              ⚡ 支持用户名 / 主页 URL / 推文 URL
+            </span>
+          </div>
+
           <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
             <div>
-              <label class="text-xs text-slate-400 block mb-1">账号 Handle (无需带@)</label>
-              <input v-model="newTarget.username" placeholder="username"
+              <label class="text-xs text-slate-400 block mb-1">账号 Handle 或推特链接地址</label>
+              <input v-model="newTarget.username" @input="onTargetInputChanged"
+                     placeholder="elonmusk 或 https://x.com/..."
                      class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
+              <div v-if="targetParseHint" class="mt-1 text-[11px] flex items-center gap-1.5"
+                   :class="targetParseHint.type === 'tweet' ? 'text-amber-400' : 'text-sky-400'">
+                <span>{{ targetParseHint.type === 'tweet' ? '🔥 识别为指定推文地址' : '👤 识别为博主主页' }}</span>
+                <span class="font-mono">(@{{ targetParseHint.username }})</span>
+              </div>
             </div>
             <div>
               <label class="text-xs text-slate-400 block mb-1">备注名称</label>
-              <input v-model="newTarget.name" placeholder="博主名称/备注"
+              <input v-model="newTarget.name" placeholder="博主名称 / 推文备注"
                      class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
             </div>
             <div>
               <label class="text-xs text-slate-400 block mb-1">内容分类</label>
-              <input v-model="newTarget.category" placeholder="科技/梗图/社会热点"
+              <input v-model="newTarget.category" placeholder="科技/梗图/精细截流"
                      class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
             </div>
             <div class="flex items-end">
               <button @click="addTarget"
                       class="w-full bg-sky-600 hover:bg-sky-500 text-white font-semibold text-xs py-2 rounded-lg transition shadow">
-                添加至监控清单
+                添加至监听清单
               </button>
             </div>
           </div>
@@ -225,19 +244,39 @@
           <table class="w-full text-left text-xs text-slate-300">
             <thead class="bg-[#161d2d] text-slate-400 font-semibold border-b border-[#1f293d]">
               <tr>
-                <th class="py-3 px-4">博主用户名</th>
+                <th class="py-3 px-4">监控类型 / 账号地址</th>
                 <th class="py-3 px-4">备注名称</th>
                 <th class="py-3 px-4">分类</th>
                 <th class="py-3 px-4 text-right">操作</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-[#1f293d]">
-              <tr v-for="t in targets" :key="t.username" class="hover:bg-[#151c2a] transition">
-                <td class="py-3 px-4 font-mono font-medium text-sky-400">@{{ t.username }}</td>
+              <tr v-if="targets.length === 0">
+                <td colspan="4" class="text-center py-8 text-slate-500">
+                  暂未添加监控目标，可在上方输入博主用户名或推文地址加入监听
+                </td>
+              </tr>
+              <tr v-for="t in targets" :key="t.id || t.tweet_id || t.username" class="hover:bg-[#151c2a] transition">
+                <td class="py-3 px-4 font-mono font-medium">
+                  <div class="flex items-center gap-2">
+                    <span class="text-[10px] px-1.5 py-0.5 rounded font-sans"
+                          :class="t.type === 'tweet' ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' : 'bg-sky-500/20 text-sky-300 border border-sky-500/30'">
+                      {{ t.type === 'tweet' ? '🔥 推文监听' : '👤 博主主页' }}
+                    </span>
+                    <a :href="t.tweet_url || t.url || ('https://x.com/' + t.username)" target="_blank"
+                       class="text-sky-400 hover:text-sky-300 hover:underline flex items-center gap-1">
+                      <span>@{{ t.username }}</span>
+                      <span v-if="t.type === 'tweet'" class="text-[10px] text-slate-400">(单篇推文 ↗)</span>
+                      <span v-else class="text-[10px] text-slate-500">↗</span>
+                    </a>
+                  </div>
+                </td>
                 <td class="py-3 px-4 text-white font-medium">{{ t.name }}</td>
-                <td class="py-3 px-4"><span class="px-2 py-0.5 rounded bg-[#1e2738] text-slate-300">{{ t.category }}</span></td>
+                <td class="py-3 px-4">
+                  <span class="px-2 py-0.5 rounded bg-[#1e2738] text-slate-300">{{ t.category }}</span>
+                </td>
                 <td class="py-3 px-4 text-right">
-                  <button @click="deleteTarget(t.username)" class="text-rose-400 hover:text-rose-300 font-medium">移除</button>
+                  <button @click="deleteTarget(t)" class="text-rose-400 hover:text-rose-300 font-medium">移除</button>
                 </td>
               </tr>
             </tbody>
@@ -1300,6 +1339,55 @@
           }
         };
 
+        const targetParseHint = ref(null);
+
+        const parseTargetLink = (raw) => {
+          if (!raw) return null;
+          const str = raw.trim();
+          const tweetMatch = str.match(/(?:https?:\/\/)?(?:www\.|mobile\.)?(?:twitter\.com|x\.com)\/([a-zA-Z0-9_]{1,50})\/status\/(\d+)/i);
+          if (tweetMatch) {
+            return {
+              type: 'tweet',
+              username: tweetMatch[1],
+              tweetId: tweetMatch[2],
+              url: `https://x.com/${tweetMatch[1]}/status/${tweetMatch[2]}`
+            };
+          }
+          const userMatch = str.match(/(?:https?:\/\/)?(?:www\.|mobile\.)?(?:twitter\.com|x\.com)\/@?([a-zA-Z0-9_]{1,50})/i);
+          if (userMatch) {
+            const u = userMatch[1];
+            if (!['home', 'explore', 'notifications', 'messages', 'settings', 'i', 'search'].includes(u.toLowerCase())) {
+              return {
+                type: 'user',
+                username: u,
+                url: `https://x.com/${u}`
+              };
+            }
+          }
+          const clean = str.replace(/^@/, '').split('/')[0].split('?')[0].trim();
+          if (clean) {
+            return {
+              type: 'user',
+              username: clean,
+              url: `https://x.com/${clean}`
+            };
+          }
+          return null;
+        };
+
+        const onTargetInputChanged = () => {
+          const parsed = parseTargetLink(newTarget.value.username);
+          targetParseHint.value = parsed;
+          if (parsed) {
+            if (!newTarget.value.name) {
+              newTarget.value.name = parsed.type === 'tweet' ? `@${parsed.username} 热门推文` : `@${parsed.username}`;
+            }
+            if (parsed.type === 'tweet' && (!newTarget.value.category || newTarget.value.category === '泛流量')) {
+              newTarget.value.category = '精细截流';
+            }
+          }
+        };
+
         const addTarget = async () => {
           if (!newTarget.value.username) return;
           try {
@@ -1310,6 +1398,7 @@
             });
             if (res.ok) {
               newTarget.value = { username: '', name: '', category: '泛流量' };
+              targetParseHint.value = null;
               fetchTargets();
               fetchStatus();
             } else {
@@ -1321,9 +1410,18 @@
           }
         };
 
-        const deleteTarget = async (username) => {
-          if (!confirm(`确定要移除 @${username} 吗？`)) return;
-          await fetch(`/api/targets/${username}`, { method: 'DELETE' });
+        const deleteTarget = async (targetOrUsername) => {
+          let id = '';
+          let desc = '';
+          if (typeof targetOrUsername === 'object' && targetOrUsername !== null) {
+            id = targetOrUsername.id || targetOrUsername.tweet_id || targetOrUsername.username;
+            desc = targetOrUsername.type === 'tweet' ? `推文监听 (@${targetOrUsername.username})` : `@${targetOrUsername.username}`;
+          } else {
+            id = targetOrUsername;
+            desc = `@${targetOrUsername}`;
+          }
+          if (!confirm(`确定要移除 ${desc} 吗？`)) return;
+          await fetch(`/api/targets/${encodeURIComponent(id)}`, { method: 'DELETE' });
           fetchTargets();
           fetchStatus();
         };
@@ -1615,6 +1713,8 @@
           triggerRefreshAnalytics,
           triggerHealthCheck,
           newTarget,
+          targetParseHint,
+          onTargetInputChanged,
           testInput,
           testResult,
           testing,

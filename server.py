@@ -37,6 +37,9 @@ class TargetModel(BaseModel):
     name: str = ""
     category: str = "泛流量"
     priority: str = "medium"
+    type: str = "user"
+    url: str = ""
+    tweet_id: str = ""
 
 class TestGenerateRequest(BaseModel):
     tweet_text: str
@@ -218,47 +221,136 @@ def get_targets():
             return json.load(f)
     return []
 
+def parse_target_input(raw: str):
+    raw = (raw or "").strip()
+    if not raw:
+        return None
+
+    # 1. 匹配单条推文链接 (例如 https://x.com/elonmusk/status/1234567890)
+    tweet_pattern = r'(?:https?:\/\/)?(?:www\.|mobile\.)?(?:twitter\.com|x\.com)\/([a-zA-Z0-9_]{1,50})\/status\/(\d+)'
+    m_tweet = re.search(tweet_pattern, raw, re.IGNORECASE)
+    if m_tweet:
+        username = m_tweet.group(1)
+        tweet_id = m_tweet.group(2)
+        canonical_url = f"https://x.com/{username}/status/{tweet_id}"
+        return {
+            "type": "tweet",
+            "username": username,
+            "tweet_id": tweet_id,
+            "tweet_url": canonical_url,
+            "url": canonical_url,
+            "id": f"tweet_{tweet_id}"
+        }
+
+    # 2. 匹配博主主页链接 (例如 https://x.com/elonmusk 或 x.com/@elonmusk)
+    user_url_pattern = r'(?:https?:\/\/)?(?:www\.|mobile\.)?(?:twitter\.com|x\.com)\/@?([a-zA-Z0-9_]{1,50})'
+    m_user = re.search(user_url_pattern, raw, re.IGNORECASE)
+    if m_user:
+        username = m_user.group(1)
+        if username.lower() not in ['home', 'explore', 'notifications', 'messages', 'settings', 'i', 'search']:
+            canonical_url = f"https://x.com/{username}"
+            return {
+                "type": "user",
+                "username": username,
+                "url": canonical_url,
+                "id": username.lower()
+            }
+
+    # 3. 普通用户名输入 (支持带@或不带@，支持前后空格)
+    clean_username = raw.lstrip("@").strip().split("/")[0].split("?")[0].strip()
+    if clean_username:
+        canonical_url = f"https://x.com/{clean_username}"
+        return {
+            "type": "user",
+            "username": clean_username,
+            "url": canonical_url,
+            "id": clean_username.lower()
+        }
+
+    return None
+
 @app.post("/api/targets")
 def add_target(target: TargetModel):
     targets = []
     if os.path.exists(config.TARGETS_FILE):
-        with open(config.TARGETS_FILE, "r", encoding="utf-8") as f:
-            targets = json.load(f)
+        try:
+            with open(config.TARGETS_FILE, "r", encoding="utf-8") as f:
+                targets = json.load(f)
+        except Exception:
+            targets = []
 
-    clean_username = target.username.lstrip("@").strip()
-    # 检查是否已存在
+    parsed = parse_target_input(target.username)
+    if not parsed:
+        raise HTTPException(status_code=400, detail="无效的推特账号或链接地址，请重新输入")
+
+    target_type = parsed["type"]
+    clean_username = parsed["username"]
+    tweet_id = parsed.get("tweet_id", "")
+    target_url = parsed["url"]
+    target_id = parsed["id"]
+
+    # 查重逻辑
     for t in targets:
-        if t.get("username").lower() == clean_username.lower():
-            raise HTTPException(status_code=400, detail="该账号已在列表中")
+        if target_type == "tweet" and tweet_id:
+            if t.get("tweet_id") == tweet_id or t.get("tweet_url") == target_url or t.get("url") == target_url:
+                raise HTTPException(status_code=400, detail="该推文链接已在监听列表中")
+        elif target_type == "user" and t.get("type", "user") == "user":
+            if t.get("username", "").lower() == clean_username.lower():
+                raise HTTPException(status_code=400, detail=f"博主 @{clean_username} 已在监控列表中")
+
+    display_name = (target.name or "").strip()
+    if not display_name:
+        display_name = f"@{clean_username} 专属推文" if target_type == "tweet" else f"@{clean_username}"
 
     new_entry = {
+        "id": target_id,
+        "type": target_type,
         "username": clean_username,
-        "name": target.name or clean_username,
-        "category": target.category or "泛流量",
+        "name": display_name,
+        "url": target_url,
+        "category": target.category or ("精细截流" if target_type == "tweet" else "泛流量"),
         "priority": target.priority or "medium"
     }
+    if target_type == "tweet":
+        new_entry["tweet_id"] = tweet_id
+        new_entry["tweet_url"] = target_url
+
     targets.append(new_entry)
 
     with open(config.TARGETS_FILE, "w", encoding="utf-8") as f:
         json.dump(targets, f, ensure_ascii=False, indent=2)
 
-    bot_service.log(f"已将 @{clean_username} 添加到监控清单", "success")
+    if target_type == "tweet":
+        bot_service.log(f"已将推文监听地址添加到监控清单: @{clean_username} (ID: {tweet_id})", "success")
+    else:
+        bot_service.log(f"已将 @{clean_username} 添加到监控清单", "success")
+
     return {"status": "success", "targets": targets}
 
-@app.delete("/api/targets/{username}")
-def delete_target(username: str):
+@app.delete("/api/targets/{identifier:path}")
+def delete_target(identifier: str):
     targets = []
     if os.path.exists(config.TARGETS_FILE):
-        with open(config.TARGETS_FILE, "r", encoding="utf-8") as f:
-            targets = json.load(f)
+        try:
+            with open(config.TARGETS_FILE, "r", encoding="utf-8") as f:
+                targets = json.load(f)
+        except Exception:
+            targets = []
 
-    clean_username = username.lstrip("@").strip().lower()
-    filtered = [t for t in targets if t.get("username").lower() != clean_username]
+    clean_id = identifier.lstrip("@").strip().lower()
+    filtered = []
+    for t in targets:
+        t_id = str(t.get("id", "")).lower()
+        t_user = str(t.get("username", "")).lower()
+        t_tid = str(t.get("tweet_id", "")).lower()
+        if clean_id in (t_id, t_user, t_tid):
+            continue
+        filtered.append(t)
 
     with open(config.TARGETS_FILE, "w", encoding="utf-8") as f:
         json.dump(filtered, f, ensure_ascii=False, indent=2)
 
-    bot_service.log(f"已将 @{username} 移出监控清单", "info")
+    bot_service.log(f"已将目标 [{identifier}] 移出监控清单", "info")
     return {"status": "success", "targets": filtered}
 
 @app.get("/api/blocked-keywords")
