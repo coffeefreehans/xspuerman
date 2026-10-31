@@ -488,15 +488,24 @@
             </button>
           </div>
 
-          <!-- 保存所有配置快捷按钮 -->
-          <div class="pt-3 mt-3 border-t border-[#1f293d]">
-            <button @click="saveSettings"
-                    class="w-full bg-sky-600 hover:bg-sky-500 text-white font-semibold text-xs py-2.5 px-3 rounded-xl transition shadow-md flex items-center justify-center gap-1.5">
-              <span>💾</span>
-              <span>保存所有配置</span>
-            </button>
-            <div class="text-[10px] text-slate-500 text-center mt-2">
-              大部分修改支持自动实时生效
+          <!-- 实时自动保存状态卡片 (修改即自动保存) -->
+          <div class="pt-3 mt-3 border-t border-[#1f293d] px-1 text-center">
+            <div class="flex items-center justify-center gap-1.5 text-xs font-semibold py-2 px-3 rounded-xl transition border shadow-sm"
+                 :class="{
+                   'bg-emerald-500/10 text-emerald-400 border-emerald-500/25': saveStatus === 'saved' || saveStatus === 'idle',
+                   'bg-amber-500/15 text-amber-400 border-amber-500/30 animate-pulse': saveStatus === 'saving',
+                   'bg-rose-500/15 text-rose-400 border-rose-500/30': saveStatus === 'error'
+                 }">
+              <span v-if="saveStatus === 'saving'" class="inline-block animate-spin text-sm">⏳</span>
+              <span v-else-if="saveStatus === 'error'" class="text-sm">⚠️</span>
+              <span v-else class="text-emerald-400 text-sm">⚡</span>
+              
+              <span>
+                {{ saveStatus === 'saving' ? '正在自动保存...' : (saveStatus === 'saved' ? '已自动保存' : (saveStatus === 'error' ? '保存出错' : '修改即保存已生效')) }}
+              </span>
+            </div>
+            <div class="text-[10px] text-slate-500 mt-2 leading-relaxed">
+              任意参数变更实时自动落盘生效
             </div>
           </div>
         </div>
@@ -1053,7 +1062,7 @@
   </div>
 
   <script>
-    const { createApp, ref, onMounted, nextTick } = Vue;
+    const { createApp, ref, watch, onMounted, nextTick } = Vue;
 
     createApp({
       setup() {
@@ -1225,12 +1234,20 @@
           }
         };
 
+        const saveStatus = ref('idle'); // 'idle' | 'saving' | 'saved' | 'error'
+        const settingsLoaded = ref(false);
+        let saveTimer = null;
+
         const fetchSettings = async () => {
           try {
             const res = await fetch('/api/config');
             settings.value = await res.json();
+            await nextTick();
+            setTimeout(() => {
+              settingsLoaded.value = true;
+            }, 300);
           } catch (e) {
-            console.error(e);
+            console.error('获取配置失败:', e);
           }
         };
 
@@ -1490,34 +1507,41 @@
           }
         };
 
-        const autoSaveSettings = async () => {
-          try {
-            await fetch('/api/config', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(settings.value)
-            });
-            fetchStatus();
-          } catch (e) {
-            console.error('自动保存失败:', e);
-          }
+        const autoSaveSettings = () => {
+          if (!settingsLoaded.value) return;
+          saveStatus.value = 'saving';
+          if (saveTimer) clearTimeout(saveTimer);
+          saveTimer = setTimeout(async () => {
+            try {
+              const res = await fetch('/api/config', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(settings.value)
+              });
+              if (res.ok) {
+                saveStatus.value = 'saved';
+                fetchStatus();
+                setTimeout(() => {
+                  if (saveStatus.value === 'saved') {
+                    saveStatus.value = 'idle';
+                  }
+                }, 2000);
+              } else {
+                saveStatus.value = 'error';
+              }
+            } catch (e) {
+              console.error('自动保存失败:', e);
+              saveStatus.value = 'error';
+            }
+          }, 400);
         };
 
-        const saveSettings = async () => {
-          try {
-            const res = await fetch('/api/config', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(settings.value)
-            });
-            if (res.ok) {
-              alert('设置已成功保存！');
-              fetchStatus();
-            }
-          } catch (e) {
-            alert('保存失败: ' + e);
-          }
-        };
+        const saveSettings = autoSaveSettings;
+
+        // 核心机制：监听 settings 对象的任何属性改动，实现输入即保存、切换即保存
+        watch(settings, () => {
+          autoSaveSettings();
+        }, { deep: true });
 
         const clearLogs = () => {
           logs.value = [];
@@ -1578,6 +1602,7 @@
           tabs,
           activeSettingCategory,
           settingCategories,
+          saveStatus,
           status,
           logs,
           logContainer,
