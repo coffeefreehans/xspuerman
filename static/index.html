@@ -457,197 +457,190 @@
       </div>
 
       <!-- Tab 5: 参数与系统设置 -->
-      <div v-show="activeTab === 'settings'" class="space-y-5">
+      <!-- Tab 5: 系统运行配置 (左侧分类导航 + 右侧独立设置面板) -->
+      <div v-show="activeTab === 'settings'" class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         
-        <!-- 卡片 1: 🤖 AI 大语言模型接口配置 -->
-        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-4">
-          <div class="border-b border-[#1f293d] pb-3">
-            <h3 class="text-sm font-bold text-white flex items-center gap-2">
-              <span>🤖</span> AI 大语言模型配置 (LLM API)
-            </h3>
-            <p class="text-xs text-slate-400 mt-0.5">配置用于智能分析推文并生成高网感神评的大模型服务</p>
-          </div>
-          
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label class="text-xs text-slate-400 block mb-1">LLM 协议类型</label>
-              <select v-model="settings.llm_provider"
-                      class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
-                <option value="openai_compatible">OpenAI 兼容协议 (DeepSeek, Kimi, 智谱, 本地 Ollama 等)</option>
-                <option value="gemini">Google Gemini 官方协议</option>
-              </select>
-            </div>
-
-            <div>
-              <label class="text-xs text-slate-400 block mb-1">API Key</label>
-              <input type="password" v-model="settings.llm_api_key" placeholder="sk-..."
-                     class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
-            </div>
-
-            <div>
-              <label class="text-xs text-slate-400 block mb-1">API Base URL</label>
-              <input v-model="settings.llm_base_url" placeholder="https://api.deepseek.com/v1"
-                     class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
-            </div>
-
-            <div>
-              <label class="text-xs text-slate-400 block mb-1">模型名称 (Model Name)</label>
-              <input v-model="settings.llm_model" placeholder="deepseek-chat"
-                     class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
-            </div>
+        <!-- 左侧目录导航栏 (3 列) -->
+        <div class="lg:col-span-3 bg-[#111622] border border-[#1f293d] rounded-2xl p-3 space-y-1 sticky top-4 shadow-lg">
+          <div class="px-3 py-2 text-xs font-bold uppercase tracking-wider border-b border-[#1f293d] mb-2 flex items-center justify-between">
+            <span class="flex items-center gap-1.5 text-white font-bold">
+              <span>⚙️</span> 配置目录
+            </span>
+            <span class="text-[10px] text-sky-400 font-mono">7 个分类</span>
           </div>
 
-          <!-- 测试连接区域 -->
-          <div class="pt-1 space-y-2">
-            <div class="flex items-center space-x-3">
-              <button @click="testLLMConnection" :disabled="testingLLM"
-                      class="bg-[#1e2738] hover:bg-[#2a3750] border border-[#3b4c6b] text-sky-400 hover:text-sky-300 font-semibold text-xs px-4 py-2 rounded-lg transition flex items-center space-x-1.5 shadow-sm">
-                <span v-if="testingLLM" class="inline-block animate-spin mr-1">⌛</span>
-                <span>{{ testingLLM ? '正在测试连接...' : '⚡ 测试 AI API 连接' }}</span>
-              </button>
-              <span class="text-[11px] text-slate-400">填完 Key 和模型后点此测试，实时验证网络与密钥是否可用</span>
-            </div>
+          <!-- 分类导航按钮列表 -->
+          <div class="space-y-1">
+            <button v-for="cat in settingCategories" :key="cat.id"
+                    @click="activeSettingCategory = cat.id"
+                    class="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-medium transition text-left"
+                    :class="activeSettingCategory === cat.id 
+                            ? 'bg-sky-500/15 text-sky-400 border border-sky-500/30 shadow-sm font-semibold' 
+                            : 'text-slate-400 hover:text-white hover:bg-[#182030] border border-transparent'">
+              <div class="flex items-center gap-2.5">
+                <span class="text-sm">{{ cat.icon }}</span>
+                <span>{{ cat.name }}</span>
+              </div>
+              <span class="text-[10px] font-mono px-1.5 py-0.5 rounded"
+                    :class="activeSettingCategory === cat.id ? 'bg-sky-500/20 text-sky-300' : 'bg-[#182030] text-slate-500'">
+                {{ cat.badge }}
+              </span>
+            </button>
+          </div>
 
-            <div v-if="llmTestResult" class="p-3 rounded-xl border text-xs transition animate-fade-in"
-                 :class="llmTestResult.success ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-rose-500/10 border-rose-500/30 text-rose-300'">
-              <div class="flex items-center justify-between font-semibold mb-1">
-                <span>{{ llmTestResult.success ? '✅ AI 模型连接测试通过' : '❌ AI 模型连接测试失败' }}</span>
-                <span v-if="llmTestResult.latency_ms" class="font-mono text-[11px] text-slate-400">响应耗时: {{ llmTestResult.latency_ms }} ms</span>
-              </div>
-              <div class="text-[11px] break-all leading-relaxed">
-                <span v-if="llmTestResult.success">{{ llmTestResult.message }}</span>
-                <span v-else class="text-rose-300">{{ llmTestResult.error }}</span>
-              </div>
+          <!-- 保存所有配置快捷按钮 -->
+          <div class="pt-3 mt-3 border-t border-[#1f293d]">
+            <button @click="saveSettings"
+                    class="w-full bg-sky-600 hover:bg-sky-500 text-white font-semibold text-xs py-2.5 px-3 rounded-xl transition shadow-md flex items-center justify-center gap-1.5">
+              <span>💾</span>
+              <span>保存所有配置</span>
+            </button>
+            <div class="text-[10px] text-slate-500 text-center mt-2">
+              大部分修改支持自动实时生效
             </div>
           </div>
         </div>
 
-        <!-- 卡片 2: 🎯 推特抓取与评论策略 -->
-        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-4">
-          <div class="border-b border-[#1f293d] pb-3">
-            <h3 class="text-sm font-bold text-white flex items-center gap-2">
-              <span>🎯</span> 推特抓取与评论策略
-            </h3>
-            <p class="text-xs text-slate-400 mt-0.5">设定推文发现模式、每日任务上限与防风控冷却间隔</p>
+        <!-- 右侧对应设置面板内容 (9 列) -->
+        <div class="lg:col-span-9 space-y-4">
+          
+          <!-- 1. 🤖 AI 大语言模型配置面板 -->
+          <div v-show="activeSettingCategory === 'ai'" class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-4">
+            <div class="border-b border-[#1f293d] pb-3">
+              <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                <span>🤖</span> AI 大语言模型配置 (LLM API)
+              </h3>
+              <p class="text-xs text-slate-400 mt-0.5">配置用于智能分析推文并生成高网感神评的大模型服务</p>
+            </div>
+            
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label class="text-xs text-slate-400 block mb-1">LLM 协议类型</label>
+                <select v-model="settings.llm_provider"
+                        class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
+                  <option value="openai_compatible">OpenAI 兼容协议 (DeepSeek, Kimi, 智谱, 本地 Ollama 等)</option>
+                  <option value="gemini">Google Gemini 官方协议</option>
+                </select>
+              </div>
+
+              <div>
+                <label class="text-xs text-slate-400 block mb-1">API Key</label>
+                <input type="password" v-model="settings.llm_api_key" placeholder="sk-..."
+                       class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
+              </div>
+
+              <div>
+                <label class="text-xs text-slate-400 block mb-1">API Base URL</label>
+                <input v-model="settings.llm_base_url" placeholder="https://api.deepseek.com/v1"
+                       class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
+              </div>
+
+              <div>
+                <label class="text-xs text-slate-400 block mb-1">模型名称 (Model Name)</label>
+                <input v-model="settings.llm_model" placeholder="deepseek-chat"
+                       class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
+              </div>
+            </div>
+
+            <!-- 测试连接区域 -->
+            <div class="pt-1 space-y-2">
+              <div class="flex items-center space-x-3">
+                <button @click="testLLMConnection" :disabled="testingLLM"
+                        class="bg-[#1e2738] hover:bg-[#2a3750] border border-[#3b4c6b] text-sky-400 hover:text-sky-300 font-semibold text-xs px-4 py-2 rounded-lg transition flex items-center space-x-1.5 shadow-sm">
+                  <span v-if="testingLLM" class="inline-block animate-spin mr-1">⌛</span>
+                  <span>{{ testingLLM ? '正在测试连接...' : '⚡ 测试 AI API 连接' }}</span>
+                </button>
+                <span class="text-[11px] text-slate-400">填完 Key 和模型后点此测试，实时验证网络与密钥是否可用</span>
+              </div>
+
+              <div v-if="llmTestResult" class="p-3 rounded-xl border text-xs transition animate-fade-in"
+                   :class="llmTestResult.success ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-rose-500/10 border-rose-500/30 text-rose-300'">
+                <div class="flex items-center justify-between font-semibold mb-1">
+                  <span>{{ llmTestResult.success ? '✅ AI 模型连接测试通过' : '❌ AI 模型连接测试失败' }}</span>
+                  <span v-if="llmTestResult.latency_ms" class="font-mono text-[11px] text-slate-400">响应耗时: {{ llmTestResult.latency_ms }} ms</span>
+                </div>
+                <div class="text-[11px] break-all leading-relaxed">
+                  <span v-if="llmTestResult.success">{{ llmTestResult.message }}</span>
+                  <span v-else class="text-rose-300">{{ llmTestResult.error }}</span>
+                </div>
+              </div>
+            </div>
           </div>
 
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label class="text-xs text-slate-400 block mb-1">推文抓取与评论策略</label>
-              <select v-model="settings.comment_mode"
-                      class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
-                <option value="mixed">⚡ 监控博主优先 + 个人主页时间线日常回复 (默认推荐)</option>
-                <option value="foryou">🔥 仅个人主页时间线 (Home Timeline)</option>
-                <option value="targets">🎯 仅监控指定博主 (Targets)</option>
-              </select>
+          <!-- 2. ⚡ 发评频率与运行模式面板 -->
+          <div v-show="activeSettingCategory === 'strategy'" class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-4">
+            <div class="border-b border-[#1f293d] pb-3">
+              <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                <span>⚡</span> 发评频率与运行模式 (Limits & Strategy)
+              </h3>
+              <p class="text-xs text-slate-400 mt-0.5">设定推文发现模式、每日任务上限与防风控随机休眠间隔</p>
             </div>
 
-            <div>
-              <label class="text-xs text-slate-400 block mb-1">每日评论上限 (条)</label>
-              <input type="number" v-model.number="settings.daily_limit"
-                     class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
-            </div>
-
-            <div>
-              <label class="text-xs text-slate-400 block mb-1">单条回复字数上限 (字)</label>
-              <input type="number" v-model.number="settings.max_comment_length" placeholder="25"
-                     class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
-              <span class="text-[10px] text-slate-500 block mt-0.5">建议 15 ~ 40 字，大模型将以此严格精炼神评并保证语句完整闭合</span>
-            </div>
-
-            <div class="grid grid-cols-2 gap-2">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label class="text-xs text-slate-400 block mb-1">最小休眠间隔 (秒)</label>
-                <input type="number" v-model.number="settings.min_delay"
-                       class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
-              </div>
-              <div>
-                <label class="text-xs text-slate-400 block mb-1">最大休眠间隔 (秒)</label>
-                <input type="number" v-model.number="settings.max_delay"
-                       class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
-              </div>
-            </div>
-
-            <!-- ⚡ 抢占新鲜推文与黄金沙发期设置 -->
-            <div class="pt-3 border-t border-[#1f293d]/80 space-y-2.5">
-              <div class="flex items-center justify-between">
-                <div>
-                  <label class="text-xs text-white font-semibold flex items-center gap-1.5 cursor-pointer">
-                    <input type="checkbox" v-model="settings.enable_fresh_filter" @change="autoSaveSettings" class="rounded bg-[#182030] border-slate-700 text-sky-500 focus:ring-0">
-                    <span>⚡ 仅回复新鲜推文 (抢占大 V 黄金前排沙发位)</span>
-                  </label>
-                  <p class="text-[11px] text-slate-400 mt-0.5 ml-5">
-                    顶流推文发布后前 15~30 分钟内神评曝光量最大。开启后自动跳过超过时限的陈旧推文，集中名额抢占热评前排。
-                  </p>
-                </div>
-                <span class="text-xs px-2 py-0.5 rounded-full font-medium"
-                      :class="settings.enable_fresh_filter ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' : 'bg-slate-800 text-slate-500'">
-                  {{ settings.enable_fresh_filter ? '🔥 抢沙发已启用' : '⚪ 已停用 (评所有)' }}
+                <label class="text-xs text-slate-400 block mb-1">推文抓取与评论策略模式</label>
+                <select v-model="settings.comment_mode"
+                        class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
+                  <option value="mixed">⚡ 监控博主优先 + 个人主页时间线日常回复 (默认推荐)</option>
+                  <option value="foryou">🔥 仅个人主页时间线 (Home Timeline)</option>
+                  <option value="targets">🎯 仅监控指定博主 (Targets)</option>
+                </select>
+                <span class="text-[10px] text-slate-500 block mt-1">
+                  💡 如需只打特定大 V，请选择“仅监控指定博主”并去【目标博主】页面添加大 V 账号。
                 </span>
               </div>
 
-              <div v-if="settings.enable_fresh_filter" class="ml-5 grid grid-cols-1 md:grid-cols-2 gap-3 items-center bg-[#182030]/60 p-3 rounded-xl border border-[#232d42]">
-                <div>
-                  <label class="text-xs text-slate-300 block mb-1">新鲜推文时效上限 (分钟)</label>
-                  <input type="number" v-model.number="settings.max_tweet_age_minutes" min="1" max="1440" placeholder="20"
-                         class="w-full bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500">
-                </div>
-                <div class="text-[11px] text-slate-400 leading-relaxed">
-                  💡 推荐设置 <b>15 ~ 30</b> 分钟。系统将仅对发布时间在该时限内的新推文生成回复，超过时限自动跳过，绝不浪费发评名额。
-                </div>
+              <div>
+                <label class="text-xs text-slate-400 block mb-1">每日评论上限 (条)</label>
+                <input type="number" v-model.number="settings.daily_limit"
+                       class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
+                <span class="text-[10px] text-slate-500 block mt-1">达到上限后当日自动停止发评，次日自动重置。</span>
               </div>
-            </div>
 
-            <!-- 🔥 监听爆款热帖机制 (Viral Post Filter) -->
-            <div class="pt-3 border-t border-[#1f293d]/80 space-y-2.5">
-              <div class="flex items-center justify-between">
+              <div>
+                <label class="text-xs text-slate-400 block mb-1">单条回复字数上限 (字)</label>
+                <input type="number" v-model.number="settings.max_comment_length" placeholder="25"
+                       class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
+                <span class="text-[10px] text-slate-500 block mt-1">建议 15 ~ 35 字，大模型将以此严格精炼神评并保证语句完整闭合。</span>
+              </div>
+
+              <div class="grid grid-cols-2 gap-2">
                 <div>
-                  <label class="text-xs text-white font-semibold flex items-center gap-1.5 cursor-pointer">
-                    <input type="checkbox" v-model="settings.enable_hot_post_filter" @change="autoSaveSettings" class="rounded bg-[#182030] border-slate-700 text-sky-500 focus:ring-0">
-                    <span>🔥 启用热帖监听模式 (只在爆款热帖下发评，过滤冷门推文)</span>
-                  </label>
-                  <p class="text-[11px] text-slate-400 mt-0.5 ml-5">
-                    过滤 0 赞 0 评的冷门死水推文，专注抢占已经起量或具备爆款潜力的热帖前排，大幅提升神评曝光量与吸粉转化率。
-                  </p>
+                  <label class="text-xs text-slate-400 block mb-1">最小休眠间隔 (秒)</label>
+                  <input type="number" v-model.number="settings.min_delay"
+                         class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
                 </div>
-                <span class="text-xs px-2 py-0.5 rounded-full font-medium"
-                      :class="settings.enable_hot_post_filter ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' : 'bg-slate-800 text-slate-500'">
-                  {{ settings.enable_hot_post_filter ? '🔥 热帖模式开启' : '⚪ 已停用 (评所有)' }}
+                <div>
+                  <label class="text-xs text-slate-400 block mb-1">最大休眠间隔 (秒)</label>
+                  <input type="number" v-model.number="settings.max_delay"
+                         class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
+                </div>
+                <span class="col-span-full text-[10px] text-slate-500">
+                  每次发评后随机休眠该区间内的秒数，彻底模拟真人行为，防止触发 Twitter 动作风控。
                 </span>
               </div>
+            </div>
+          </div>
 
-              <div v-if="settings.enable_hot_post_filter" class="ml-5 grid grid-cols-1 md:grid-cols-3 gap-3 items-center bg-[#182030]/60 p-3 rounded-xl border border-[#232d42]">
-                <div>
-                  <label class="text-xs text-slate-300 block mb-1">最低点赞门槛 (赞)</label>
-                  <input type="number" v-model.number="settings.min_hot_likes" min="0" placeholder="30"
-                         class="w-full bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500">
-                </div>
-                <div>
-                  <label class="text-xs text-slate-300 block mb-1">最低评论数门槛 (条)</label>
-                  <input type="number" v-model.number="settings.min_hot_replies" min="0" placeholder="5"
-                         class="w-full bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500">
-                </div>
-                <div>
-                  <label class="text-xs text-slate-300 block mb-1">最低浏览量门槛 (次)</label>
-                  <input type="number" v-model.number="settings.min_hot_views" min="0" placeholder="1000"
-                         class="w-full bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500">
-                </div>
-                <div class="col-span-full text-[11px] text-slate-400">
-                  💡 只要目标推文满足<b>点赞、评论或浏览量任意一项</b>，系统即判定为热帖并执行发评；未达到门槛自动跳过换下一个热帖。
-                </div>
-              </div>
+          <!-- 3. 🔥 爆款热帖与大 V 过滤机制面板 -->
+          <div v-show="activeSettingCategory === 'filter'" class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-4">
+            <div class="border-b border-[#1f293d] pb-3">
+              <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                <span>🔥</span> 爆款热帖与大 V 过滤机制 (Viral & Verified)
+              </h3>
+              <p class="text-xs text-slate-400 mt-0.5">过滤 0 赞 0 评路人冷门推文，抢占黄金前排沙发位，定向打头部大 V 爆款流量</p>
             </div>
 
-            <!-- 👑 仅回复认证大 V (蓝标/金标博主) -->
-            <div class="pt-3 border-t border-[#1f293d]/80 space-y-2.5">
-              <div class="flex items-center justify-between">
-                <div>
-                  <label class="text-xs text-white font-semibold flex items-center gap-1.5 cursor-pointer">
-                    <input type="checkbox" v-model="settings.only_verified_users" @change="autoSaveSettings" class="rounded bg-[#182030] border-slate-700 text-sky-500 focus:ring-0">
+            <div class="space-y-4">
+              <!-- 👑 仅回复认证大 V (蓝标/金标博主) -->
+              <div class="flex items-start justify-between p-3.5 bg-[#182030]/60 rounded-xl border border-[#232d42]">
+                <div class="space-y-1">
+                  <label class="text-xs text-white font-semibold flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" v-model="settings.only_verified_users" @change="autoSaveSettings" class="rounded bg-[#111622] border-slate-700 text-sky-500 focus:ring-0">
                     <span>👑 仅回复认证大 V (过滤非蓝标普通账号)</span>
                   </label>
-                  <p class="text-[11px] text-slate-400 mt-0.5 ml-5">
-                    在主页推荐流中自动识别作者资质。开启后只对拥有 Twitter 官方蓝标/金标认证的大 V 账号推文发评，自动过滤所有无认证的普通路人推文。
+                  <p class="text-[11px] text-slate-400 ml-5 leading-relaxed">
+                    在推特主页推荐流中自动审查作者资质。开启后只对拥有 Twitter 官方蓝标/金标认证的大 V 账号推文发评，自动过滤所有无认证的普通路人推文。
                   </p>
                 </div>
                 <span class="text-xs px-2 py-0.5 rounded-full font-medium"
@@ -655,278 +648,336 @@
                   {{ settings.only_verified_users ? '👑 仅评大 V 已启用' : '⚪ 评所有博主' }}
                 </span>
               </div>
+
+              <!-- 🔥 监听爆款热帖机制 (Viral Post Filter) -->
+              <div class="space-y-2.5 p-3.5 bg-[#182030]/60 rounded-xl border border-[#232d42]">
+                <div class="flex items-center justify-between">
+                  <div>
+                    <label class="text-xs text-white font-semibold flex items-center gap-1.5 cursor-pointer">
+                      <input type="checkbox" v-model="settings.enable_hot_post_filter" @change="autoSaveSettings" class="rounded bg-[#182030] border-slate-700 text-sky-500 focus:ring-0">
+                      <span>🔥 启用热帖监听模式 (只在爆款热帖下发评，过滤冷门推文)</span>
+                    </label>
+                    <p class="text-[11px] text-slate-400 mt-0.5 ml-5">
+                      过滤 0 赞 0 评的冷门死水推文，专注抢占已经起量或具备爆款潜力的热帖前排，大幅提升神评曝光量与吸粉转化率。
+                    </p>
+                  </div>
+                  <span class="text-xs px-2 py-0.5 rounded-full font-medium"
+                        :class="settings.enable_hot_post_filter ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' : 'bg-slate-800 text-slate-500'">
+                    {{ settings.enable_hot_post_filter ? '🔥 热帖模式开启' : '⚪ 已停用 (评所有)' }}
+                  </span>
+                </div>
+
+                <div v-if="settings.enable_hot_post_filter" class="ml-5 grid grid-cols-1 md:grid-cols-3 gap-3 items-center bg-[#111622]/80 p-3 rounded-xl border border-[#1f293d]">
+                  <div>
+                    <label class="text-xs text-slate-300 block mb-1">最低点赞门槛 (赞)</label>
+                    <input type="number" v-model.number="settings.min_hot_likes" min="0" placeholder="30"
+                           class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500">
+                  </div>
+                  <div>
+                    <label class="text-xs text-slate-300 block mb-1">最低评论数门槛 (条)</label>
+                    <input type="number" v-model.number="settings.min_hot_replies" min="0" placeholder="5"
+                           class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500">
+                  </div>
+                  <div>
+                    <label class="text-xs text-slate-300 block mb-1">最低浏览量门槛 (次)</label>
+                    <input type="number" v-model.number="settings.min_hot_views" min="0" placeholder="1000"
+                           class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500">
+                  </div>
+                  <div class="col-span-full text-[11px] text-slate-400">
+                    💡 只要目标推文满足<b>点赞、评论或浏览量任意一项</b>，系统即判定为热帖并执行发评；未达到门槛自动跳过换下一个热帖。
+                  </div>
+                </div>
+              </div>
+
+              <!-- ⚡ 抢占新鲜推文与黄金沙发期设置 -->
+              <div class="space-y-2.5 p-3.5 bg-[#182030]/60 rounded-xl border border-[#232d42]">
+                <div class="flex items-center justify-between">
+                  <div>
+                    <label class="text-xs text-white font-semibold flex items-center gap-1.5 cursor-pointer">
+                      <input type="checkbox" v-model="settings.enable_fresh_filter" @change="autoSaveSettings" class="rounded bg-[#182030] border-slate-700 text-sky-500 focus:ring-0">
+                      <span>⚡ 仅回复新鲜推文 (抢占大 V 黄金前排沙发位)</span>
+                    </label>
+                    <p class="text-[11px] text-slate-400 mt-0.5 ml-5">
+                      顶流推文发布后前 15~30 分钟内神评曝光量最大。开启后自动跳过超过时限的陈旧推文，集中名额抢占热评前排。
+                    </p>
+                  </div>
+                  <span class="text-xs px-2 py-0.5 rounded-full font-medium"
+                        :class="settings.enable_fresh_filter ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' : 'bg-slate-800 text-slate-500'">
+                    {{ settings.enable_fresh_filter ? '🔥 抢沙发已启用' : '⚪ 已停用 (评所有)' }}
+                  </span>
+                </div>
+
+                <div v-if="settings.enable_fresh_filter" class="ml-5 grid grid-cols-1 md:grid-cols-2 gap-3 items-center bg-[#111622]/80 p-3 rounded-xl border border-[#1f293d]">
+                  <div>
+                    <label class="text-xs text-slate-300 block mb-1">新鲜推文时效上限 (分钟)</label>
+                    <input type="number" v-model.number="settings.max_tweet_age_minutes" min="1" max="1440" placeholder="20"
+                           class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500">
+                  </div>
+                  <div class="text-[11px] text-slate-400 leading-relaxed">
+                    💡 推荐设置 <b>15 ~ 30</b> 分钟。系统将仅对发布时间在该时限内的新推文生成回复，超过时限自动跳过。
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 4. 🚀 二阶跟帖与推特运营防坑自检面板 -->
+          <div v-show="activeSettingCategory === 'growth'" class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-4">
+            <div class="border-b border-[#1f293d] pb-3">
+              <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                <span>🚀</span> 算法加权与推特运营防坑自检 (Growth & Safety)
+              </h3>
+              <p class="text-xs text-slate-400 mt-0.5">Twitter 算法权重机制配置：二阶对话跟帖接梗、跟帖次数限制与 Shadowban 预防</p>
             </div>
 
-          </div>
-        </div>
+            <div class="space-y-4">
+              <!-- 自动二阶跟帖互动 -->
+              <div class="space-y-2.5 p-3.5 bg-[#182030]/60 rounded-xl border border-[#232d42]">
+                <div class="flex items-start justify-between">
+                  <div class="space-y-1">
+                    <label class="text-xs text-white font-semibold flex items-center gap-2 cursor-pointer">
+                      <input type="checkbox" v-model="settings.enable_second_reply" @change="autoSaveSettings" class="rounded bg-[#111622] border-slate-700 text-sky-500 focus:ring-0">
+                      <span>💬 自动二阶跟帖互动 (网友回复时 AI 自动接梗)</span>
+                    </label>
+                    <p class="text-[11px] text-slate-400 ml-5 leading-relaxed">
+                      自动巡查通知中心。当网友在你的神评下方二次回复时，AI 自动针对性接梗互动；严格按设定次数跟帖，绝不反复刷屏。
+                    </p>
+                  </div>
+                  <span class="text-xs px-2 py-0.5 rounded-full font-medium"
+                        :class="settings.enable_second_reply ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30' : 'bg-slate-800 text-slate-500'">
+                    {{ settings.enable_second_reply ? '已启用' : '已停用' }}
+                  </span>
+                </div>
 
-        <!-- 卡片: 🚀 算法加权与推特运营防坑自检 -->
-        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-4">
-          <div class="border-b border-[#1f293d] pb-3">
-            <h3 class="text-sm font-bold text-white flex items-center gap-2">
-              <span>🚀</span> 算法加权与推特运营防坑自检 (Growth & Safety)
-            </h3>
-            <p class="text-xs text-slate-400 mt-0.5">Twitter 算法权重机制配置：原推加权互动、二阶对话跟帖接梗与 Shadowban 预防</p>
-          </div>
+                <!-- 跟帖次数限制配置 -->
+                <div v-if="settings.enable_second_reply" class="ml-5 grid grid-cols-1 md:grid-cols-2 gap-3 items-center bg-[#111622]/80 p-3 rounded-xl border border-[#1f293d]">
+                  <div>
+                    <label class="text-xs text-slate-300 block mb-1">单条推文最大跟帖次数 (次)</label>
+                    <input type="number" v-model.number="settings.max_second_replies_per_tweet" @change="autoSaveSettings" min="1" max="10" placeholder="1"
+                           class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-sky-500">
+                  </div>
+                  <div>
+                    <label class="text-xs text-slate-300 block mb-1">每日二阶跟帖总上限 (次)</label>
+                    <input type="number" v-model.number="settings.daily_second_reply_limit" @change="autoSaveSettings" min="1" max="100" placeholder="20"
+                           class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-sky-500">
+                  </div>
+                  <div class="col-span-full text-[11px] text-slate-400">
+                    💡 推荐设置 <b>1 次</b>。每条推文收到网友回复后只接梗 1 次即自动锁定，杜绝自言自语或没完没了地反复互评，有效防封防风控。
+                  </div>
+                </div>
+              </div>
 
-          <div class="space-y-4">
-            <!-- 自动二阶跟帖互动 -->
-            <div class="space-y-2.5 p-3.5 bg-[#182030]/60 rounded-xl border border-[#232d42]">
-              <div class="flex items-start justify-between">
+              <!-- 自动防坑健康巡检 -->
+              <div class="flex items-start justify-between p-3.5 bg-[#182030]/60 rounded-xl border border-[#232d42]">
                 <div class="space-y-1">
                   <label class="text-xs text-white font-semibold flex items-center gap-2 cursor-pointer">
-                    <input type="checkbox" v-model="settings.enable_second_reply" @change="autoSaveSettings" class="rounded bg-[#111622] border-slate-700 text-sky-500 focus:ring-0">
-                    <span>💬 自动二阶跟帖互动 (网友回复时 AI 自动接梗)</span>
+                    <input type="checkbox" v-model="settings.enable_health_check" @change="autoSaveSettings" class="rounded bg-[#111622] border-slate-700 text-sky-500 focus:ring-0">
+                    <span>🛡️ 自动防坑健康巡检 (Shadowban & 折叠检测)</span>
                   </label>
                   <p class="text-[11px] text-slate-400 ml-5 leading-relaxed">
-                    自动巡查通知中心。当网友在你的神评下方二次回复时，AI 自动针对性接梗互动；严格按设定次数跟帖，绝不反复刷屏。
+                    每隔 45 分钟自动抽检已发评论在推特上的实际可见状态。若发现评论被放入垃圾折叠区 (Probable Spam)，控制台会实时弹出预警。
                   </p>
                 </div>
                 <span class="text-xs px-2 py-0.5 rounded-full font-medium"
-                      :class="settings.enable_second_reply ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30' : 'bg-slate-800 text-slate-500'">
-                  {{ settings.enable_second_reply ? '已启用' : '已停用' }}
+                      :class="settings.enable_health_check ? 'bg-purple-500/20 text-purple-300 border border-purple-500/30' : 'bg-slate-800 text-slate-500'">
+                  {{ settings.enable_health_check ? '已启用' : '已停用' }}
                 </span>
               </div>
+            </div>
+          </div>
 
-              <!-- 跟帖次数限制配置 -->
-              <div v-if="settings.enable_second_reply" class="ml-5 grid grid-cols-1 md:grid-cols-2 gap-3 items-center bg-[#111622]/80 p-3 rounded-xl border border-[#1f293d]">
+          <!-- 5. 💤 拟人休眠与休息时间段面板 -->
+          <div v-show="activeSettingCategory === 'rest'" class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-4">
+            <div class="border-b border-[#1f293d] pb-3 flex items-center justify-between">
+              <div>
+                <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                  <span>💤</span> 拟人休眠与休息时间段设置
+                  <span class="px-2 py-0.2 text-[10px] bg-purple-500/20 text-purple-300 rounded-full border border-purple-500/30">
+                    {{ restPeriods.length }} 个时段配置
+                  </span>
+                  <span v-if="status.is_resting" class="px-2 py-0.2 text-[10px] bg-amber-500/20 text-amber-300 rounded-full border border-amber-500/30 animate-pulse">
+                    ● 当前正处于休息期
+                  </span>
+                </h3>
+                <p class="text-xs text-slate-400 mt-0.5">
+                  在设定的休息时间段内，系统将自动暂停所有推文扫描与发评，模拟真实人类昼夜/午间作息以极致防封。时段结束后自动恢复。
+                </p>
+              </div>
+              <button @click="resetRestPeriods" class="text-xs text-sky-400 hover:text-sky-300 hover:underline">
+                恢复默认推荐时段
+              </button>
+            </div>
+
+            <!-- 添加新休息时段表单 -->
+            <div class="bg-[#182030]/80 border border-[#2a3752] rounded-xl p-3.5 space-y-3">
+              <span class="text-xs font-semibold text-slate-200 block">➕ 添加自定义休息时间段：</span>
+              <div class="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
                 <div>
-                  <label class="text-xs text-slate-300 block mb-1">单条推文最大跟帖次数 (次)</label>
-                  <input type="number" v-model.number="settings.max_second_replies_per_tweet" @change="autoSaveSettings" min="1" max="10" placeholder="1"
-                         class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-sky-500">
+                  <label class="text-[11px] text-slate-400 block mb-1">时段备注名称</label>
+                  <input v-model="newRestPeriod.name" placeholder="例如: 夜间休息 / 午休"
+                         class="w-full bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500">
                 </div>
+
                 <div>
-                  <label class="text-xs text-slate-300 block mb-1">每日二阶跟帖总上限 (次)</label>
-                  <input type="number" v-model.number="settings.daily_second_reply_limit" @change="autoSaveSettings" min="1" max="100" placeholder="20"
-                         class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-sky-500">
+                  <label class="text-[11px] text-slate-400 block mb-1">开始休息时间 (24小时制)</label>
+                  <input type="time" v-model="newRestPeriod.start"
+                         class="w-full bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500">
                 </div>
-                <div class="col-span-full text-[11px] text-slate-400">
-                  💡 推荐设置 <b>1 次</b>。每条推文收到网友回复后只接梗 1 次即自动锁定，杜绝自言自语或没完没了地反复互评，有效防封防风控。
+
+                <div>
+                  <label class="text-[11px] text-slate-400 block mb-1">结束唤醒时间 (24小时制)</label>
+                  <input type="time" v-model="newRestPeriod.end"
+                         class="w-full bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500">
+                </div>
+
+                <div>
+                  <button @click="addRestPeriod" :disabled="!newRestPeriod.start || !newRestPeriod.end"
+                          class="w-full bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white font-semibold text-xs py-2 px-3 rounded-lg transition shadow-sm flex items-center justify-center gap-1">
+                    <span>➕ 添加该时段</span>
+                  </button>
+                </div>
+              </div>
+              <p class="text-[10px] text-slate-500">
+                💡 智能跨午夜支持：如夜间作息设置为 <code class="text-purple-300">23:30</code> 至次日 <code class="text-purple-300">08:00</code>，系统将自动处理跨夜判定。
+              </p>
+            </div>
+
+            <!-- 已配置的休息时间段列表 -->
+            <div class="space-y-2">
+              <div v-if="restPeriods.length === 0" class="p-6 text-center text-xs text-slate-500 bg-[#182030]/40 rounded-xl border border-[#232d42]">
+                暂未配置任何休息时段，机器人将 24 小时全天候按休眠间隔持续运行。建议添加夜间休息时段。
+              </div>
+
+              <div v-for="p in restPeriods" :key="p.id"
+                   class="flex items-center justify-between p-3.5 rounded-xl border transition"
+                   :class="p.enabled ? (isPeriodActive(p) ? 'bg-purple-950/30 border-purple-500/50 text-white' : 'bg-[#182030] border-[#2a3752] text-slate-200') : 'bg-[#141b29]/50 border-[#202a3f] text-slate-500'">
+                <div class="flex items-center space-x-3">
+                  <span class="text-base">{{ isPeriodActive(p) ? '🌙' : (p.enabled ? '⏰' : '⏸️') }}</span>
+                  <div>
+                    <div class="flex items-center gap-2">
+                      <span class="font-bold text-xs" :class="p.enabled ? 'text-white' : 'text-slate-500'">{{ p.name }}</span>
+                      <span v-if="isPeriodActive(p)" class="px-2 py-0.2 text-[10px] bg-purple-500/30 text-purple-300 rounded-full border border-purple-500/40 animate-pulse font-medium">
+                        ● 正在休眠生效中
+                      </span>
+                      <span v-else-if="p.enabled" class="px-1.5 py-0.2 text-[10px] bg-emerald-500/20 text-emerald-400 rounded-full border border-emerald-500/30">
+                        已启用
+                      </span>
+                      <span v-else class="px-1.5 py-0.2 text-[10px] bg-slate-700/50 text-slate-400 rounded-full border border-slate-600/30">
+                        已停用
+                      </span>
+                    </div>
+                    <div class="text-xs font-mono mt-0.5" :class="p.enabled ? 'text-purple-300 font-semibold' : 'text-slate-500'">
+                      {{ p.start }} ~ {{ p.end }}
+                      <span v-if="p.start > p.end" class="text-[10px] font-sans text-slate-400 ml-1">(跨次日)</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="flex items-center space-x-2">
+                  <button @click="toggleRestPeriod(p.id)"
+                          class="text-xs px-3 py-1 rounded-lg border transition font-medium"
+                          :class="p.enabled ? 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border-amber-500/30' : 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border-emerald-500/30'">
+                    {{ p.enabled ? '停用' : '启用' }}
+                  </button>
+                  <button @click="deleteRestPeriod(p.id)"
+                          class="text-xs px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 transition">
+                    🗑️
+                  </button>
                 </div>
               </div>
             </div>
+          </div>
 
-            <!-- 自动防坑健康巡检 -->
-            <div class="flex items-start justify-between p-3.5 bg-[#182030]/60 rounded-xl border border-[#232d42]">
-              <div class="space-y-1">
-                <label class="text-xs text-white font-semibold flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" v-model="settings.enable_health_check" @change="autoSaveSettings" class="rounded bg-[#111622] border-slate-700 text-sky-500 focus:ring-0">
-                  <span>🛡️ 自动防坑健康巡检 (Shadowban & 折叠检测)</span>
-                </label>
-                <p class="text-[11px] text-slate-400 ml-5 leading-relaxed">
-                  每隔 45 分钟自动抽检已发评论在推特上的实际可见状态。若发现评论被放入垃圾折叠区 (Probable Spam)，控制台会实时弹出预警。
-                </p>
+          <!-- 6. 🛡️ 敏感词与屏蔽关键词面板 -->
+          <div v-show="activeSettingCategory === 'blacklist'" class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-4">
+            <div class="border-b border-[#1f293d] pb-3 flex items-center justify-between">
+              <div>
+                <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                  <span>🛡️</span> 敏感词与屏蔽关键词过滤 (Blacklist)
+                  <span class="px-2 py-0.2 text-[10px] bg-rose-500/20 text-rose-300 rounded-full border border-rose-500/30">
+                    {{ blockedKeywords.length }} 个屏蔽词生效中
+                  </span>
+                </h3>
+                <p class="text-xs text-slate-400 mt-0.5">当推文内容、原推作者或正文中包含以下任何关键词时，系统将自动跳过并不予评论</p>
               </div>
-              <span class="text-xs px-2 py-0.5 rounded-full font-medium"
-                    :class="settings.enable_health_check ? 'bg-purple-500/20 text-purple-300 border border-purple-500/30' : 'bg-slate-800 text-slate-500'">
-                {{ settings.enable_health_check ? '已启用' : '已停用' }}
+              <button @click="resetKeywords" class="text-xs text-sky-400 hover:text-sky-300 hover:underline">
+                恢复推荐词库
+              </button>
+            </div>
+
+            <!-- 添加屏蔽词输入框 -->
+            <div class="flex gap-2">
+              <input v-model="newKeywordInput" @keyup.enter="addKeyword"
+                     placeholder="输入屏蔽词 (支持逗号、空格批量添加，如: 共产党 政治 抽奖 菠菜)"
+                     class="flex-1 bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-rose-500">
+              <button @click="addKeyword"
+                      class="px-4 py-2 bg-rose-600/80 hover:bg-rose-600 text-white text-xs font-semibold rounded-lg transition shadow-sm flex items-center gap-1">
+                <span>➕</span><span>添加屏蔽词</span>
+              </button>
+            </div>
+
+            <!-- 关键词标签区 -->
+            <div class="flex flex-wrap gap-1.5 max-h-56 overflow-y-auto p-3 bg-[#182030]/60 rounded-xl border border-[#232d42]">
+              <span v-for="kw in blockedKeywords" :key="kw"
+                    class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-md bg-[#1f293d] hover:bg-rose-950/40 text-slate-200 border border-[#2e3e5b] group transition">
+                <span>{{ kw }}</span>
+                <button @click="removeKeyword(kw)" class="text-slate-400 hover:text-rose-400 font-bold text-xs" title="删除该屏蔽词">✕</button>
+              </span>
+              <span v-if="blockedKeywords.length === 0" class="text-xs text-slate-500 py-2">
+                暂未设置任何屏蔽词，建议点击右上角“恢复推荐词库”
               </span>
             </div>
           </div>
-        </div>
 
-        <!-- 卡片 3: 💤 拟人休眠与休息时间段设置 (支持多时段暂停发评) -->
-        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-4">
-          <div class="border-b border-[#1f293d] pb-3 flex items-center justify-between">
-            <div>
+          <!-- 7. 💻 客户端窗口与系统托盘面板 -->
+          <div v-show="activeSettingCategory === 'browser'" class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-4">
+            <div class="border-b border-[#1f293d] pb-3">
               <h3 class="text-sm font-bold text-white flex items-center gap-2">
-                <span>💤</span> 拟人休眠与休息时间段设置
-                <span class="px-2 py-0.2 text-[10px] bg-purple-500/20 text-purple-300 rounded-full border border-purple-500/30">
-                  {{ restPeriods.length }} 个时段配置
-                </span>
-                <span v-if="status.is_resting" class="px-2 py-0.2 text-[10px] bg-amber-500/20 text-amber-300 rounded-full border border-amber-500/30 animate-pulse">
-                  ● 当前正处于休息期
-                </span>
+                <span>💻</span> 客户端窗口与系统托盘行为
               </h3>
-              <p class="text-xs text-slate-400 mt-0.5">
-                在设定的休息时间段内，系统将自动暂停所有推文扫描与发评，模拟真实人类昼夜/午间作息以极致防封。时段结束后自动恢复。
-              </p>
-            </div>
-            <button @click="resetRestPeriods" class="text-xs text-sky-400 hover:text-sky-300 hover:underline">
-              恢复默认推荐时段
-            </button>
-          </div>
-
-          <!-- 添加新休息时段表单 -->
-          <div class="bg-[#182030]/80 border border-[#2a3752] rounded-xl p-3.5 space-y-3">
-            <span class="text-xs font-semibold text-slate-200 block">➕ 添加自定义休息时间段：</span>
-            <div class="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
-              <div>
-                <label class="text-[11px] text-slate-400 block mb-1">时段备注名称</label>
-                <input v-model="newRestPeriod.name" placeholder="例如: 夜间休息 / 午休"
-                       class="w-full bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500">
-              </div>
-
-              <div>
-                <label class="text-[11px] text-slate-400 block mb-1">开始休息时间 (24小时制)</label>
-                <input type="time" v-model="newRestPeriod.start"
-                       class="w-full bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500">
-              </div>
-
-              <div>
-                <label class="text-[11px] text-slate-400 block mb-1">结束唤醒时间 (24小时制)</label>
-                <input type="time" v-model="newRestPeriod.end"
-                       class="w-full bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500">
-              </div>
-
-              <div>
-                <button @click="addRestPeriod" :disabled="!newRestPeriod.start || !newRestPeriod.end"
-                        class="w-full bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white font-semibold text-xs py-2 px-3 rounded-lg transition shadow-sm flex items-center justify-center gap-1">
-                  <span>➕ 添加该时段</span>
-                </button>
-              </div>
-            </div>
-            <p class="text-[10px] text-slate-500">
-              💡 智能跨午夜支持：如夜间作息设置为 <code class="text-purple-300">23:30</code> 至次日 <code class="text-purple-300">08:00</code>，系统将自动处理跨夜判定。
-            </p>
-          </div>
-
-          <!-- 已配置的休息时间段列表 -->
-          <div class="space-y-2">
-            <div v-if="restPeriods.length === 0" class="p-6 text-center text-xs text-slate-500 bg-[#182030]/40 rounded-xl border border-[#232d42]">
-              暂未配置任何休息时段，机器人将 24 小时全天候按休眠间隔持续运行。建议添加夜间休息时段。
+              <p class="text-xs text-slate-400 mt-0.5">控制关闭窗口时的后台运行方式及浏览器显示模式</p>
             </div>
 
-            <div v-for="p in restPeriods" :key="p.id"
-                 class="flex items-center justify-between p-3.5 rounded-xl border transition"
-                 :class="p.enabled ? (isPeriodActive(p) ? 'bg-purple-950/30 border-purple-500/50 text-white' : 'bg-[#182030] border-[#2a3752] text-slate-200') : 'bg-[#141b29]/50 border-[#202a3f] text-slate-500'">
-              <div class="flex items-center space-x-3">
-                <span class="text-base">{{ isPeriodActive(p) ? '🌙' : (p.enabled ? '⏰' : '⏸️') }}</span>
-                <div>
-                  <div class="flex items-center gap-2">
-                    <span class="font-bold text-xs" :class="p.enabled ? 'text-white' : 'text-slate-500'">{{ p.name }}</span>
-                    <span v-if="isPeriodActive(p)" class="px-2 py-0.2 text-[10px] bg-purple-500/30 text-purple-300 rounded-full border border-purple-500/40 animate-pulse font-medium">
-                      ● 正在休眠生效中
-                    </span>
-                    <span v-else-if="p.enabled" class="px-1.5 py-0.2 text-[10px] bg-emerald-500/20 text-emerald-400 rounded-full border border-emerald-500/30">
-                      已启用
-                    </span>
-                    <span v-else class="px-1.5 py-0.2 text-[10px] bg-slate-700/50 text-slate-400 rounded-full border border-slate-600/30">
-                      已停用
-                    </span>
-                  </div>
-                  <div class="text-xs font-mono mt-0.5" :class="p.enabled ? 'text-purple-300 font-semibold' : 'text-slate-500'">
-                    {{ p.start }} ~ {{ p.end }}
-                    <span v-if="p.start > p.end" class="text-[10px] font-sans text-slate-400 ml-1">(跨次日)</span>
-                  </div>
+            <div class="space-y-4">
+              <!-- 关闭窗口行为设置 -->
+              <div>
+                <label class="text-xs text-slate-300 font-semibold block mb-2">关闭主界面时的行为：</label>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <label class="flex items-start space-x-3 p-3.5 rounded-xl border cursor-pointer transition"
+                         :class="settings.close_to_tray ? 'bg-sky-500/10 border-sky-500/50 text-white' : 'bg-[#182030] border-[#2a3752] text-slate-400 hover:border-slate-600'">
+                    <input type="radio" :value="true" v-model="settings.close_to_tray" class="mt-0.5 text-sky-500 focus:ring-0">
+                    <div class="text-xs">
+                      <span class="font-bold text-sky-400 block text-xs">是：最小化到右下角托盘图标 (后台继续运行)</span>
+                      <span class="text-[11px] text-slate-400 block mt-1 leading-relaxed">
+                        点击右上角关闭(✕)时界面不会退出，而是隐藏并在 Windows 右下角显示托盘图标，自动化任务持续在后台挂机运行。
+                      </span>
+                    </div>
+                  </label>
+
+                  <label class="flex items-start space-x-3 p-3.5 rounded-xl border cursor-pointer transition"
+                         :class="!settings.close_to_tray ? 'bg-rose-500/10 border-rose-500/50 text-white' : 'bg-[#182030] border-[#2a3752] text-slate-400 hover:border-slate-600'">
+                    <input type="radio" :value="false" v-model="settings.close_to_tray" class="mt-0.5 text-rose-500 focus:ring-0">
+                    <div class="text-xs">
+                      <span class="font-bold text-rose-400 block text-xs">否：无右下角图标，关闭即完全结束</span>
+                      <span class="text-[11px] text-slate-400 block mt-1 leading-relaxed">
+                        点击右上角关闭(✕)时立即终止所有服务与后台进程，右下角无任何托盘图标驻留，程序彻底退出。
+                      </span>
+                    </div>
+                  </label>
                 </div>
               </div>
 
-              <div class="flex items-center space-x-2">
-                <button @click="toggleRestPeriod(p.id)"
-                        class="text-xs px-3 py-1 rounded-lg border transition font-medium"
-                        :class="p.enabled ? 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border-amber-500/30' : 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border-emerald-500/30'">
-                  {{ p.enabled ? '停用' : '启用' }}
-                </button>
-                <button @click="deleteRestPeriod(p.id)"
-                        class="text-xs px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 transition">
-                  🗑️
-                </button>
-              </div>
-            </div>
-          </div>
-
-        </div>
-
-        <!-- 卡片 4: 🚫 敏感词与屏蔽关键词过滤 -->
-        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-4">
-          <div class="border-b border-[#1f293d] pb-3 flex items-center justify-between">
-            <div>
-              <h3 class="text-sm font-bold text-white flex items-center gap-2">
-                <span>🚫</span> 敏感词与屏蔽关键词过滤 (Blacklist)
-                <span class="px-2 py-0.2 text-[10px] bg-rose-500/20 text-rose-300 rounded-full border border-rose-500/30">
-                  {{ blockedKeywords.length }} 个屏蔽词生效中
-                </span>
-              </h3>
-              <p class="text-xs text-slate-400 mt-0.5">当推文内容、原推作者或正文中包含以下任何关键词时，系统将自动跳过并不予评论</p>
-            </div>
-            <button @click="resetKeywords" class="text-xs text-sky-400 hover:text-sky-300 hover:underline">
-              恢复推荐词库
-            </button>
-          </div>
-
-          <!-- 添加屏蔽词输入框 -->
-          <div class="flex gap-2">
-            <input v-model="newKeywordInput" @keyup.enter="addKeyword"
-                   placeholder="输入屏蔽词 (支持逗号、空格批量添加，如: 共产党 政治 抽奖 菠菜)"
-                   class="flex-1 bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-rose-500">
-            <button @click="addKeyword"
-                    class="px-4 py-2 bg-rose-600/80 hover:bg-rose-600 text-white text-xs font-semibold rounded-lg transition shadow-sm flex items-center gap-1">
-              <span>➕</span><span>添加屏蔽词</span>
-            </button>
-          </div>
-
-          <!-- 关键词标签区 -->
-          <div class="flex flex-wrap gap-1.5 max-h-44 overflow-y-auto p-3 bg-[#182030]/60 rounded-xl border border-[#232d42]">
-            <span v-for="kw in blockedKeywords" :key="kw"
-                  class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-md bg-[#1f293d] hover:bg-rose-950/40 text-slate-200 border border-[#2e3e5b] group transition">
-              <span>{{ kw }}</span>
-              <button @click="removeKeyword(kw)" class="text-slate-400 hover:text-rose-400 font-bold text-xs" title="删除该屏蔽词">✕</button>
-            </span>
-            <span v-if="blockedKeywords.length === 0" class="text-xs text-slate-500 py-2">
-              暂未设置任何屏蔽词，建议点击右上角“恢复推荐词库”
-            </span>
-          </div>
-        </div>
-
-        <!-- 卡片 4: 💻 客户端窗口与系统托盘行为 -->
-        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-4">
-          <div class="border-b border-[#1f293d] pb-3">
-            <h3 class="text-sm font-bold text-white flex items-center gap-2">
-              <span>💻</span> 客户端窗口与系统托盘行为
-            </h3>
-            <p class="text-xs text-slate-400 mt-0.5">控制关闭窗口时的后台运行方式及浏览器显示模式</p>
-          </div>
-
-          <div class="space-y-4">
-            <!-- 关闭窗口行为设置 -->
-            <div>
-              <label class="text-xs text-slate-300 font-semibold block mb-2">关闭主界面时的行为：</label>
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <label class="flex items-start space-x-3 p-3.5 rounded-xl border cursor-pointer transition"
-                       :class="settings.close_to_tray ? 'bg-sky-500/10 border-sky-500/50 text-white' : 'bg-[#182030] border-[#2a3752] text-slate-400 hover:border-slate-600'">
-                  <input type="radio" :value="true" v-model="settings.close_to_tray" class="mt-0.5 text-sky-500 focus:ring-0">
-                  <div class="text-xs">
-                    <span class="font-bold text-sky-400 block text-xs">是：最小化到右下角托盘图标 (后台继续运行)</span>
-                    <span class="text-[11px] text-slate-400 block mt-1 leading-relaxed">
-                      点击右上角关闭(✕)时界面不会退出，而是隐藏并在 Windows 右下角显示托盘图标，自动化任务持续在后台挂机运行。
-                    </span>
-                  </div>
-                </label>
-
-                <label class="flex items-start space-x-3 p-3.5 rounded-xl border cursor-pointer transition"
-                       :class="!settings.close_to_tray ? 'bg-rose-500/10 border-rose-500/50 text-white' : 'bg-[#182030] border-[#2a3752] text-slate-400 hover:border-slate-600'">
-                  <input type="radio" :value="false" v-model="settings.close_to_tray" class="mt-0.5 text-rose-500 focus:ring-0">
-                  <div class="text-xs">
-                    <span class="font-bold text-rose-400 block text-xs">否：无右下角图标，关闭即完全结束</span>
-                    <span class="text-[11px] text-slate-400 block mt-1 leading-relaxed">
-                      点击右上角关闭(✕)时立即终止所有服务与后台进程，右下角无任何托盘图标驻留，程序彻底退出。
-                    </span>
-                  </div>
+              <!-- 无头静默模式 -->
+              <div class="pt-2 border-t border-[#1f293d]/60">
+                <label class="flex items-center space-x-2.5 cursor-pointer">
+                  <input type="checkbox" id="headless-chk" v-model="settings.headless" class="rounded bg-[#182030] border-slate-700 text-sky-500 focus:ring-0">
+                  <span class="text-xs text-slate-300">无头静默模式 (勾选后挂机时不弹出真实 Chrome 浏览器窗口，完全在后台无感执行)</span>
                 </label>
               </div>
             </div>
-
-            <!-- 无头静默模式 -->
-            <div class="pt-2 border-t border-[#1f293d]/60">
-              <label class="flex items-center space-x-2.5 cursor-pointer">
-                <input type="checkbox" id="headless-chk" v-model="settings.headless" class="rounded bg-[#182030] border-slate-700 text-sky-500 focus:ring-0">
-                <span class="text-xs text-slate-300">无头静默模式 (勾选后挂机时不弹出真实 Chrome 浏览器窗口，完全在后台无感执行)</span>
-              </label>
-            </div>
           </div>
-        </div>
 
-        <!-- 底部保存按钮栏 -->
-        <div class="flex items-center justify-between pt-2">
-          <span class="text-xs text-slate-500">提示：修改参数后请点击右侧保存，配置将永久保存并实时生效。</span>
-          <button @click="saveSettings"
-                  class="bg-sky-600 hover:bg-sky-500 text-white font-semibold text-xs px-7 py-2.5 rounded-xl transition shadow-lg flex items-center gap-1.5">
-            <span>💾</span>
-            <span>保存所有配置</span>
-          </button>
         </div>
-
       </div>
 
     </main>
@@ -1014,6 +1065,18 @@
           { id: 'history', name: '评论历史', icon: '📜' },
           { id: 'settings', name: '参数设置', icon: '⚙️' }
         ];
+
+        const activeSettingCategory = ref('ai');
+        const settingCategories = [
+          { id: 'ai', name: 'AI 模型接口', icon: '🤖', badge: 'LLM API' },
+          { id: 'strategy', name: '发评频率与模式', icon: '⚡', badge: '模式' },
+          { id: 'filter', name: '热帖与大V过滤', icon: '🔥', badge: '过滤' },
+          { id: 'growth', name: '二阶跟帖与防坑', icon: '🚀', badge: '加权' },
+          { id: 'rest', name: '拟人休眠作息', icon: '💤', badge: '时段' },
+          { id: 'blacklist', name: '敏感词与屏蔽库', icon: '🛡️', badge: '拦截' },
+          { id: 'browser', name: '客户端与浏览器', icon: '💻', badge: '窗口' }
+        ];
+
 
         const status = ref({
           is_running: false,
@@ -1513,6 +1576,8 @@
         return {
           activeTab,
           tabs,
+          activeSettingCategory,
+          settingCategories,
           status,
           logs,
           logContainer,
