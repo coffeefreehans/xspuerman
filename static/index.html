@@ -621,54 +621,12 @@
           <div v-show="activeSettingCategory === 'filter'" class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-4">
             <div class="border-b border-[#1f293d] pb-3">
               <h3 class="text-sm font-bold text-white flex items-center gap-2">
-                <span>🔥</span> 爆款热帖与赛道人群画像过滤 (Viral & Persona)
+                <span>🔥</span> 爆款热帖与大 V 过滤机制 (Viral & Filtering)
               </h3>
-              <p class="text-xs text-slate-400 mt-0.5">匹配您的账号调性，杜绝异国日文与女性化妆品，精准锁定中文高价值大 V 爆款流量</p>
+              <p class="text-xs text-slate-400 mt-0.5">精准锁定高价值大 V 爆款流量，智能过滤低质冷门推文</p>
             </div>
 
             <div class="space-y-4">
-              <!-- 🎯 目标语言过滤与赛道人群画像 -->
-              <div class="space-y-3 p-3.5 bg-[#182030]/60 rounded-xl border border-[#232d42]">
-                <div class="flex items-center justify-between">
-                  <div>
-                    <h4 class="text-xs text-white font-semibold flex items-center gap-1.5">
-                      <span>🎯</span> 目标语言过滤与赛道人群画像 (Persona & Language)
-                    </h4>
-                    <p class="text-[11px] text-slate-400 mt-0.5 ml-5">
-                      严格匹配您的账号语言与赛道画像，杜绝在异国推文（日文/韩文）以及不相干的女性化妆品/卸妆护肤广告下发评。
-                    </p>
-                  </div>
-                </div>
-
-                <div class="ml-5 grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-[#1f293d]/60">
-                  <div>
-                    <label class="text-xs text-slate-300 block mb-1">推文语言过滤</label>
-                    <select v-model="settings.target_language"
-                            class="w-full bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
-                      <option value="zh">🇨🇳 仅中文推文 (自动严格过滤日文、外语异国推文)</option>
-                      <option value="all">🌐 不限语言 (接收所有推文)</option>
-                    </select>
-                    <span class="text-[10px] text-slate-500 mt-1 block">自动检测日文假名与中文字符，非目标语言直接跳过</span>
-                  </div>
-
-                  <div>
-                    <label class="text-xs text-slate-300 block mb-1">不相关垂直赛道拦截</label>
-                    <label class="flex items-center space-x-2.5 p-2 bg-[#111622] rounded-lg border border-[#2a3752] cursor-pointer">
-                      <input type="checkbox" v-model="settings.filter_cosmetics" class="rounded bg-[#182030] border-slate-700 text-sky-500 focus:ring-0">
-                      <span class="text-xs text-slate-200">坚决屏蔽女性化妆品 / 卸妆 / 护肤美妆赛道</span>
-                    </label>
-                    <span class="text-[10px] text-slate-500 mt-1 block">命中抗衰老、化妆品、卸妆、护肤等词汇自动跳过</span>
-                  </div>
-
-                  <div class="col-span-full">
-                    <label class="text-xs text-slate-300 block mb-1">我的账号人群画像与赛道定位 (AI 上下文约束)</label>
-                    <textarea v-model="settings.account_persona" rows="2"
-                              placeholder="例如：中文泛互联网综合账号，聚焦科技数码、互联网商业、社会现实梗、生活趣闻、硬核幽默神评。严禁参与女性美妆护肤、化妆品推销及异国外语内容。"
-                              class="w-full bg-[#111622] border border-[#2a3752] rounded-lg p-2.5 text-xs text-white focus:outline-none focus:border-sky-500"></textarea>
-                    <span class="text-[10px] text-slate-500 mt-1 block">设定后，AI 将严格按照此画像筛选推文并生成神评，遇到违和话题直接拒评跳过</span>
-                  </div>
-                </div>
-              </div>
               <!-- 👑 仅回复认证大 V (蓝标/金标博主) -->
               <div class="flex items-start justify-between p-3.5 bg-[#182030]/60 rounded-xl border border-[#232d42]">
                 <div class="space-y-1">
