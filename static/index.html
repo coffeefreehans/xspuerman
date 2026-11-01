@@ -190,54 +190,158 @@
         </div>
       </div>
 
-      <!-- Tab 2: 监控账号池管理 -->
+      <!-- Tab 2: 监控账号与推文监听池管理 -->
       <div v-show="activeTab === 'targets'" class="space-y-4">
         <!-- 添加目标表单 -->
-        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5">
-          <h3 class="text-sm font-bold text-white mb-3">➕ 添加监控博主</h3>
-          <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 shadow-sm">
+          <div class="border-b border-[#1f293d] pb-3 mb-4 flex flex-wrap items-center justify-between gap-2">
             <div>
-              <label class="text-xs text-slate-400 block mb-1">账号 Handle (无需带@)</label>
-              <input v-model="newTarget.username" placeholder="username"
-                     class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
+              <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                <span>🎯</span> 统一监控账号管理 (发评 / 仿写 / 双重用途)
+              </h3>
+              <p class="text-xs text-slate-400 mt-0.5">
+                支持区分监听类型：仅自动发评、仅仿写对标、或两者皆有。统一数据源，无需重复录入！
+              </p>
             </div>
-            <div>
+            <span class="text-[11px] px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 font-medium">
+              ✨ 发评与仿写统一监听池
+            </span>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+            <div class="md:col-span-4">
+              <label class="text-xs text-slate-400 block mb-1">账号 Handle 或推特链接地址 *</label>
+              <input v-model="newTarget.username" @input="onTargetInputChanged"
+                     placeholder="elonmusk 或 https://x.com/..."
+                     class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
+              <div v-if="targetParseHint" class="mt-1 text-[11px] flex items-center gap-1.5"
+                   :class="targetParseHint.type === 'tweet' ? 'text-amber-400' : 'text-sky-400'">
+                <span>{{ targetParseHint.type === 'tweet' ? '🔥 识别为指定推文地址' : '👤 识别为博主主页' }}</span>
+                <span class="font-mono">(@{{ targetParseHint.username }})</span>
+              </div>
+            </div>
+
+            <div class="md:col-span-3">
+              <label class="text-xs text-slate-400 block mb-1">监听类型 / 用途 *</label>
+              <select v-model="newTarget.action_type"
+                      class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white font-medium focus:outline-none focus:border-amber-500">
+                <option value="both">🌟 两者皆有 (自动发评 + 仿写素材)</option>
+                <option value="comment">💬 仅自动发评 (抢占前排沙发)</option>
+                <option value="imitate">🎨 仅仿写对标 (只存素材不发评)</option>
+              </select>
+            </div>
+
+            <div class="md:col-span-2">
               <label class="text-xs text-slate-400 block mb-1">备注名称</label>
-              <input v-model="newTarget.name" placeholder="博主名称/备注"
+              <input v-model="newTarget.name" placeholder="博主名称 / 推文备注"
                      class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
             </div>
-            <div>
+
+            <div class="md:col-span-2">
               <label class="text-xs text-slate-400 block mb-1">内容分类</label>
-              <input v-model="newTarget.category" placeholder="科技/梗图/社会热点"
+              <input v-model="newTarget.category" placeholder="科技/梗图/精细截流"
                      class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
             </div>
-            <div class="flex items-end">
+
+            <div class="md:col-span-1">
               <button @click="addTarget"
-                      class="w-full bg-sky-600 hover:bg-sky-500 text-white font-semibold text-xs py-2 rounded-lg transition shadow">
-                添加至监控清单
+                      class="w-full bg-gradient-to-r from-sky-600 to-sky-500 hover:from-sky-500 hover:to-sky-400 text-white font-bold text-xs py-2 rounded-lg transition shadow">
+                添加
               </button>
             </div>
           </div>
         </div>
 
-        <!-- 列表表格 -->
-        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl overflow-hidden">
+        <!-- 列表表格与类型筛选条 -->
+        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl overflow-hidden shadow-sm">
+          <!-- 顶部筛选胶囊 -->
+          <div class="p-3.5 bg-[#141b2a] border-b border-[#1f293d] flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div class="flex items-center gap-2">
+              <span class="text-slate-400">分类筛选：</span>
+              <button @click="targetFilterType = 'all'"
+                      :class="targetFilterType === 'all' ? 'bg-[#25324d] text-white font-bold' : 'text-slate-400 hover:text-slate-200'"
+                      class="px-2.5 py-1 rounded-md transition">
+                全部 ({{ targets.length }})
+              </button>
+              <button @click="targetFilterType = 'both'"
+                      :class="targetFilterType === 'both' ? 'bg-amber-500/20 text-amber-300 font-bold border border-amber-500/30' : 'text-slate-400 hover:text-slate-200'"
+                      class="px-2.5 py-1 rounded-md transition flex items-center gap-1">
+                <span>🌟 双重监听</span>
+                <span class="text-[10px] opacity-75">({{ getTargetCountByType('both') }})</span>
+              </button>
+              <button @click="targetFilterType = 'comment'"
+                      :class="targetFilterType === 'comment' ? 'bg-sky-500/20 text-sky-300 font-bold border border-sky-500/30' : 'text-slate-400 hover:text-slate-200'"
+                      class="px-2.5 py-1 rounded-md transition flex items-center gap-1">
+                <span>💬 仅发评</span>
+                <span class="text-[10px] opacity-75">({{ getTargetCountByType('comment') }})</span>
+              </button>
+              <button @click="targetFilterType = 'imitate'"
+                      :class="targetFilterType === 'imitate' ? 'bg-purple-500/20 text-purple-300 font-bold border border-purple-500/30' : 'text-slate-400 hover:text-slate-200'"
+                      class="px-2.5 py-1 rounded-md transition flex items-center gap-1">
+                <span>🎨 仅仿写</span>
+                <span class="text-[10px] opacity-75">({{ getTargetCountByType('imitate') }})</span>
+              </button>
+            </div>
+
+            <div class="text-[11px] text-slate-500">
+              💡 点击列表中的【监听类型】徽章可一键快速切换用途
+            </div>
+          </div>
+
           <table class="w-full text-left text-xs text-slate-300">
             <thead class="bg-[#161d2d] text-slate-400 font-semibold border-b border-[#1f293d]">
               <tr>
-                <th class="py-3 px-4">博主用户名</th>
+                <th class="py-3 px-4">监控类型 / 账号地址</th>
+                <th class="py-3 px-4">监听用途 (点击切换)</th>
                 <th class="py-3 px-4">备注名称</th>
                 <th class="py-3 px-4">分类</th>
                 <th class="py-3 px-4 text-right">操作</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-[#1f293d]">
-              <tr v-for="t in targets" :key="t.username" class="hover:bg-[#151c2a] transition">
-                <td class="py-3 px-4 font-mono font-medium text-sky-400">@{{ t.username }}</td>
+              <tr v-if="filteredTargets.length === 0">
+                <td colspan="5" class="text-center py-8 text-slate-500">
+                  暂未发现匹配的监听目标，可在上方输入博主用户名或推文地址加入监听
+                </td>
+              </tr>
+              <tr v-for="t in filteredTargets" :key="t.id || t.tweet_id || t.username" class="hover:bg-[#151c2a] transition">
+                <td class="py-3 px-4 font-mono font-medium">
+                  <div class="flex items-center gap-2">
+                    <span class="text-[10px] px-1.5 py-0.5 rounded font-sans"
+                          :class="t.type === 'tweet' ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' : 'bg-sky-500/20 text-sky-300 border border-sky-500/30'">
+                      {{ t.type === 'tweet' ? '🔥 推文监听' : '👤 博主主页' }}
+                    </span>
+                    <a :href="t.tweet_url || t.url || ('https://x.com/' + t.username)" target="_blank"
+                       class="text-sky-400 hover:text-sky-300 hover:underline flex items-center gap-1">
+                      <span>@{{ t.username }}</span>
+                      <span v-if="t.type === 'tweet'" class="text-[10px] text-slate-400">(单篇推文 ↗)</span>
+                      <span v-else class="text-[10px] text-slate-500">↗</span>
+                    </a>
+                  </div>
+                </td>
+
+                <!-- 监听类型 Badge (点击切换) -->
+                <td class="py-3 px-4">
+                  <button @click="cycleTargetActionType(t)" title="点击切换监听类型"
+                          class="px-2 py-0.5 rounded-full text-[11px] font-medium border transition cursor-pointer flex items-center gap-1"
+                          :class="{
+                            'bg-amber-500/20 text-amber-300 border-amber-500/40 hover:bg-amber-500/30': (t.action_type || 'both') === 'both',
+                            'bg-sky-500/20 text-sky-300 border-sky-500/40 hover:bg-sky-500/30': t.action_type === 'comment',
+                            'bg-purple-500/20 text-purple-300 border-purple-500/40 hover:bg-purple-500/30': t.action_type === 'imitate'
+                          }">
+                    <span v-if="(t.action_type || 'both') === 'both'">🌟 发评 + 仿写</span>
+                    <span v-else-if="t.action_type === 'comment'">💬 仅自动发评</span>
+                    <span v-else-if="t.action_type === 'imitate'">🎨 仅仿写对标</span>
+                    <span class="text-[9px] opacity-60">⇄</span>
+                  </button>
+                </td>
+
                 <td class="py-3 px-4 text-white font-medium">{{ t.name }}</td>
-                <td class="py-3 px-4"><span class="px-2 py-0.5 rounded bg-[#1e2738] text-slate-300">{{ t.category }}</span></td>
+                <td class="py-3 px-4">
+                  <span class="px-2 py-0.5 rounded bg-[#1e2738] text-slate-300">{{ t.category }}</span>
+                </td>
                 <td class="py-3 px-4 text-right">
-                  <button @click="deleteTarget(t.username)" class="text-rose-400 hover:text-rose-300 font-medium">移除</button>
+                  <button @click="deleteTarget(t)" class="text-rose-400 hover:text-rose-300 font-medium">移除</button>
                 </td>
               </tr>
             </tbody>
@@ -278,6 +382,405 @@
           </div>
           <div class="text-base font-bold text-white tracking-wide">
             "{{ testResult.reply }}"
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab: 仿写管理 (Imitation Management) -->
+      <div v-show="activeTab === 'imitation'" class="space-y-5">
+        <!-- 顶部添加仿写博主与快速录入卡片 -->
+        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 shadow-sm space-y-4">
+          <div class="border-b border-[#1f293d] pb-3 flex flex-wrap justify-between items-center gap-3">
+            <div>
+              <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                <span>🎨</span> 爆款推文仿写管理工作台
+                <span class="px-2 py-0.5 rounded-full text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                  图文视频全面支持 · 实时数据 · AI 改写重构
+                </span>
+              </h3>
+              <p class="text-xs text-slate-400 mt-1">添加行业对标大 V 或爆款推文，系统深度解析帖子文字、图片、视频与互动数据，一键调用 AI 启发式改写为原创高赞推文</p>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <button @click="showImportTweetModal = true" class="bg-[#182030] hover:bg-[#202b40] text-sky-400 border border-sky-500/30 text-xs px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 shadow-sm">
+                <span>📥</span> 快速录入单篇推文
+              </button>
+              <button @click="fetchImitationTweets" class="bg-[#182030] hover:bg-[#202b40] text-slate-300 border border-[#2a3752] text-xs px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 shadow-sm">
+                <span>🔄</span> 刷新推文库
+              </button>
+            </div>
+          </div>
+
+          <!-- 添加仿写博主输入条 -->
+          <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+            <div class="md:col-span-6">
+              <label class="text-[11px] text-slate-400 block mb-1">仿写目标用户地址 / 推文地址</label>
+              <input type="text" v-model="newImitationInput" @keyup.enter="addImitationTarget"
+                     placeholder="输入博主链接 (如 https://x.com/elonmusk) 或账号名 (@sama)"
+                     class="w-full bg-[#182030] border border-[#2a3752] rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-amber-500">
+            </div>
+            <div class="md:col-span-4">
+              <label class="text-[11px] text-slate-400 block mb-1">分类赛道标签</label>
+              <input type="text" v-model="newImitationCategory" @keyup.enter="addImitationTarget"
+                     placeholder="例如: 科技数码 / 商业增长 / 人工智能"
+                     class="w-full bg-[#182030] border border-[#2a3752] rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-amber-500">
+            </div>
+            <div class="md:col-span-2 flex items-end">
+              <button @click="addImitationTarget" :disabled="!newImitationInput.trim()"
+                      class="w-full bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 disabled:opacity-50 text-slate-950 font-bold text-xs py-2 px-3 rounded-xl transition shadow flex items-center justify-center gap-1.5">
+                <span>➕</span> 添加博主
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 仿写爆款信息流控制栏 (全量聚合流 · 无需下拉或横向挤占) -->
+        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <!-- 左侧：全量信息流统计与一键抓取全部 -->
+            <div class="flex items-center gap-3">
+              <span class="text-xs font-bold text-white flex items-center gap-1.5">
+                <span>🔥</span> 爆款推文素材库
+                <span class="text-xs text-amber-400 font-mono">({{ filteredImitationTweets.length }} 篇)</span>
+              </span>
+
+              <button @click="fetchAllImitationTweets" :disabled="isFetchingAll"
+                      class="bg-gradient-to-r from-amber-500/20 to-amber-600/20 hover:from-amber-500/30 hover:to-amber-600/30 text-amber-300 border border-amber-500/40 text-xs px-3 py-1.5 rounded-xl transition flex items-center gap-1.5 font-medium shadow-sm">
+                <span v-if="isFetchingAll" class="animate-spin">⏳</span>
+                <span v-else>🔄</span>
+                <span>{{ isFetchingAll ? '正在抓取全部中...' : '一键抓取全部博主最新' }}</span>
+              </button>
+            </div>
+
+            <!-- 右侧：即时搜索 + 排序 + 媒体过滤 -->
+            <div class="flex flex-wrap items-center gap-2.5">
+              <!-- 快捷搜索框 (支持搜博主名 @username 或推文内容，打字即搜) -->
+              <div class="relative">
+                <input type="text" v-model="imitationKeyword"
+                       placeholder="🔍 搜博主 (@username) 或推文内容..."
+                       class="bg-[#182030] border border-[#2a3752] rounded-xl px-3 py-1.5 text-xs text-white placeholder-slate-500 w-52 sm:w-64 focus:outline-none focus:border-amber-500">
+                <button v-if="imitationKeyword" @click="imitationKeyword = ''"
+                        class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs">✕</button>
+              </div>
+
+              <!-- 排序方式 -->
+              <div class="flex items-center bg-[#182030] p-0.5 rounded-xl border border-[#232d42] text-xs">
+                <button @click="imitationSortBy = 'likes'"
+                        :class="imitationSortBy === 'likes' ? 'bg-[#25324d] text-amber-400 font-semibold shadow-sm' : 'text-slate-400 hover:text-slate-200'"
+                        class="px-2.5 py-1 rounded-lg transition flex items-center gap-1">
+                  <span>❤️</span> 赞最多
+                </button>
+                <button @click="imitationSortBy = 'views'"
+                        :class="imitationSortBy === 'views' ? 'bg-[#25324d] text-amber-400 font-semibold shadow-sm' : 'text-slate-400 hover:text-slate-200'"
+                        class="px-2.5 py-1 rounded-lg transition flex items-center gap-1">
+                  <span>👁️</span> 阅最多
+                </button>
+                <button @click="imitationSortBy = 'time'"
+                        :class="imitationSortBy === 'time' ? 'bg-[#25324d] text-amber-400 font-semibold shadow-sm' : 'text-slate-400 hover:text-slate-200'"
+                        class="px-2.5 py-1 rounded-lg transition flex items-center gap-1">
+                  <span>⚡</span> 最新
+                </button>
+              </div>
+
+              <!-- 媒体过滤 -->
+              <div class="flex items-center bg-[#182030] p-0.5 rounded-xl border border-[#232d42] text-xs">
+                <button @click="mediaFilter = 'all'"
+                        :class="mediaFilter === 'all' ? 'bg-[#25324d] text-white font-medium' : 'text-slate-400 hover:text-slate-200'"
+                        class="px-2.5 py-1 rounded-lg transition">
+                  全部
+                </button>
+                <button @click="mediaFilter = 'image'"
+                        :class="mediaFilter === 'image' ? 'bg-sky-500/20 text-sky-300 font-medium border border-sky-500/30' : 'text-slate-400 hover:text-slate-200'"
+                        class="px-2.5 py-1 rounded-lg transition flex items-center gap-1">
+                  <span>🖼️</span> 图文
+                </button>
+                <button @click="mediaFilter = 'video'"
+                        :class="mediaFilter === 'video' ? 'bg-purple-500/20 text-purple-300 font-medium border border-purple-500/30' : 'text-slate-400 hover:text-slate-200'"
+                        class="px-2.5 py-1 rounded-lg transition flex items-center gap-1">
+                  <span>🎥</span> 视频
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 仿写推文展示区 (瀑布流卡片) -->
+          <div v-if="filteredImitationTweets.length === 0" class="py-12 text-center text-slate-500 text-xs">
+            <span class="text-3xl block mb-2">📭</span>
+            暂无匹配的推文。请在上方输入博主地址并点击【⚡抓取】，或点击【📥 快速录入单篇推文】。
+          </div>
+
+          <div v-else class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div v-for="tweet in filteredImitationTweets" :key="tweet.id"
+                 class="bg-[#182030]/80 hover:bg-[#182030] border border-[#232d42] hover:border-[#384869] rounded-2xl p-4 flex flex-col justify-between transition-all duration-200 shadow-sm hover:shadow-lg group">
+              <!-- 卡片头部：作者信息与时间 -->
+              <div>
+                <div class="flex items-center justify-between mb-2.5">
+                  <div class="flex items-center gap-2.5 min-w-0">
+                    <img :src="tweet.author_avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&auto=format&fit=crop&q=80'"
+                         class="w-8 h-8 rounded-full border border-slate-700 object-cover flex-shrink-0"
+                         @error="$event.target.src='https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&auto=format&fit=crop&q=80'">
+                    <div class="min-w-0">
+                      <div class="text-xs font-bold text-white truncate flex items-center gap-1">
+                        {{ tweet.author_name || tweet.author }}
+                        <span v-if="tweet.likes >= 10000" class="text-[10px] text-amber-400">🔥 顶流爆款</span>
+                      </div>
+                      <div @click="imitationKeyword = tweet.author" class="text-[10px] text-slate-400 hover:text-amber-400 cursor-pointer truncate transition" title="点击过滤该博主所有推文">@{{ tweet.author }}</div>
+                    </div>
+                  </div>
+
+                  <div class="flex items-center gap-1.5 flex-shrink-0">
+                    <span class="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 font-mono">{{ tweet.created_at || '推特' }}</span>
+                    <a :href="tweet.tweet_url" target="_blank" title="在 Twitter (X) 查看原帖" class="text-slate-400 hover:text-sky-400 text-xs p-1">
+                      ↗
+                    </a>
+                  </div>
+                </div>
+
+                <!-- 推文正文文本 -->
+                <div class="text-xs text-slate-200 leading-relaxed whitespace-pre-wrap break-words mb-3 max-h-40 overflow-y-auto pr-1">
+                  {{ tweet.tweet_text }}
+                </div>
+
+                <!-- 多媒体区域 (图片 / 视频) -->
+                <!-- 1. 图片展示 -->
+                <div v-if="tweet.images && tweet.images.length > 0" class="mb-3">
+                  <!-- 单图 -->
+                  <div v-if="tweet.images.length === 1" class="rounded-xl overflow-hidden border border-[#2a3752] bg-black/40 max-h-56 flex items-center justify-center cursor-pointer"
+                       @click="openMediaPreview(tweet.images[0], 'image')">
+                    <img :src="tweet.images[0]" class="w-full h-full object-cover hover:scale-105 transition duration-300">
+                  </div>
+                  <!-- 多图拼贴 (2~4张) -->
+                  <div v-else class="grid grid-cols-2 gap-1.5 rounded-xl overflow-hidden border border-[#2a3752]">
+                    <div v-for="(img, imgIdx) in tweet.images.slice(0, 4)" :key="imgIdx"
+                         class="h-24 bg-black/40 overflow-hidden cursor-pointer"
+                         @click="openMediaPreview(img, 'image')">
+                      <img :src="img" class="w-full h-full object-cover hover:scale-105 transition duration-300">
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 2. 视频展示 -->
+                <div v-if="tweet.videos && tweet.videos.length > 0" class="mb-3">
+                  <div v-for="(vid, vIdx) in tweet.videos" :key="vIdx"
+                       class="rounded-xl overflow-hidden border border-[#2a3752] bg-black relative group/vid">
+                    <video v-if="vid.src" :src="vid.src" :poster="vid.poster" controls class="w-full max-h-52 bg-black"></video>
+                    <div v-else-if="vid.poster" class="relative max-h-52 cursor-pointer flex items-center justify-center"
+                         @click="openMediaPreview(vid.poster, 'image')">
+                      <img :src="vid.poster" class="w-full h-full object-cover opacity-85">
+                      <div class="absolute inset-0 flex items-center justify-center bg-black/30 group-hover/vid:bg-black/10 transition">
+                        <span class="w-12 h-12 rounded-full bg-sky-500/80 text-white flex items-center justify-center text-xl shadow-lg">▶</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 卡片底部：数据指标徽章与操作按钮 -->
+              <div class="border-t border-[#232d42] pt-3 mt-2 space-y-3">
+                <!-- 互动指标 -->
+                <div class="grid grid-cols-4 gap-1 text-center font-mono">
+                  <div class="bg-[#111622] py-1 px-1.5 rounded-lg border border-[#1f293d]">
+                    <div class="text-[10px] text-rose-400 flex items-center justify-center gap-0.5">
+                      <span>❤️</span> 赞
+                    </div>
+                    <div class="text-xs font-bold text-slate-200 mt-0.5">{{ formatNumber(tweet.likes) }}</div>
+                  </div>
+
+                  <div class="bg-[#111622] py-1 px-1.5 rounded-lg border border-[#1f293d]">
+                    <div class="text-[10px] text-emerald-400 flex items-center justify-center gap-0.5">
+                      <span>🔁</span> 转
+                    </div>
+                    <div class="text-xs font-bold text-slate-200 mt-0.5">{{ formatNumber(tweet.retweets) }}</div>
+                  </div>
+
+                  <div class="bg-[#111622] py-1 px-1.5 rounded-lg border border-[#1f293d]">
+                    <div class="text-[10px] text-sky-400 flex items-center justify-center gap-0.5">
+                      <span>💬</span> 评
+                    </div>
+                    <div class="text-xs font-bold text-slate-200 mt-0.5">{{ formatNumber(tweet.replies) }}</div>
+                  </div>
+
+                  <div class="bg-[#111622] py-1 px-1.5 rounded-lg border border-[#1f293d]">
+                    <div class="text-[10px] text-amber-400 flex items-center justify-center gap-0.5">
+                      <span>👁️</span> 阅
+                    </div>
+                    <div class="text-xs font-bold text-slate-200 mt-0.5">{{ formatNumber(tweet.views) }}</div>
+                  </div>
+                </div>
+
+                <!-- 动作按钮栏 -->
+                <div class="flex items-center justify-between gap-2">
+                  <button @click="openImitateModal(tweet)"
+                          class="flex-1 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-bold text-xs py-2 px-3 rounded-xl transition shadow flex items-center justify-center gap-1.5">
+                    <span>🎨</span> 立即仿写此帖
+                  </button>
+
+                  <button @click="copyText(tweet.tweet_text)" title="复制推文原文"
+                          class="bg-[#1e2738] hover:bg-[#28354c] text-slate-300 px-2.5 py-2 rounded-xl text-xs border border-[#2f3e5c] transition">
+                    📋
+                  </button>
+
+                  <button @click="deleteImitationTweet(tweet.id)" title="从仿写库删除"
+                          class="bg-[#1e2738] hover:bg-rose-900/30 text-slate-500 hover:text-rose-400 px-2.5 py-2 rounded-xl text-xs border border-[#2f3e5c] transition">
+                    🗑️
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+
+      <!-- Tab: AI 改写 (Twitter 爆款推文重构) -->
+      <div v-show="activeTab === 'rewrite'" class="space-y-5">
+        <!-- 顶部操作卡片 -->
+        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-4">
+          <div class="border-b border-[#1f293d] pb-3 flex flex-wrap justify-between items-center gap-3">
+            <div>
+              <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                <span>✍️</span> Twitter 爆款推文 AI 智能改写工作台
+                <span class="px-2 py-0.5 rounded-full text-[10px] bg-purple-500/20 text-purple-300 border border-purple-500/30">
+                  多视角生成 · 算法推流加权
+                </span>
+              </h3>
+              <p class="text-xs text-slate-400 mt-0.5">
+                将同行高赞推文、热点新闻或随手素材，一键重构成符合 Twitter 算法推荐的“强 Hook + 呼吸感排版 + 互动金句”爆款原创推文。
+              </p>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="text-xs text-slate-400">快速填入示例素材：</span>
+              <button @click="fillRewriteSample('tech')" class="px-2.5 py-1 text-xs rounded-lg bg-[#182030] hover:bg-[#202b40] text-sky-400 border border-[#2a3752] transition">
+                🚀 科技重磅
+              </button>
+              <button @click="fillRewriteSample('biz')" class="px-2.5 py-1 text-xs rounded-lg bg-[#182030] hover:bg-[#202b40] text-amber-400 border border-[#2a3752] transition">
+                💡 商业洞察
+              </button>
+              <button @click="fillRewriteSample('fun')" class="px-2.5 py-1 text-xs rounded-lg bg-[#182030] hover:bg-[#202b40] text-emerald-400 border border-[#2a3752] transition">
+                🤣 现实吐槽
+              </button>
+              <button v-if="rewriteInput" @click="rewriteInput = ''; rewriteResults = []" class="px-2.5 py-1 text-xs rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 transition">
+                清空
+              </button>
+            </div>
+          </div>
+
+          <!-- 原素材输入框 -->
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between">
+              <label class="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+                <span>📄</span> 待改写的推文素材 / 原始新闻 / 行业文章内容：
+              </label>
+              <span class="text-[11px] text-slate-500 font-mono">{{ rewriteInput.length }} 字</span>
+            </div>
+            <textarea v-model="rewriteInput" rows="4"
+                      placeholder="请在此粘贴您想改写的原推文、热点科技新闻、商业观点或随手记笔记...&#10;示例：今天宣布最新脑机接口进入人体临床试验，未来瘫痪患者有望恢复行走能力！"
+                      class="w-full bg-[#182030] border border-[#2a3752] rounded-xl p-3.5 text-xs text-white focus:outline-none focus:border-purple-500 placeholder-slate-500 leading-relaxed"></textarea>
+          </div>
+
+          <!-- 定制选项与参数 -->
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-3.5 p-3.5 bg-[#182030]/60 rounded-xl border border-[#232d42]">
+            <div>
+              <label class="text-xs text-slate-300 block mb-1.5 font-medium">🎯 改写风格与切入策略</label>
+              <select v-model="rewriteStyle"
+                      class="w-full bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500">
+                <option value="all">🔥 综合多版本推荐 (爆款 + 毒舌 + 深度 各一版)</option>
+                <option value="viral">🔥 爆款吸睛体 (极强Hook悬念 + 算法推流)</option>
+                <option value="humor">🤣 毒舌神评体 (幽默辛辣 + 互联网嘴替)</option>
+                <option value="insight">🧠 深度硬核体 (商业逻辑剖析 + 结构化干货)</option>
+                <option value="curiosity">⚡ 悬念冲突体 (制造巨大认知落差 + 冲突揭秘)</option>
+                <option value="thread">🧵 Twitter 串推体 (分段递进剖析)</option>
+              </select>
+            </div>
+
+            <div>
+              <label class="text-xs text-slate-300 block mb-1.5 font-medium">✨ 爆款元素开关</label>
+              <div class="flex flex-wrap items-center gap-3 pt-1">
+                <label class="flex items-center space-x-1.5 text-xs text-slate-300 cursor-pointer">
+                  <input type="checkbox" v-model="rewriteOptions.include_tags" class="rounded bg-[#111622] border-slate-700 text-purple-500 focus:ring-0">
+                  <span>#Tag话题</span>
+                </label>
+                <label class="flex items-center space-x-1.5 text-xs text-slate-300 cursor-pointer">
+                  <input type="checkbox" v-model="rewriteOptions.include_emojis" class="rounded bg-[#111622] border-slate-700 text-purple-500 focus:ring-0">
+                  <span>视觉 Emoji</span>
+                </label>
+                <label class="flex items-center space-x-1.5 text-xs text-slate-300 cursor-pointer">
+                  <input type="checkbox" v-model="rewriteOptions.include_cta" class="rounded bg-[#111622] border-slate-700 text-purple-500 focus:ring-0">
+                  <span>末尾互动 (CTA)</span>
+                </label>
+              </div>
+            </div>
+
+            <div>
+              <label class="text-xs text-slate-300 block mb-1.5 font-medium">💡 补充定制指令 (可选)</label>
+              <input v-model="rewriteCustom" placeholder="例如：语气尖锐一点、面向职场打工人、突出普通人机会"
+                     class="w-full bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500 placeholder-slate-500">
+            </div>
+          </div>
+
+          <!-- 立即生成按钮 -->
+          <div class="flex items-center gap-3 pt-1">
+            <button @click="runRewrite" :disabled="rewriting || !rewriteInput.trim()"
+                    class="px-6 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 disabled:opacity-50 text-white font-bold text-xs rounded-xl shadow-lg transition flex items-center gap-2">
+              <span v-if="rewriting">⚡ 正在调用大模型生成多视角爆款推文...</span>
+              <span v-else>🚀 立即智能改写为爆款推文</span>
+            </button>
+            <span v-if="rewriteError" class="text-xs text-rose-400 font-medium">⚠️ {{ rewriteError }}</span>
+          </div>
+        </div>
+
+        <!-- 改写结果展示区域 -->
+        <div v-if="rewriteResults && rewriteResults.length > 0" class="space-y-4">
+          <div class="flex items-center justify-between">
+            <h4 class="text-xs font-bold text-white flex items-center gap-2">
+              <span>🎉</span> 改写生成结果（共 {{ rewriteResults.length }} 个版本供选择）：
+            </h4>
+            <span class="text-[11px] text-slate-400">已匹配 Twitter 算法高权重完读与评论互动机制</span>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div v-for="(ver, idx) in rewriteResults" :key="ver.id || idx"
+                 class="bg-[#111622] border border-[#2a3752] hover:border-purple-500/50 rounded-2xl p-4 flex flex-col justify-between transition group shadow-md">
+              
+              <div class="space-y-3">
+                <!-- 头部标签 -->
+                <div class="flex items-center justify-between border-b border-[#1f293d] pb-2.5">
+                  <span class="text-xs font-bold text-white flex items-center gap-1.5">
+                    {{ ver.style_name }}
+                  </span>
+                  <span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#182030] text-purple-300 border border-purple-500/30">
+                    {{ ver.char_count || ver.content.length }} 字
+                  </span>
+                </div>
+
+                <!-- Hook 说明 -->
+                <div v-if="ver.hook" class="p-2 bg-purple-950/20 rounded-lg border border-purple-500/20 text-[11px] text-purple-300 leading-snug">
+                  <b>🎯 核心抓手：</b>{{ ver.hook }}
+                </div>
+
+                <!-- 推文正文 (支持换行与排版) -->
+                <div class="bg-[#161d2d] rounded-xl p-3 text-xs text-slate-200 leading-relaxed font-sans whitespace-pre-wrap select-text border border-[#232d42]">
+{{ ver.content }}
+                </div>
+              </div>
+
+              <!-- 底部操作按钮 -->
+              <div class="pt-3 border-t border-[#1f293d] flex items-center justify-between gap-2 mt-3">
+                <button @click="copyRewriteText(ver.content, idx)"
+                        class="flex-1 py-1.5 px-3 text-xs rounded-lg font-medium transition flex items-center justify-center gap-1 border"
+                        :class="copiedIndex === idx ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30' : 'bg-[#182030] text-slate-300 hover:text-white hover:bg-[#202b40] border-[#2a3752]'">
+                  <span>{{ copiedIndex === idx ? '✓' : '📋' }}</span>
+                  <span>{{ copiedIndex === idx ? '已复制！' : '复制文案' }}</span>
+                </button>
+
+                <button @click="openTwitterIntent(ver.content)"
+                        class="flex-1 py-1.5 px-3 text-xs rounded-lg font-medium bg-sky-500/10 hover:bg-sky-500/20 text-sky-400 border border-sky-500/30 transition flex items-center justify-center gap-1"
+                        title="在推特中调出发推编辑框，内容已自动填好">
+                  <span>🐦</span>
+                  <span>一键发推</span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -332,59 +835,6 @@
           </div>
         </div>
 
-        <!-- 🔥 实时爆款热帖监听流 -->
-        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-4 space-y-3">
-          <div class="flex flex-wrap items-center justify-between border-b border-[#1f293d] pb-3 gap-2">
-            <div class="flex items-center gap-2">
-              <h4 class="text-xs font-bold text-white flex items-center gap-1.5">
-                <span class="text-amber-400">🔥</span> 实时爆款热帖监听流
-              </h4>
-              <span class="text-[11px] px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/20 font-mono">
-                监听门槛: 赞 ≥ {{ settings.min_hot_likes }} | 评 ≥ {{ settings.min_hot_replies }} | 阅 ≥ {{ settings.min_hot_views }}
-              </span>
-            </div>
-            <div class="flex items-center gap-2">
-              <span class="text-[11px] text-slate-400">
-                已捕获 {{ (analyticsData.hot_posts || []).length }} 条热帖
-              </span>
-              <button @click="fetchAnalytics" class="text-xs text-amber-400 hover:text-amber-300 transition flex items-center gap-1">
-                <span>🔄</span> 刷新热帖
-              </button>
-            </div>
-          </div>
-
-          <div v-if="!analyticsData.hot_posts || analyticsData.hot_posts.length === 0" class="py-6 text-center text-xs text-slate-500">
-            暂未捕获热帖。启动机器人后，将自动实时扫描大 V 或时间线中达到点赞/评论门槛的爆款热帖并在此列出。
-          </div>
-          <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div v-for="item in analyticsData.hot_posts" :key="item.tweet_id"
-                 class="p-3 bg-[#161d2d] rounded-xl border border-[#232d42] hover:border-amber-500/40 transition flex flex-col justify-between gap-2">
-              <div class="flex items-center justify-between text-xs">
-                <div class="flex items-center gap-1.5">
-                  <span class="text-sky-400 font-mono font-bold">@{{ item.author }}</span>
-                  <span class="text-[10px] text-slate-500 font-mono">{{ item.time }}</span>
-                </div>
-                <div class="flex items-center gap-1.5">
-                  <span class="text-[10px] px-2 py-0.5 rounded-full font-medium"
-                        :class="item.status === '已发神评' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'">
-                    {{ item.status }}
-                  </span>
-                  <a v-if="item.tweet_url" :href="item.tweet_url" target="_blank" class="text-slate-400 hover:text-white" title="打开推文">🔗</a>
-                </div>
-              </div>
-              <p class="text-xs text-slate-300 line-clamp-2 leading-relaxed">
-                {{ item.tweet_text }}
-              </p>
-              <div class="flex items-center gap-3 text-[11px] font-mono text-slate-400 pt-1 border-t border-[#1f293d]/50">
-                <span class="text-amber-400 font-medium">👍 {{ item.likes }} 赞</span>
-                <span class="text-sky-400 font-medium">💬 {{ item.replies }} 评</span>
-                <span class="text-purple-400 font-medium">👁️ {{ item.views }} 阅</span>
-                <span v-if="item.retweets > 0" class="text-emerald-400 font-medium">🔁 {{ item.retweets }} 转</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
         <!-- 详细评论历史表单 -->
         <div class="bg-[#111622] border border-[#1f293d] rounded-2xl overflow-hidden">
           <div class="p-4 border-b border-[#1f293d] flex flex-wrap justify-between items-center gap-3">
@@ -395,6 +845,14 @@
               </span>
             </div>
             <div class="flex items-center gap-2">
+              <button v-if="selectedHistoryIds.length > 0" @click="batchDeleteHistory"
+                      class="px-2.5 py-1 text-xs rounded-lg font-medium bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30 transition flex items-center gap-1">
+                <span>🗑️</span> 批量删除 ({{ selectedHistoryIds.length }})
+              </button>
+              <button @click="clearAllHistory" :disabled="history.length === 0"
+                      class="px-2.5 py-1 text-xs rounded-lg font-medium bg-slate-800 text-slate-400 border border-slate-700 hover:bg-rose-500/20 hover:text-rose-300 hover:border-rose-500/30 transition flex items-center gap-1 disabled:opacity-40">
+                <span>🧹</span> 清空记录
+              </button>
               <button @click="triggerHealthCheck" :disabled="checkingHealth"
                       class="px-2.5 py-1 text-xs rounded-lg font-medium bg-rose-500/10 text-rose-300 border border-rose-500/30 hover:bg-rose-500/20 transition flex items-center gap-1 disabled:opacity-50">
                 <span>🛡️</span> {{ checkingHealth ? '自检中...' : '一键防坑自检' }}
@@ -412,20 +870,29 @@
             <table class="w-full text-left text-xs text-slate-300">
               <thead class="bg-[#161d2d] text-slate-400 font-semibold border-b border-[#1f293d]">
                 <tr>
-                  <th class="py-3 px-4 w-32">目标账号</th>
+                  <th class="py-3 px-3 w-10 text-center">
+                    <input type="checkbox" :checked="isAllHistorySelected" @change="toggleSelectAllHistory"
+                           class="rounded bg-[#111622] border-slate-700 text-sky-500 focus:ring-0 cursor-pointer">
+                  </th>
+                  <th class="py-3 px-4 w-28">目标账号</th>
                   <th class="py-3 px-4 w-4/12">推文原内容</th>
                   <th class="py-3 px-4">AI 实际评论</th>
-                  <th class="py-3 px-3 w-16 text-center">获赞</th>
-                  <th class="py-3 px-3 w-16 text-center">回复</th>
-                  <th class="py-3 px-3 w-24 text-center">展示状态</th>
-                  <th class="py-3 px-4 w-36 text-right">发送时间</th>
+                  <th class="py-3 px-3 w-14 text-center">获赞</th>
+                  <th class="py-3 px-3 w-14 text-center">回复</th>
+                  <th class="py-3 px-3 w-20 text-center">展示状态</th>
+                  <th class="py-3 px-4 w-32 text-right">发送时间</th>
+                  <th class="py-3 px-3 w-16 text-center">操作</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-[#1f293d]">
                 <tr v-if="history.length === 0">
-                  <td colspan="7" class="py-8 text-center text-slate-500">暂无评论记录，启动机器人后会自动汇总在此</td>
+                  <td colspan="9" class="py-8 text-center text-slate-500">暂无评论记录，启动机器人后会自动汇总在此</td>
                 </tr>
-                <tr v-for="h in history" :key="h.tweet_id" class="hover:bg-[#151c2a] transition">
+                <tr v-for="h in history" :key="h.tweet_id" class="hover:bg-[#151c2a] transition" :class="{'bg-[#182030]/40': selectedHistoryIds.includes(h.tweet_id)}">
+                  <td class="py-3.5 px-3 text-center align-top">
+                    <input type="checkbox" :value="h.tweet_id" v-model="selectedHistoryIds"
+                           class="rounded bg-[#111622] border-slate-700 text-sky-500 focus:ring-0 cursor-pointer">
+                  </td>
                   <td class="py-3.5 px-4 font-mono font-medium text-sky-400 align-top">
                     <a v-if="h.tweet_url" :href="h.tweet_url" target="_blank" class="hover:underline flex items-center gap-1">
                       @{{ h.author }} <span class="text-[10px] text-slate-500">🔗</span>
@@ -449,6 +916,11 @@
                     </span>
                   </td>
                   <td class="py-3.5 px-4 text-right text-slate-400 font-mono text-[11px] whitespace-nowrap align-top">{{ formatTime(h.timestamp) }}</td>
+                  <td class="py-3.5 px-3 text-center align-top whitespace-nowrap">
+                    <button @click="deleteHistoryItem(h)" title="删除本条记录" class="text-rose-400 hover:text-rose-300 font-medium px-2 py-0.5 rounded hover:bg-rose-500/10 transition">
+                      删除
+                    </button>
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -635,9 +1107,9 @@
           <div v-show="activeSettingCategory === 'filter'" class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-4">
             <div class="border-b border-[#1f293d] pb-3">
               <h3 class="text-sm font-bold text-white flex items-center gap-2">
-                <span>🔥</span> 爆款热帖与大 V 过滤机制 (Viral & Verified)
+                <span>🔥</span> 爆款热帖与大 V 过滤机制 (Viral & Filtering)
               </h3>
-              <p class="text-xs text-slate-400 mt-0.5">过滤 0 赞 0 评路人冷门推文，抢占黄金前排沙发位，定向打头部大 V 爆款流量</p>
+              <p class="text-xs text-slate-400 mt-0.5">精准锁定高价值大 V 爆款流量，智能过滤低质冷门推文</p>
             </div>
 
             <div class="space-y-4">
@@ -658,72 +1130,129 @@
                 </span>
               </div>
 
-              <!-- 🔥 监听爆款热帖机制 (Viral Post Filter) -->
-              <div class="space-y-2.5 p-3.5 bg-[#182030]/60 rounded-xl border border-[#232d42]">
+              <!-- 🔥 潜力热帖追踪与早鸟抢评 (Viral Momentum & Early-Bird Sofa) -->
+              <div class="space-y-4 p-4 bg-[#182030]/80 rounded-2xl border border-[#232d42] shadow-sm">
                 <div class="flex items-center justify-between">
                   <div>
-                    <label class="text-xs text-white font-semibold flex items-center gap-1.5 cursor-pointer">
-                      <input type="checkbox" v-model="settings.enable_hot_post_filter" @change="autoSaveSettings" class="rounded bg-[#182030] border-slate-700 text-sky-500 focus:ring-0">
-                      <span>🔥 启用热帖监听模式 (只在爆款热帖下发评，过滤冷门推文)</span>
+                    <label class="text-xs text-white font-bold flex items-center gap-2 cursor-pointer">
+                      <input type="checkbox" v-model="settings.enable_hot_post_filter" @change="autoSaveSettings" class="rounded bg-[#182030] border-slate-700 text-amber-500 focus:ring-0">
+                      <span class="text-sm">🔥 潜力热帖追踪与早鸟抢评 (Viral Momentum & Early-Bird Sofa)</span>
                     </label>
-                    <p class="text-[11px] text-slate-400 mt-0.5 ml-5">
-                      过滤 0 赞 0 评的冷门死水推文，专注抢占已经起量或具备爆款潜力的热帖前排，大幅提升神评曝光量与吸粉转化率。
+                    <p class="text-[11px] text-slate-400 mt-1 ml-6 leading-relaxed">
+                      智能追踪高潜力推文并在发酵前抢占黄金位：极速早鸟期（0~30m）低门槛抢占 Top 1~3 沙发；爆发期（30~60m）动态监测互动增速；自动淘汰冷门死水。
                     </p>
                   </div>
-                  <span class="text-xs px-2 py-0.5 rounded-full font-medium"
+                  <span class="text-xs px-2.5 py-1 rounded-full font-medium"
                         :class="settings.enable_hot_post_filter ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' : 'bg-slate-800 text-slate-500'">
-                    {{ settings.enable_hot_post_filter ? '🔥 热帖模式开启' : '⚪ 已停用 (评所有)' }}
+                    {{ settings.enable_hot_post_filter ? '🔥 潜力追踪已开启' : '⚪ 已停用 (评所有)' }}
                   </span>
                 </div>
 
-                <div v-if="settings.enable_hot_post_filter" class="ml-5 grid grid-cols-1 md:grid-cols-3 gap-3 items-center bg-[#111622]/80 p-3 rounded-xl border border-[#1f293d]">
-                  <div>
-                    <label class="text-xs text-slate-300 block mb-1">最低点赞门槛 (赞)</label>
-                    <input type="number" v-model.number="settings.min_hot_likes" min="0" placeholder="30"
-                           class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500">
-                  </div>
-                  <div>
-                    <label class="text-xs text-slate-300 block mb-1">最低评论数门槛 (条)</label>
-                    <input type="number" v-model.number="settings.min_hot_replies" min="0" placeholder="5"
-                           class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500">
-                  </div>
-                  <div>
-                    <label class="text-xs text-slate-300 block mb-1">最低浏览量门槛 (次)</label>
-                    <input type="number" v-model.number="settings.min_hot_views" min="0" placeholder="1000"
-                           class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500">
-                  </div>
-                  <div class="col-span-full text-[11px] text-slate-400">
-                    💡 只要目标推文满足<b>点赞、评论或浏览量任意一项</b>，系统即判定为热帖并执行发评；未达到门槛自动跳过换下一个热帖。
-                  </div>
-                </div>
-              </div>
+                <div v-if="settings.enable_hot_post_filter" class="space-y-3.5 pt-1">
+                  <!-- 一键灵敏度策略预设 -->
+                  <div class="bg-[#111622]/90 p-3 rounded-xl border border-[#1f293d]">
+                    <div class="flex items-center justify-between mb-2">
+                      <span class="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+                        <span>⚡</span> 策略灵敏度预设 (一键快速配置)
+                      </span>
+                      <span class="text-[11px] text-slate-400">专为热帖发酵前抢占黄金前排打造</span>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <button type="button" @click="applyViralPreset('early')"
+                              :class="settings.viral_preset === 'early' ? 'bg-amber-500/20 border-amber-500/60 text-amber-300 shadow-sm' : 'bg-[#182030] border-[#2a3752] text-slate-400 hover:text-slate-200'"
+                              class="px-3 py-2 rounded-lg border text-left text-xs transition flex flex-col gap-0.5">
+                        <span class="font-bold flex items-center gap-1">
+                          <span>⚡</span> 敏锐早鸟型 (推荐)
+                        </span>
+                        <span class="text-[10px] opacity-75">30m内≥2赞秒冲沙发，锁定 Top 1~3</span>
+                      </button>
 
-              <!-- ⚡ 抢占新鲜推文与黄金沙发期设置 -->
-              <div class="space-y-2.5 p-3.5 bg-[#182030]/60 rounded-xl border border-[#232d42]">
-                <div class="flex items-center justify-between">
-                  <div>
-                    <label class="text-xs text-white font-semibold flex items-center gap-1.5 cursor-pointer">
-                      <input type="checkbox" v-model="settings.enable_fresh_filter" @change="autoSaveSettings" class="rounded bg-[#182030] border-slate-700 text-sky-500 focus:ring-0">
-                      <span>⚡ 仅回复新鲜推文 (抢占大 V 黄金前排沙发位)</span>
-                    </label>
-                    <p class="text-[11px] text-slate-400 mt-0.5 ml-5">
-                      顶流推文发布后前 15~30 分钟内神评曝光量最大。开启后自动跳过超过时限的陈旧推文，集中名额抢占热评前排。
-                    </p>
-                  </div>
-                  <span class="text-xs px-2 py-0.5 rounded-full font-medium"
-                        :class="settings.enable_fresh_filter ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' : 'bg-slate-800 text-slate-500'">
-                    {{ settings.enable_fresh_filter ? '🔥 抢沙发已启用' : '⚪ 已停用 (评所有)' }}
-                  </span>
-                </div>
+                      <button type="button" @click="applyViralPreset('balanced')"
+                              :class="settings.viral_preset === 'balanced' ? 'bg-sky-500/20 border-sky-500/60 text-sky-300 shadow-sm' : 'bg-[#182030] border-[#2a3752] text-slate-400 hover:text-slate-200'"
+                              class="px-3 py-2 rounded-lg border text-left text-xs transition flex flex-col gap-0.5">
+                        <span class="font-bold flex items-center gap-1">
+                          <span>🎯</span> 稳健潜力型
+                        </span>
+                        <span class="text-[10px] opacity-75">45m内≥3赞，兼顾起量确定性与前排</span>
+                      </button>
 
-                <div v-if="settings.enable_fresh_filter" class="ml-5 grid grid-cols-1 md:grid-cols-2 gap-3 items-center bg-[#111622]/80 p-3 rounded-xl border border-[#1f293d]">
-                  <div>
-                    <label class="text-xs text-slate-300 block mb-1">新鲜推文时效上限 (分钟)</label>
-                    <input type="number" v-model.number="settings.max_tweet_age_minutes" min="1" max="1440" placeholder="20"
-                           class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500">
+                      <button type="button" @click="applyViralPreset('mature')"
+                              :class="settings.viral_preset === 'mature' ? 'bg-purple-500/20 border-purple-500/60 text-purple-300 shadow-sm' : 'bg-[#182030] border-[#2a3752] text-slate-400 hover:text-slate-200'"
+                              class="px-3 py-2 rounded-lg border text-left text-xs transition flex flex-col gap-0.5">
+                        <span class="font-bold flex items-center gap-1">
+                          <span>🏆</span> 成型爆款型
+                        </span>
+                        <span class="text-[10px] opacity-75">只评≥30赞成熟爆款，稳妥蹭大流量</span>
+                      </button>
+                    </div>
                   </div>
-                  <div class="text-[11px] text-slate-400 leading-relaxed">
-                    💡 推荐设置 <b>15 ~ 30</b> 分钟。系统将仅对发布时间在该时限内的新推文生成回复，超过时限自动跳过。
+
+                  <!-- 核心参数微调网格 -->
+                  <div class="grid grid-cols-2 md:grid-cols-5 gap-3 bg-[#111622]/90 p-3 rounded-xl border border-[#1f293d]">
+                    <div>
+                      <label class="text-[11px] text-slate-300 block mb-1">早鸟沙发时限 (分钟)</label>
+                      <input type="number" v-model.number="settings.viral_early_window_mins" @input="settings.viral_preset = 'custom'" min="5" max="120"
+                             class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500">
+                    </div>
+                    <div>
+                      <label class="text-[11px] text-slate-300 block mb-1">早鸟起步门槛 (赞)</label>
+                      <input type="number" v-model.number="settings.viral_early_min_likes" @input="settings.viral_preset = 'custom'" min="1" max="20"
+                             class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500">
+                    </div>
+                    <div>
+                      <label class="text-[11px] text-slate-300 block mb-1">成型爆款点赞 (赞)</label>
+                      <input type="number" v-model.number="settings.min_hot_likes" @input="settings.viral_preset = 'custom'" min="5" max="500"
+                             class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500">
+                    </div>
+                    <div>
+                      <label class="text-[11px] text-slate-300 block mb-1">成型爆款浏览 (次)</label>
+                      <input type="number" v-model.number="settings.min_hot_views" @input="settings.viral_preset = 'custom'" min="500" max="100000"
+                             class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500">
+                    </div>
+                    <div>
+                      <label class="text-[11px] text-slate-300 block mb-1">生命周期上限 (分钟)</label>
+                      <input type="number" v-model.number="settings.max_tweet_age_minutes" @input="settings.viral_preset = 'custom'" min="30" max="1440"
+                             class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500">
+                    </div>
+                  </div>
+
+                  <!-- 动量算法阶段流转说明卡片 -->
+                  <div class="grid grid-cols-1 sm:grid-cols-4 gap-2 text-[11px]">
+                    <div class="bg-[#182030]/60 border border-[#232d42] p-2.5 rounded-lg">
+                      <div class="font-bold text-amber-400 flex items-center gap-1 mb-1">
+                        <span>⚡</span> 1. 极速早鸟期 (0~30m)
+                      </div>
+                      <div class="text-slate-400 leading-snug">
+                        发布 30 分钟内且赞数≥2 即判定为早鸟幼苗，秒抢 Top 1~3 沙发，静待推文爆发！
+                      </div>
+                    </div>
+
+                    <div class="bg-[#182030]/60 border border-[#232d42] p-2.5 rounded-lg">
+                      <div class="font-bold text-sky-400 flex items-center gap-1 mb-1">
+                        <span>🔥</span> 2. 动量发酵期 (30~60m)
+                      </div>
+                      <div class="text-slate-400 leading-snug">
+                        动态监测互动动量增速 (赞+转+评/时间)，快速捕获正在陡峭攀升的黑马爆款！
+                      </div>
+                    </div>
+
+                    <div class="bg-[#182030]/60 border border-[#232d42] p-2.5 rounded-lg">
+                      <div class="font-bold text-emerald-400 flex items-center gap-1 mb-1">
+                        <span>🏆</span> 3. 成熟爆款期 (1~4h)
+                      </div>
+                      <div class="text-slate-400 leading-snug">
+                        推文成型起量，达到设定的点赞/浏览门槛，直接切入高净值大流量池！
+                      </div>
+                    </div>
+
+                    <div class="bg-[#182030]/60 border border-[#232d42] p-2.5 rounded-lg">
+                      <div class="font-bold text-slate-400 flex items-center gap-1 mb-1">
+                        <span>📉</span> 4. 冷门死水淘汰
+                      </div>
+                      <div class="text-slate-400 leading-snug">
+                        发布超过 1 小时仍 0~1 赞的冷门垃圾推文永久跳过，绝不死板卡住时间线！
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -991,6 +1520,305 @@
 
     </main>
 
+
+    <!-- 🎨 推文爆款仿写与原创工作台 Modal -->
+    <div v-if="showImitateModal && currentImitatingTweet" class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-3 sm:p-5">
+      <div class="bg-[#111622] border border-[#232f48] rounded-2xl max-w-5xl w-full h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+        <!-- 弹窗顶栏 -->
+        <div class="flex items-center justify-between border-b border-[#1f293d] px-6 py-4 bg-[#141b2a] flex-shrink-0">
+          <div class="flex items-center gap-2.5">
+            <span class="text-xl">🎨</span>
+            <div>
+              <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                推文爆款仿写与原创工作台
+                <span class="text-xs font-normal text-amber-400">
+                  来源：@{{ currentImitatingTweet.author }}
+                </span>
+              </h3>
+              <p class="text-[11px] text-slate-400">基于对标爆款的 Hook 结构、情绪价值与逻辑框架，重构为具备顶级推流权重的原创推文</p>
+            </div>
+          </div>
+          <button @click="showImitateModal = false" class="text-slate-400 hover:text-white text-lg font-mono p-1">✕</button>
+        </div>
+
+        <!-- 弹窗双栏内容区 -->
+        <div class="flex-1 grid grid-cols-1 md:grid-cols-12 overflow-hidden">
+          <!-- 左栏：原帖参考对比区 (占 5 列) -->
+          <div class="md:col-span-5 border-r border-[#1f293d] p-5 overflow-y-auto space-y-4 bg-[#0e131d]/60">
+            <div class="flex items-center justify-between border-b border-[#1f293d] pb-2">
+              <span class="text-xs font-bold text-slate-300 flex items-center gap-1.5">
+                <span>📖</span> 原推素材参考
+              </span>
+              <button @click="copyText(currentImitatingTweet.tweet_text)" class="text-[11px] text-sky-400 hover:underline">
+                复制全文
+              </button>
+            </div>
+
+            <!-- 作者与数据 -->
+            <div class="bg-[#182030] p-3 rounded-xl border border-[#232d42] space-y-2">
+              <div class="flex items-center gap-2">
+                <img :src="currentImitatingTweet.author_avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&auto=format&fit=crop&q=80'"
+                     class="w-7 h-7 rounded-full object-cover">
+                <div>
+                  <div class="text-xs font-bold text-white">{{ currentImitatingTweet.author_name }}</div>
+                  <div class="text-[10px] text-slate-400">@{{ currentImitatingTweet.author }}</div>
+                </div>
+              </div>
+              <div class="grid grid-cols-4 gap-1 text-center font-mono text-[10px] pt-1">
+                <div class="text-rose-400">❤️ {{ formatNumber(currentImitatingTweet.likes) }}</div>
+                <div class="text-emerald-400">🔁 {{ formatNumber(currentImitatingTweet.retweets) }}</div>
+                <div class="text-sky-400">💬 {{ formatNumber(currentImitatingTweet.replies) }}</div>
+                <div class="text-amber-400">👁️ {{ formatNumber(currentImitatingTweet.views) }}</div>
+              </div>
+            </div>
+
+            <!-- 原文正文 -->
+            <div class="space-y-1">
+              <label class="text-[11px] text-slate-400">原文正文：</label>
+              <div class="bg-[#182030] p-3 rounded-xl border border-[#232d42] text-xs text-slate-200 leading-relaxed whitespace-pre-wrap">
+                {{ currentImitatingTweet.tweet_text }}
+              </div>
+            </div>
+
+            <!-- 原推图片/媒体参考 -->
+            <div v-if="currentImitatingTweet.images && currentImitatingTweet.images.length > 0" class="space-y-1">
+              <label class="text-[11px] text-slate-400">原帖配图 ({{ currentImitatingTweet.images.length }}张)：</label>
+              <div class="grid grid-cols-2 gap-2">
+                <img v-for="(img, idx) in currentImitatingTweet.images" :key="idx"
+                     :src="img" class="w-full h-24 object-cover rounded-lg border border-[#2a3752] cursor-pointer"
+                     @click="openMediaPreview(img, 'image')">
+              </div>
+            </div>
+
+            <div v-if="currentImitatingTweet.videos && currentImitatingTweet.videos.length > 0" class="space-y-1">
+              <label class="text-[11px] text-slate-400">原帖视频：</label>
+              <div v-for="(vid, idx) in currentImitatingTweet.videos" :key="idx" class="rounded-lg overflow-hidden border border-[#2a3752]">
+                <video v-if="vid.src" :src="vid.src" :poster="vid.poster" controls class="w-full max-h-36 bg-black"></video>
+                <img v-else-if="vid.poster" :src="vid.poster" class="w-full max-h-36 object-cover">
+              </div>
+            </div>
+          </div>
+
+          <!-- 右栏：AI 改写与文案编辑器 (占 7 列) -->
+          <div class="md:col-span-7 p-5 overflow-y-auto space-y-4 flex flex-col justify-between">
+            <div class="space-y-4">
+              <!-- AI 改写控制栏 -->
+              <div class="bg-[#182030]/80 p-3.5 rounded-xl border border-[#232d42] space-y-3">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-bold text-white flex items-center gap-1.5">
+                    <span>⚡</span> AI 智能改写引擎
+                  </span>
+                  <span class="text-[11px] text-slate-400">支持 3 种不同视角高赞版本</span>
+                </div>
+
+                <!-- 风格选择 -->
+                <div class="grid grid-cols-3 sm:grid-cols-5 gap-1.5 text-xs">
+                  <button type="button" @click="imitateStyle = 'all'"
+                          :class="imitateStyle === 'all' ? 'bg-amber-500/20 text-amber-300 border-amber-500/60 font-bold' : 'bg-[#111622] text-slate-400 border-[#232d42] hover:text-slate-200'"
+                          class="py-1.5 px-2 rounded-lg border text-center transition">
+                    🔥 爆款综合
+                  </button>
+                  <button type="button" @click="imitateStyle = 'viral'"
+                          :class="imitateStyle === 'viral' ? 'bg-amber-500/20 text-amber-300 border-amber-500/60 font-bold' : 'bg-[#111622] text-slate-400 border-[#232d42] hover:text-slate-200'"
+                          class="py-1.5 px-2 rounded-lg border text-center transition">
+                    ⚡ 强Hook吸睛
+                  </button>
+                  <button type="button" @click="imitateStyle = 'insight'"
+                          :class="imitateStyle === 'insight' ? 'bg-sky-500/20 text-sky-300 border-sky-500/60 font-bold' : 'bg-[#111622] text-slate-400 border-[#232d42] hover:text-slate-200'"
+                          class="py-1.5 px-2 rounded-lg border text-center transition">
+                    🧠 深度干货
+                  </button>
+                  <button type="button" @click="imitateStyle = 'humor'"
+                          :class="imitateStyle === 'humor' ? 'bg-purple-500/20 text-purple-300 border-purple-500/60 font-bold' : 'bg-[#111622] text-slate-400 border-[#232d42] hover:text-slate-200'"
+                          class="py-1.5 px-2 rounded-lg border text-center transition">
+                    🤣 毒舌神评
+                  </button>
+                  <button type="button" @click="imitateStyle = 'curiosity'"
+                          :class="imitateStyle === 'curiosity' ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/60 font-bold' : 'bg-[#111622] text-slate-400 border-[#232d42] hover:text-slate-200'"
+                          class="py-1.5 px-2 rounded-lg border text-center transition">
+                    👀 悬念冲突
+                  </button>
+                </div>
+
+                <!-- 自定义指令输入框 -->
+                <div class="flex gap-2">
+                  <input type="text" v-model="imitateCustomInstruction" placeholder="可选输入额外改写要求 (例如: 增加第一人称经历、针对年轻受众...)"
+                         class="flex-1 bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-500">
+                  <button @click="generateImitateRewrite" :disabled="isGeneratingImitateRewrite"
+                          class="bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 disabled:opacity-50 text-slate-950 font-bold text-xs px-4 py-1.5 rounded-lg transition shadow flex items-center gap-1">
+                    <span v-if="isGeneratingImitateRewrite" class="animate-spin">⏳</span>
+                    <span>{{ isGeneratingImitateRewrite ? 'AI 构思中...' : '⚡ AI 智能改写' }}</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- AI 生成候选卡片展示 -->
+              <div v-if="imitateRewriteVersions.length > 0" class="space-y-2.5">
+                <div class="text-[11px] font-bold text-slate-300 flex items-center justify-between">
+                  <span>✨ AI 生成了 {{ imitateRewriteVersions.length }} 个高赞版本：</span>
+                  <span class="text-slate-500 font-normal">点击【填入编辑器】可直接载入修改</span>
+                </div>
+
+                <div class="grid grid-cols-1 gap-2.5 max-h-48 overflow-y-auto pr-1">
+                  <div v-for="ver in imitateRewriteVersions" :key="ver.id"
+                       class="bg-[#182030] p-3 rounded-xl border border-[#2a3752] hover:border-amber-500/50 transition flex flex-col justify-between gap-2">
+                    <div class="flex items-center justify-between">
+                      <span class="text-xs font-bold text-amber-400 flex items-center gap-1">
+                        {{ ver.style_name }}
+                      </span>
+                      <button @click="applyRewriteVersion(ver.content)"
+                              class="bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-[10px] px-2.5 py-1 rounded-md transition font-semibold">
+                        📥 填入编辑器
+                      </button>
+                    </div>
+
+                    <div class="text-xs text-slate-200 leading-relaxed whitespace-pre-wrap">
+                      {{ ver.content }}
+                    </div>
+
+                    <div class="text-[10px] text-slate-400 flex items-center gap-2 pt-1 border-t border-[#232d42]">
+                      <span v-if="ver.hook">🎯 <b>抓手:</b> {{ ver.hook }}</span>
+                      <span class="ml-auto font-mono text-slate-400">{{ ver.char_count || ver.content.length }} 字符</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 仿写文案最终编辑器 -->
+              <div class="space-y-1.5">
+                <div class="flex items-center justify-between">
+                  <label class="text-xs font-bold text-white flex items-center gap-1.5">
+                    <span>✍️</span> 最终发布文案编辑器
+                  </label>
+                  <span class="text-xs font-mono"
+                        :class="imitateFinalText.length > 280 ? 'text-rose-400 font-bold' : 'text-slate-400'">
+                    {{ imitateFinalText.length }} / 280 字符 {{ imitateFinalText.length > 280 ? '(超出限制)' : '' }}
+                  </span>
+                </div>
+
+                <textarea v-model="imitateFinalText" rows="6" placeholder="在此编辑您的原创仿写推文，或点击上方 AI 版本一键载入..."
+                          class="w-full bg-[#182030] border border-[#2a3752] rounded-xl p-3 text-xs text-white leading-relaxed focus:outline-none focus:border-amber-500"></textarea>
+
+                <!-- Emoji 快捷输入栏 -->
+                <div class="flex items-center gap-1.5 text-xs text-slate-400">
+                  <span class="text-[10px] text-slate-500">快捷 Emoji:</span>
+                  <button v-for="emo in ['🔥', '💡', '🚀', '👇', '🧵', '👀', '🤣', '⚠️', '🎯']" :key="emo"
+                          @click="imitateFinalText += emo"
+                          class="bg-[#182030] hover:bg-[#25324d] p-1 rounded transition text-xs">
+                    {{ emo }}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 弹窗底部操作条 -->
+            <div class="border-t border-[#1f293d] pt-3 flex flex-wrap items-center justify-between gap-2">
+              <div class="text-[11px] text-slate-400">
+                💡 编辑满意后，可直接点击右侧一键打开 Twitter 发送！
+              </div>
+
+              <div class="flex items-center gap-2">
+                <button @click="copyText(imitateFinalText)" :disabled="!imitateFinalText.trim()"
+                        class="bg-[#182030] hover:bg-[#232f48] disabled:opacity-40 text-slate-200 border border-[#2a3752] text-xs px-3 py-2 rounded-xl transition flex items-center gap-1">
+                  <span>📋</span> 复制文案
+                </button>
+
+                <button @click="saveImitateDraft" :disabled="!imitateFinalText.trim()"
+                        class="bg-[#182030] hover:bg-[#232f48] disabled:opacity-40 text-amber-400 border border-amber-500/30 text-xs px-3 py-2 rounded-xl transition flex items-center gap-1">
+                  <span>💾</span> 存为草稿
+                </button>
+
+                <button @click="openTwitterComposer" :disabled="!imitateFinalText.trim()"
+                        class="bg-gradient-to-r from-sky-500 to-sky-600 hover:from-sky-400 hover:to-sky-500 disabled:opacity-40 text-white font-bold text-xs px-4 py-2 rounded-xl transition shadow flex items-center gap-1.5">
+                  <span>🐦</span> 一键前往 Twitter 发推 ➜
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+
+    <!-- 🖼️ 媒体图片/视频放大预览 Modal -->
+    <div v-if="showMediaPreviewModal" class="fixed inset-0 bg-black/90 backdrop-blur-md z-50 flex items-center justify-center p-4 cursor-pointer"
+         @click="showMediaPreviewModal = false">
+      <div class="relative max-w-4xl max-h-[90vh] flex items-center justify-center" @click.stop>
+        <img :src="mediaPreviewUrl" class="max-w-full max-h-[85vh] object-contain rounded-xl shadow-2xl border border-slate-700">
+        <button @click="showMediaPreviewModal = false"
+                class="absolute -top-3 -right-3 w-8 h-8 rounded-full bg-slate-800 text-white flex items-center justify-center font-mono border border-slate-600 shadow">
+          ✕
+        </button>
+      </div>
+    </div>
+
+    <!-- 📥 快速录入单篇推文 Modal -->
+    <div v-if="showImportTweetModal" class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
+      <div class="bg-[#111622] border border-[#232f48] rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
+        <div class="flex items-center justify-between border-b border-[#1f293d] pb-3">
+          <div class="flex items-center gap-2">
+            <span class="text-base">📥</span>
+            <h3 class="text-sm font-bold text-white">快速录入单篇推文素材</h3>
+          </div>
+          <button @click="showImportTweetModal = false" class="text-slate-400 hover:text-white text-lg font-mono">✕</button>
+        </div>
+
+        <div class="space-y-3">
+          <div>
+            <label class="text-[11px] text-slate-300 block mb-1">推文原文正文 *</label>
+            <textarea v-model="importTweetForm.tweet_text" rows="4" placeholder="在此粘贴对标爆款推文的完整文本..."
+                      class="w-full bg-[#182030] border border-[#2a3752] rounded-xl p-3 text-xs text-white focus:outline-none focus:border-amber-500"></textarea>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="text-[11px] text-slate-300 block mb-1">作者账号 (@username)</label>
+              <input type="text" v-model="importTweetForm.author" placeholder="elonmusk"
+                     class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500">
+            </div>
+            <div>
+              <label class="text-[11px] text-slate-300 block mb-1">推文地址 (可选)</label>
+              <input type="text" v-model="importTweetForm.tweet_url" placeholder="https://x.com/..."
+                     class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500">
+            </div>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2">
+            <div>
+              <label class="text-[11px] text-slate-300 block mb-1">点赞估值</label>
+              <input type="number" v-model.number="importTweetForm.likes" placeholder="1000"
+                     class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-2.5 py-1.5 text-xs text-white">
+            </div>
+            <div>
+              <label class="text-[11px] text-slate-300 block mb-1">转推估值</label>
+              <input type="number" v-model.number="importTweetForm.retweets" placeholder="100"
+                     class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-2.5 py-1.5 text-xs text-white">
+            </div>
+            <div>
+              <label class="text-[11px] text-slate-300 block mb-1">浏览估值</label>
+              <input type="number" v-model.number="importTweetForm.views" placeholder="50000"
+                     class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-2.5 py-1.5 text-xs text-white">
+            </div>
+          </div>
+
+          <div>
+            <label class="text-[11px] text-slate-300 block mb-1">图片链接 (选填，换行隔开)</label>
+            <input type="text" v-model="importTweetForm.image_url" placeholder="https://...jpg"
+                   class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-1.5 text-xs text-white">
+          </div>
+        </div>
+
+        <div class="flex items-center justify-end gap-2 border-t border-[#1f293d] pt-3">
+          <button @click="showImportTweetModal = false" class="text-xs text-slate-400 hover:text-white px-3 py-2">取消</button>
+          <button @click="submitImportTweet" :disabled="!importTweetForm.tweet_text.trim()"
+                  class="bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-bold text-xs px-4 py-2 rounded-xl transition shadow">
+            确认导入素材库
+          </button>
+        </div>
+      </div>
+    </div>
+
+
     <!-- 登录方式选择 / Cookie 快速免登模态对话框 (无需新建浏览器) -->
     <div v-if="showLoginModal" class="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
       <div class="bg-[#111622] border border-[#232f48] rounded-2xl max-w-xl w-full p-6 shadow-2xl space-y-5">
@@ -1062,7 +1890,7 @@
   </div>
 
   <script>
-    const { createApp, ref, watch, onMounted, nextTick } = Vue;
+    const { createApp, ref, computed, watch, onMounted, nextTick } = Vue;
 
     createApp({
       setup() {
@@ -1070,6 +1898,8 @@
         const tabs = [
           { id: 'console', name: '实时控制台', icon: '💻' },
           { id: 'targets', name: '监控账号管理', icon: '🎯' },
+          { id: 'imitation', name: '仿写管理', icon: '🎨' },
+          { id: 'rewrite', name: 'AI 改写', icon: '✍️' },
           { id: 'sandbox', name: 'AI 评论', icon: '💬' },
           { id: 'history', name: '评论历史', icon: '📜' },
           { id: 'settings', name: '参数设置', icon: '⚙️' }
@@ -1103,8 +1933,502 @@
         const logContainer = ref(null);
         const targets = ref([]);
         const history = ref([]);
+        const selectedHistoryIds = ref([]);
+        const isAllHistorySelected = computed(() => {
+          return history.value.length > 0 && selectedHistoryIds.value.length === history.value.length;
+        });
 
-        const newTarget = ref({ username: '', name: '', category: '泛流量' });
+        const toggleSelectAllHistory = () => {
+          if (isAllHistorySelected.value) {
+            selectedHistoryIds.value = [];
+          } else {
+            selectedHistoryIds.value = history.value.map(h => h.tweet_id);
+          }
+        };
+
+        const deleteHistoryItem = async (item) => {
+          if (!confirm(`确定要从历史记录中删除该评论记录吗？\n目标：@${item.author}\n评论："${item.reply_text}"`)) return;
+          try {
+            const res = await fetch(`/api/history/${item.tweet_id}`, { method: 'DELETE' });
+            if (res.ok) {
+              history.value = history.value.filter(h => h.tweet_id !== item.tweet_id);
+              selectedHistoryIds.value = selectedHistoryIds.value.filter(id => id !== item.tweet_id);
+              fetchAnalytics();
+            } else {
+              alert('删除失败，请稍后重试');
+            }
+          } catch (e) {
+            console.error('删除评论记录失败:', e);
+          }
+        };
+
+        const batchDeleteHistory = async () => {
+          if (!selectedHistoryIds.value.length) return;
+          if (!confirm(`确定要批量删除选中的 ${selectedHistoryIds.value.length} 条评论记录吗？`)) return;
+          try {
+            const res = await fetch('/api/history/batch-delete', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ tweet_ids: selectedHistoryIds.value })
+            });
+            if (res.ok) {
+              const set = new Set(selectedHistoryIds.value);
+              history.value = history.value.filter(h => !set.has(h.tweet_id));
+              selectedHistoryIds.value = [];
+              fetchAnalytics();
+            } else {
+              alert('批量删除失败，请稍后重试');
+            }
+          } catch (e) {
+            console.error('批量删除失败:', e);
+          }
+        };
+
+        const clearAllHistory = async () => {
+          if (!confirm(`⚠️ 危险操作：确定要清空全部 ${history.value.length} 条评论历史记录吗？\n清空后不可恢复！`)) return;
+          try {
+            const res = await fetch('/api/history', { method: 'DELETE' });
+            if (res.ok) {
+              history.value = [];
+              selectedHistoryIds.value = [];
+              fetchAnalytics();
+            } else {
+              alert('清空记录失败，请稍后重试');
+            }
+          } catch (e) {
+            console.error('清空记录失败:', e);
+          }
+        };
+
+        // 监听目标类型过滤与切换
+        const targetFilterType = ref('all');
+        const getTargetCountByType = (type) => {
+          return targets.value.filter(t => (t.action_type || 'both') === type).length;
+        };
+
+        const filteredTargets = computed(() => {
+          if (targetFilterType.value === 'all') return targets.value;
+          return targets.value.filter(t => (t.action_type || 'both') === targetFilterType.value);
+        });
+
+        const cycleTargetActionType = async (target) => {
+          const current = target.action_type || 'both';
+          const nextMap = { 'both': 'comment', 'comment': 'imitate', 'imitate': 'both' };
+          const next = nextMap[current] || 'both';
+          try {
+            const res = await fetch(`/api/targets/${encodeURIComponent(target.id || target.username)}/action-type`, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action_type: next })
+            });
+            if (res.ok) {
+              target.action_type = next;
+              fetchTargets();
+              fetchImitationTargets();
+            }
+          } catch (e) {
+            console.error('切换监听类型失败:', e);
+          }
+        };
+
+        const newTarget = ref({ username: '', name: '', category: '泛流量', action_type: 'both' });
+        // AI 爆款推文改写状态
+        const rewriteInput = ref('');
+        const rewriteStyle = ref('all');
+        const rewriteOptions = ref({
+          include_tags: true,
+          include_emojis: true,
+          include_cta: true
+        });
+        const rewriteCustom = ref('');
+        const rewriting = ref(false);
+        const rewriteResults = ref([]);
+        const rewriteError = ref('');
+        const copiedIndex = ref(-1);
+
+        const fillRewriteSample = (type) => {
+          if (type === 'tech') {
+            rewriteInput.value = '今天早间，微软官方正式宣布已将 Copilot 全面整合进 Windows 11 底层内核，彻底取代了原本的传统任务栏搜索与小组件系统，首批面向全球用户灰度推送。';
+          } else if (type === 'biz') {
+            rewriteInput.value = '根据彭博社披露的最新财报，英伟达最新一代芯片的单颗利润率已经突破 85%，但硅谷大多数初创 AI 软件公司的毛利率却在从 70% 骤降至不足 20%，算力巨头正在吸干整个应用层的利润。';
+          } else if (type === 'fun') {
+            rewriteInput.value = '周一早晨 8 点半的地铁早高峰，所有人面无表情地挤在车厢里刷手机，突然看到一条热搜说人工智能将在三年内让人类每周只工作三天。车厢里甚至没有人笑一下，因为大家都知道，哪怕只工作三天，也轮不到自己准时下班。';
+          }
+          rewriteError.value = '';
+        };
+
+        const runRewrite = async () => {
+          if (!rewriteInput.value.trim()) return;
+          rewriting.value = true;
+          rewriteError.value = '';
+          try {
+            const res = await fetch('/api/ai/rewrite', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                text: rewriteInput.value.trim(),
+                style: rewriteStyle.value,
+                include_tags: rewriteOptions.value.include_tags,
+                include_emojis: rewriteOptions.value.include_emojis,
+                include_cta: rewriteOptions.value.include_cta,
+                custom_instruction: rewriteCustom.value.trim()
+              })
+            });
+            const data = await res.json();
+            if (res.ok && data.success) {
+              rewriteResults.value = data.versions || [];
+            } else {
+              rewriteError.value = data.detail || data.error || '改写失败，请检查模型连接';
+            }
+          } catch (e) {
+            rewriteError.value = `请求异常: ${e.message}`;
+          } finally {
+            rewriting.value = false;
+          }
+        };
+
+        const copyRewriteText = (text, index) => {
+          if (!text) return;
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text);
+          } else {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            document.body.removeChild(ta);
+          }
+          copiedIndex.value = index;
+          setTimeout(() => {
+            if (copiedIndex.value === index) {
+              copiedIndex.value = -1;
+            }
+          }, 2000);
+        };
+
+        const openTwitterIntent = (text) => {
+          if (!text) return;
+          const url = 'https://twitter.com/intent/tweet?text=' + encodeURIComponent(text);
+          window.open(url, '_blank');
+        };
+
+
+        // -------------------------------------------------------------
+        // 🎨 仿写管理 (Imitation Management) 状态与逻辑
+        // -------------------------------------------------------------
+        const imitationTargets = ref([]);
+        const imitationTweets = ref([]);
+        const selectedImitationAuthor = ref('all');
+        const imitationSortBy = ref('likes');
+        const imitationKeyword = ref('');
+        const newImitationInput = ref('');
+        const newImitationCategory = ref('科技/商业');
+
+        const showImitationTargetsModal = ref(false);
+        const targetModalSearchKw = ref('');
+        const searchedImitationTargets = computed(() => {
+          if (!targetModalSearchKw.value.trim()) return imitationTargets.value;
+          const kw = targetModalSearchKw.value.trim().toLowerCase();
+          return imitationTargets.value.filter(t => (t.username || '').toLowerCase().includes(kw) || (t.name || '').toLowerCase().includes(kw) || (t.category || '').toLowerCase().includes(kw));
+        });
+
+        const selectAndCloseTargetModal = (username) => {
+          selectedImitationAuthor.value = username;
+          showImitationTargetsModal.value = false;
+        };
+
+        const showImitateModal = ref(false);
+        const currentImitatingTweet = ref(null);
+        const imitateFinalText = ref('');
+        const imitateStyle = ref('all');
+        const imitateCustomInstruction = ref('');
+        const isGeneratingImitateRewrite = ref(false);
+        const imitateRewriteVersions = ref([]);
+
+        const showMediaPreviewModal = ref(false);
+        const mediaPreviewUrl = ref('');
+        const showImportTweetModal = ref(false);
+        const importTweetForm = ref({
+          tweet_text: '',
+          author: '',
+          tweet_url: '',
+          likes: 1200,
+          retweets: 150,
+          views: 35000,
+          image_url: ''
+        });
+
+        const fetchImitationTargets = async () => {
+          try {
+            const res = await fetch('/api/imitation/targets');
+            if (res.ok) imitationTargets.value = await res.json();
+          } catch (e) {
+            console.error('获取仿写目标失败:', e);
+          }
+        };
+
+        const fetchImitationTweets = async () => {
+          try {
+            const res = await fetch('/api/imitation/tweets');
+            if (res.ok) imitationTweets.value = await res.json();
+          } catch (e) {
+            console.error('获取仿写推文失败:', e);
+          }
+        };
+
+        const addImitationTarget = async () => {
+          if (!newImitationInput.value.trim()) return;
+          try {
+            const res = await fetch('/api/imitation/targets', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                input_str: newImitationInput.value.trim(),
+                category: newImitationCategory.value.trim()
+              })
+            });
+            const data = await res.json();
+            if (res.ok) {
+              newImitationInput.value = '';
+              imitationTargets.value = data.targets;
+              if (data.target && data.target.username) {
+                fetchTargetTweets(data.target.username);
+              }
+            } else {
+              alert(data.detail || '添加失败');
+            }
+          } catch (e) {
+            alert('添加异常: ' + e);
+          }
+        };
+
+        const deleteImitationTarget = async (id) => {
+          if (!confirm('确认移出该仿写目标博主？')) return;
+          try {
+            const res = await fetch(`/api/imitation/targets/${encodeURIComponent(id)}`, { method: 'DELETE' });
+            if (res.ok) {
+              const data = await res.json();
+              imitationTargets.value = data.targets;
+              if (selectedImitationAuthor.value === id) selectedImitationAuthor.value = 'all';
+            }
+          } catch (e) {
+            console.error(e);
+          }
+        };
+
+        const fetchTargetTweets = async (username) => {
+          try {
+            const res = await fetch('/api/imitation/tweets/fetch', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ username: username })
+            });
+            if (res.ok) {
+              alert(`已在后台启动抓取 @${username} 的最新推文 (含正文、多媒体与互动数据)，完成后将自动刷新！`);
+              setTimeout(fetchImitationTweets, 4000);
+              setTimeout(fetchImitationTweets, 8000);
+            }
+          } catch (e) {
+            alert('抓取失败: ' + e);
+          }
+        };
+
+        const deleteImitationTweet = async (tweetId) => {
+          if (!confirm('确定从仿写库删除此推文？')) return;
+          try {
+            const res = await fetch(`/api/imitation/tweets/${encodeURIComponent(tweetId)}`, { method: 'DELETE' });
+            if (res.ok) {
+              imitationTweets.value = imitationTweets.value.filter(t => t.id !== tweetId);
+            }
+          } catch (e) {
+            console.error(e);
+          }
+        };
+
+        const getAuthorTweetCount = (username) => {
+          if (!username) return 0;
+          const u = username.toLowerCase().replace('@', '');
+          return imitationTweets.value.filter(t => (t.author || '').toLowerCase().replace('@', '') === u || (t.target_username || '').toLowerCase().replace('@', '') === u).length;
+        };
+
+        const isFetchingAll = ref(false);
+        const mediaFilter = ref('all');
+
+        const fetchAllImitationTweets = async () => {
+          isFetchingAll.value = true;
+          try {
+            const res = await fetch('/api/imitation/tweets/fetch-all', { method: 'POST' });
+            if (res.ok) {
+              alert('已启动一键批量抓取全部博主最新推文素材！后台完成后信息流将自动刷新。');
+              setTimeout(fetchImitationTweets, 4000);
+              setTimeout(fetchImitationTweets, 8000);
+            } else {
+              const data = await res.json();
+              alert(data.detail || '抓取失败');
+            }
+          } catch (e) {
+            alert('批量抓取异常: ' + e);
+          } finally {
+            setTimeout(() => { isFetchingAll.value = false; }, 3000);
+          }
+        };
+
+        const filteredImitationTweets = computed(() => {
+          let list = imitationTweets.value;
+          if (imitationKeyword.value.trim()) {
+            const kw = imitationKeyword.value.trim().toLowerCase().replace('@', '');
+            list = list.filter(t => 
+              (t.tweet_text || '').toLowerCase().includes(kw) || 
+              (t.author || '').toLowerCase().includes(kw) || 
+              (t.author_name || '').toLowerCase().includes(kw)
+            );
+          }
+          if (mediaFilter.value === 'image') {
+            list = list.filter(t => t.images && t.images.length > 0);
+          } else if (mediaFilter.value === 'video') {
+            list = list.filter(t => t.videos && t.videos.length > 0);
+          }
+
+          const copy = [...list];
+          if (imitationSortBy.value === 'likes') {
+            copy.sort((a, b) => (b.likes || 0) - (a.likes || 0));
+          } else if (imitationSortBy.value === 'views') {
+            copy.sort((a, b) => (b.views || 0) - (a.views || 0));
+          } else if (imitationSortBy.value === 'time') {
+            copy.sort((a, b) => String(b.raw_time || b.saved_at || '').localeCompare(String(a.raw_time || a.saved_at || '')));
+          }
+          return copy;
+        });
+
+        const openImitateModal = (tweet) => {
+          currentImitatingTweet.value = tweet;
+          imitateFinalText.value = tweet.tweet_text || '';
+          imitateRewriteVersions.value = [];
+          imitateCustomInstruction.value = '';
+          showImitateModal.value = true;
+        };
+
+        const generateImitateRewrite = async () => {
+          if (!currentImitatingTweet.value || !currentImitatingTweet.value.tweet_text) return;
+          isGeneratingImitateRewrite.value = true;
+          try {
+            const res = await fetch('/api/ai/rewrite', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                text: currentImitatingTweet.value.tweet_text,
+                style: imitateStyle.value,
+                include_tags: true,
+                include_emojis: true,
+                include_cta: true,
+                custom_instruction: imitateCustomInstruction.value.trim()
+              })
+            });
+            const data = await res.json();
+            if (res.ok && data.success && data.versions) {
+              imitateRewriteVersions.value = data.versions;
+              if (data.versions.length > 0) {
+                imitateFinalText.value = data.versions[0].content;
+              }
+            } else {
+              alert(data.detail || data.error || 'AI 改写失败，请检查 API 配置');
+            }
+          } catch (e) {
+            alert('AI 改写异常: ' + e);
+          } finally {
+            isGeneratingImitateRewrite.value = false;
+          }
+        };
+
+        const applyRewriteVersion = (content) => {
+          imitateFinalText.value = content;
+        };
+
+        const saveImitateDraft = async () => {
+          if (!imitateFinalText.value.trim()) return;
+          try {
+            const res = await fetch('/api/imitation/drafts', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                source_tweet_id: currentImitatingTweet.value ? currentImitatingTweet.value.id : '',
+                source_author: currentImitatingTweet.value ? currentImitatingTweet.value.author : '',
+                source_text: currentImitatingTweet.value ? currentImitatingTweet.value.tweet_text : '',
+                draft_text: imitateFinalText.value.trim(),
+                style: imitateStyle.value
+              })
+            });
+            if (res.ok) {
+              alert('仿写文案已成功保存到本地草稿库！');
+            }
+          } catch (e) {
+            alert('保存草稿失败: ' + e);
+          }
+        };
+
+        const openTwitterComposer = () => {
+          if (!imitateFinalText.value.trim()) return;
+          const url = 'https://twitter.com/intent/tweet?text=' + encodeURIComponent(imitateFinalText.value.trim());
+          window.open(url, '_blank');
+        };
+
+        const openMediaPreview = (url, type = 'image') => {
+          if (!url) return;
+          mediaPreviewUrl.value = url;
+          showMediaPreviewModal.value = true;
+        };
+
+        const submitImportTweet = async () => {
+          if (!importTweetForm.value.tweet_text.trim()) return;
+          try {
+            const imgs = importTweetForm.value.image_url ? [importTweetForm.value.image_url.trim()] : [];
+            const res = await fetch('/api/imitation/tweets/import', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                tweet_text: importTweetForm.value.tweet_text.trim(),
+                author: importTweetForm.value.author.trim() || '原创作者',
+                tweet_url: importTweetForm.value.tweet_url.trim(),
+                likes: importTweetForm.value.likes || 1000,
+                retweets: importTweetForm.value.retweets || 100,
+                views: importTweetForm.value.views || 50000,
+                images: imgs
+              })
+            });
+            if (res.ok) {
+              showImportTweetModal.value = false;
+              importTweetForm.value.tweet_text = '';
+              importTweetForm.value.image_url = '';
+              fetchImitationTweets();
+            }
+          } catch (e) {
+            alert('导入失败: ' + e);
+          }
+        };
+
+        const formatNumber = (num) => {
+          if (!num) return '0';
+          if (num >= 1000000) return (num / 1000000).toFixed(1) + 'M';
+          if (num >= 1000) return (num / 1000).toFixed(1) + 'K';
+          return String(num);
+        };
+
+        const copyText = (txt) => {
+          if (!txt) return;
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(txt);
+          } else {
+            const ta = document.createElement('textarea');
+            ta.value = txt;
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            document.body.removeChild(ta);
+          }
+          alert('已成功复制文本到剪贴板！');
+        };
+
         const testInput = ref('刚刚看到最新数据，人工智能已经替程序员完成了 50% 的初级代码！');
         const testResult = ref(null);
         const testing = ref(false);
@@ -1136,12 +2460,18 @@
           max_delay: 420,
           comment_mode: 'mixed',
           enable_fresh_filter: false,
-          max_tweet_age_minutes: 20,
+          viral_preset: 'early',
+          viral_early_window_mins: 30,
+          viral_early_min_likes: 2,
+          max_tweet_age_minutes: 240,
           enable_hot_post_filter: true,
-          min_hot_likes: 30,
-          min_hot_replies: 5,
-          min_hot_views: 1000,
+          min_hot_likes: 15,
+          min_hot_replies: 3,
+          min_hot_views: 2000,
           only_verified_users: false,
+          target_language: 'zh',
+          filter_cosmetics: true,
+          account_persona: '中文泛互联网综合账号，聚焦科技数码、互联网商业、社会现实梗、生活趣闻、硬核幽默神评。严禁参与女性美妆护肤、化妆品推销及异国外语内容。',
           enable_second_reply: true,
           max_second_replies_per_tweet: 1,
           daily_second_reply_limit: 20,
@@ -1300,6 +2630,55 @@
           }
         };
 
+        const targetParseHint = ref(null);
+
+        const parseTargetLink = (raw) => {
+          if (!raw) return null;
+          const str = raw.trim();
+          const tweetMatch = str.match(/(?:https?:\/\/)?(?:www\.|mobile\.)?(?:twitter\.com|x\.com)\/([a-zA-Z0-9_]{1,50})\/status\/(\d+)/i);
+          if (tweetMatch) {
+            return {
+              type: 'tweet',
+              username: tweetMatch[1],
+              tweetId: tweetMatch[2],
+              url: `https://x.com/${tweetMatch[1]}/status/${tweetMatch[2]}`
+            };
+          }
+          const userMatch = str.match(/(?:https?:\/\/)?(?:www\.|mobile\.)?(?:twitter\.com|x\.com)\/@?([a-zA-Z0-9_]{1,50})/i);
+          if (userMatch) {
+            const u = userMatch[1];
+            if (!['home', 'explore', 'notifications', 'messages', 'settings', 'i', 'search'].includes(u.toLowerCase())) {
+              return {
+                type: 'user',
+                username: u,
+                url: `https://x.com/${u}`
+              };
+            }
+          }
+          const clean = str.replace(/^@/, '').split('/')[0].split('?')[0].trim();
+          if (clean) {
+            return {
+              type: 'user',
+              username: clean,
+              url: `https://x.com/${clean}`
+            };
+          }
+          return null;
+        };
+
+        const onTargetInputChanged = () => {
+          const parsed = parseTargetLink(newTarget.value.username);
+          targetParseHint.value = parsed;
+          if (parsed) {
+            if (!newTarget.value.name) {
+              newTarget.value.name = parsed.type === 'tweet' ? `@${parsed.username} 热门推文` : `@${parsed.username}`;
+            }
+            if (parsed.type === 'tweet' && (!newTarget.value.category || newTarget.value.category === '泛流量')) {
+              newTarget.value.category = '精细截流';
+            }
+          }
+        };
+
         const addTarget = async () => {
           if (!newTarget.value.username) return;
           try {
@@ -1309,7 +2688,8 @@
               body: JSON.stringify(newTarget.value)
             });
             if (res.ok) {
-              newTarget.value = { username: '', name: '', category: '泛流量' };
+              newTarget.value = { username: '', name: '', category: '泛流量', action_type: 'both' };
+              targetParseHint.value = null;
               fetchTargets();
               fetchStatus();
             } else {
@@ -1321,9 +2701,18 @@
           }
         };
 
-        const deleteTarget = async (username) => {
-          if (!confirm(`确定要移除 @${username} 吗？`)) return;
-          await fetch(`/api/targets/${username}`, { method: 'DELETE' });
+        const deleteTarget = async (targetOrUsername) => {
+          let id = '';
+          let desc = '';
+          if (typeof targetOrUsername === 'object' && targetOrUsername !== null) {
+            id = targetOrUsername.id || targetOrUsername.tweet_id || targetOrUsername.username;
+            desc = targetOrUsername.type === 'tweet' ? `推文监听 (@${targetOrUsername.username})` : `@${targetOrUsername.username}`;
+          } else {
+            id = targetOrUsername;
+            desc = `@${targetOrUsername}`;
+          }
+          if (!confirm(`确定要移除 ${desc} 吗？`)) return;
+          await fetch(`/api/targets/${encodeURIComponent(id)}`, { method: 'DELETE' });
           fetchTargets();
           fetchStatus();
         };
@@ -1507,6 +2896,30 @@
           }
         };
 
+        const applyViralPreset = (preset) => {
+          settings.value.viral_preset = preset;
+          if (preset === 'early') {
+            settings.value.viral_early_window_mins = 30;
+            settings.value.viral_early_min_likes = 2;
+            settings.value.min_hot_likes = 15;
+            settings.value.min_hot_views = 2000;
+            settings.value.max_tweet_age_minutes = 240;
+          } else if (preset === 'balanced') {
+            settings.value.viral_early_window_mins = 45;
+            settings.value.viral_early_min_likes = 3;
+            settings.value.min_hot_likes = 30;
+            settings.value.min_hot_views = 5000;
+            settings.value.max_tweet_age_minutes = 240;
+          } else if (preset === 'mature') {
+            settings.value.viral_early_window_mins = 15;
+            settings.value.viral_early_min_likes = 5;
+            settings.value.min_hot_likes = 50;
+            settings.value.min_hot_views = 10000;
+            settings.value.max_tweet_age_minutes = 360;
+          }
+          autoSaveSettings();
+        };
+
         const autoSaveSettings = () => {
           if (!settingsLoaded.value) return;
           saveStatus.value = 'saving';
@@ -1586,6 +2999,8 @@
         onMounted(() => {
           fetchStatus();
           fetchTargets();
+          fetchImitationTargets();
+          fetchImitationTweets();
           fetchHistory();
           fetchAnalytics();
           fetchSettings();
@@ -1615,6 +3030,8 @@
           triggerRefreshAnalytics,
           triggerHealthCheck,
           newTarget,
+          targetParseHint,
+          onTargetInputChanged,
           testInput,
           testResult,
           testing,
@@ -1646,10 +3063,75 @@
           llmTestResult,
           testLLMConnection,
           autoSaveSettings,
+          applyViralPreset,
           saveSettings,
           clearLogs,
           fetchHistory,
-          formatTime
+          formatTime,
+          selectedHistoryIds,
+          isAllHistorySelected,
+          toggleSelectAllHistory,
+          deleteHistoryItem,
+          batchDeleteHistory,
+          clearAllHistory,
+          rewriteInput,
+          rewriteStyle,
+          rewriteOptions,
+          rewriteCustom,
+          rewriting,
+          rewriteResults,
+          rewriteError,
+          copiedIndex,
+          fillRewriteSample,
+          runRewrite,
+          copyRewriteText,
+          openTwitterIntent,
+          targetFilterType,
+          getTargetCountByType,
+          filteredTargets,
+          cycleTargetActionType,
+          imitationTargets,
+          imitationTweets,
+          selectedImitationAuthor,
+          imitationSortBy,
+          imitationKeyword,
+          newImitationInput,
+          newImitationCategory,
+          showImitateModal,
+          currentImitatingTweet,
+          imitateFinalText,
+          imitateStyle,
+          imitateCustomInstruction,
+          isGeneratingImitateRewrite,
+          imitateRewriteVersions,
+          showMediaPreviewModal,
+          mediaPreviewUrl,
+          showImportTweetModal,
+          importTweetForm,
+          fetchImitationTargets,
+          fetchImitationTweets,
+          addImitationTarget,
+          deleteImitationTarget,
+          fetchTargetTweets,
+          deleteImitationTweet,
+          getAuthorTweetCount,
+          filteredImitationTweets,
+          isFetchingAll,
+          mediaFilter,
+          fetchAllImitationTweets,
+          showImitationTargetsModal,
+          targetModalSearchKw,
+          searchedImitationTargets,
+          selectAndCloseTargetModal,
+          openImitateModal,
+          generateImitateRewrite,
+          applyRewriteVersion,
+          saveImitateDraft,
+          openTwitterComposer,
+          openMediaPreview,
+          submitImportTweet,
+          formatNumber,
+          copyText
         };
       }
     }).mount('#app');

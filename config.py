@@ -20,6 +20,9 @@ HISTORY_FILE = os.path.join(BASE_DIR, "replied_history.json")
 TARGETS_FILE = os.path.join(BASE_DIR, "targets.json")
 BLOCKED_KEYWORDS_FILE = os.path.join(BASE_DIR, "blocked_keywords.json")
 REST_PERIODS_FILE = os.path.join(BASE_DIR, "rest_periods.json")
+IMITATION_TARGETS_FILE = os.path.join(BASE_DIR, "imitation_targets.json")
+IMITATION_TWEETS_FILE = os.path.join(BASE_DIR, "imitation_tweets.json")
+IMITATION_DRAFTS_FILE = os.path.join(BASE_DIR, "imitation_drafts.json")
 ENV_FILE = os.path.join(BASE_DIR, ".env")
 
 DEFAULT_REST_PERIODS = [
@@ -124,16 +127,27 @@ MAX_COMMENT_LENGTH = int(os.getenv("MAX_COMMENT_LENGTH", "25"))
 MIN_DELAY_SECONDS = int(os.getenv("MIN_DELAY_SECONDS", "240"))
 MAX_DELAY_SECONDS = int(os.getenv("MAX_DELAY_SECONDS", "420"))
 
-# 抢新鲜推文机制 (抢占大 V 发布前排黄金沙发期)
-ENABLE_FRESH_FILTER = os.getenv("ENABLE_FRESH_FILTER", "false").lower() == "true"
-MAX_TWEET_AGE_MINUTES = int(os.getenv("MAX_TWEET_AGE_MINUTES", "20"))
-
-# 热帖监听机制 (专门监听高互动爆款推文，避免在冷门死水推文下浪费精力)
+# 潜力热帖追踪与早鸟抢评机制 (Viral Momentum Tracker)
+# 整合热帖监听与抢沙发，在推文发酵前抢先锁定黄金沙发前排位，自动淘汰冷门死水
 ENABLE_HOT_POST_FILTER = os.getenv("ENABLE_HOT_POST_FILTER", "true").lower() == "true"
-MIN_HOT_LIKES = int(os.getenv("MIN_HOT_LIKES", "30"))
-MIN_HOT_REPLIES = int(os.getenv("MIN_HOT_REPLIES", "5"))
-MIN_HOT_VIEWS = int(os.getenv("MIN_HOT_VIEWS", "1000"))
+VIRAL_PRESET = os.getenv("VIRAL_PRESET", "early") # early (敏锐早鸟), balanced (稳健潜力), mature (成型爆款), custom (自定义)
+VIRAL_EARLY_WINDOW_MINS = int(os.getenv("VIRAL_EARLY_WINDOW_MINS", "30")) # 早鸟黄金抢评窗口期（分钟）
+VIRAL_EARLY_MIN_LIKES = int(os.getenv("VIRAL_EARLY_MIN_LIKES", "2")) # 早鸟期极低起跑门槛（只要有微弱互动即抢评）
+MIN_HOT_LIKES = int(os.getenv("MIN_HOT_LIKES", "15")) # 成型爆款点赞门槛（下调至 15 更切合推特发酵期）
+MIN_HOT_REPLIES = int(os.getenv("MIN_HOT_REPLIES", "3")) # 成型爆款评论门槛
+MIN_HOT_VIEWS = int(os.getenv("MIN_HOT_VIEWS", "2000")) # 成型爆款浏览量门槛
+MAX_TWEET_AGE_MINUTES = int(os.getenv("MAX_TWEET_AGE_MINUTES", "240")) # 推文生命周期上限（分钟，默认 4 小时）
+ENABLE_FRESH_FILTER = os.getenv("ENABLE_FRESH_FILTER", "false").lower() == "true" # 兼容保留
 ONLY_VERIFIED_USERS = os.getenv("ONLY_VERIFIED_USERS", "false").lower() == "true"
+
+# 人群画像与赛道过滤设置
+TARGET_LANGUAGE = os.getenv("TARGET_LANGUAGE", "zh")  # zh (仅中文), all (不限)
+FILTER_COSMETICS = os.getenv("FILTER_COSMETICS", "true").lower() == "true"
+ACCOUNT_PERSONA = os.getenv(
+    "ACCOUNT_PERSONA",
+    "中文泛互联网综合账号，聚焦科技数码、互联网商业、社会现实梗、生活趣闻、硬核幽默神评。严禁参与女性美妆护肤、化妆品推销及异国外语内容。"
+)
+
 
 # 运营自检设置
 ENABLE_SECOND_REPLY = os.getenv("ENABLE_SECOND_REPLY", "true").lower() == "true"

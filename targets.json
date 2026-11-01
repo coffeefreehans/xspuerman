@@ -3,6 +3,7 @@
     "username": "elonmusk",
     "name": "Elon Musk",
     "category": "Tech & Broad Attention",
-    "priority": "high"
+    "priority": "high",
+    "action_type": "both"
   }
 ]

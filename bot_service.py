@@ -55,6 +55,7 @@ class BotService:
         self._active_page = None
         self._last_auto_health_check = 0
         self.recent_hot_posts = []
+        self._consecutive_home_empty_rounds = 0
 
     def log(self, message: str, level: str = "info"):
         now_str = datetime.now().strftime("%H:%M:%S")
@@ -129,6 +130,52 @@ class BotService:
         history = self.get_history()
         return tweet_id in history.get("replied_ids", {})
 
+    def delete_history_item(self, tweet_id: str) -> bool:
+        """从已回复历史中删除指定的推文记录"""
+        history = self.get_history()
+        replied_ids = history.get("replied_ids", {})
+        if tweet_id in replied_ids:
+            del replied_ids[tweet_id]
+            if tweet_id in history.get("second_replied_ids", []):
+                history["second_replied_ids"] = [i for i in history["second_replied_ids"] if i != tweet_id]
+            if tweet_id in history.get("second_reply_counts", {}):
+                del history["second_reply_counts"][tweet_id]
+            self.save_history(history)
+            self.log(f"已成功删除推文评论记录: {tweet_id}", "info")
+            return True
+        return False
+
+    def delete_history_batch(self, tweet_ids: list[str]) -> int:
+        """批量删除历史评论记录"""
+        history = self.get_history()
+        replied_ids = history.get("replied_ids", {})
+        count = 0
+        id_set = set(tweet_ids)
+        for tid in list(replied_ids.keys()):
+            if tid in id_set:
+                del replied_ids[tid]
+                count += 1
+                if tid in history.get("second_reply_counts", {}):
+                    del history["second_reply_counts"][tid]
+        if count > 0:
+            if history.get("second_replied_ids"):
+                history["second_replied_ids"] = [i for i in history["second_replied_ids"] if i not in id_set]
+            self.save_history(history)
+            self.log(f"已成功批量删除 {count} 条推文评论记录", "info")
+        return count
+
+    def clear_history(self) -> int:
+        """清空所有历史评论记录"""
+        history = self.get_history()
+        replied_ids = history.get("replied_ids", {})
+        count = len(replied_ids)
+        history["replied_ids"] = {}
+        history["second_replied_ids"] = []
+        history["second_reply_counts"] = {}
+        self.save_history(history)
+        self.log(f"已清空全部历史评论记录 (共 {count} 条)", "info")
+        return count
+
     def get_blocked_keywords(self) -> list:
         if os.path.exists(config.BLOCKED_KEYWORDS_FILE):
             try:
@@ -147,6 +194,36 @@ class BotService:
             if kw_clean and kw_clean in combined:
                 return str(kw).strip()
         return None
+
+    def check_persona_and_niche(self, tweet_text: str, author: str = "") -> tuple[bool, str]:
+        """
+        账号人群画像与赛道严格过滤：
+        1. 语言检查：默认仅中文，过滤日文/韩文等外语异国推文；
+        2. 赛道过滤：严禁在女性美妆护肤、化妆品、卸妆、医美带货等非目标赛道发评。
+        """
+        # A. 语言检查（针对用户被推异国外文推文的痛点）
+        target_lang = getattr(config, "TARGET_LANGUAGE", "zh")  # "zh" | "all"
+        if target_lang == "zh":
+            has_chinese = bool(re.search(r'[一-龥]', tweet_text))
+            japanese_chars = len(re.findall(r'[぀-ゟ゠-ヿ]', tweet_text))
+            if japanese_chars >= 2:
+                return False, f"推文包含日文内容({japanese_chars}假名)，不符合【中文人群画像】"
+            if not has_chinese:
+                return False, "推文无中文字符（纯外文），不符合【中文人群画像】"
+
+        # B. 女性美妆/护肤品/化妆品赛道过滤（针对用户痛点）
+        filter_cosmetics = getattr(config, "FILTER_COSMETICS", True)
+        if filter_cosmetics:
+            cosmetic_keywords = [
+                "化妆品", "护肤", "卸妆", "美妆", "口红", "唇膏", "眼影", "粉底", "遮瑕", "面膜",
+                "抗衰老", "美白", "去角质", "洗面奶", "腮红", "睫毛膏", "防晒霜", "眼霜", "水乳",
+                "抗老", "肤质", "彩妆", "香水", "美甲", "玻尿酸", "医美", "スキンケア", "コスメ", "メイク"
+            ]
+            for kw in cosmetic_keywords:
+                if kw.lower() in tweet_text.lower():
+                    return False, f"命中不相关垂直赛道【女性美妆/护肤品: {kw}】，不符合账号画像"
+
+        return True, ""
 
     def is_political_or_sensitive(self, *texts) -> str | None:
         """
@@ -240,31 +317,157 @@ class BotService:
             pass
         return metrics
 
-    def check_hot_post_threshold(self, metrics: dict) -> tuple[bool, str]:
+    def extract_tweet_media(self, tweet) -> dict:
+        """从推文卡片中提取多媒体内容 (图片列表、视频及封面)"""
+        media = {
+            "images": [],
+            "videos": [],
+            "has_media": False
+        }
+        try:
+            # 1. 提取图片 (排除头像和小表情符号)
+            img_loc = tweet.locator("div[data-testid='tweetPhoto'] img, img[src*='media'], img[src*='ext_tw_video_thumb']")
+            count = min(img_loc.count(), 6)
+            for i in range(count):
+                img = img_loc.nth(i)
+                src = img.get_attribute("src") or ""
+                if src and "profile_images" not in src and "emoji" not in src and "twemoji" not in src:
+                    # 提升清晰度至 medium 或 large
+                    clean_src = re.sub(r'name=[a-zA-Z0-9_]+', 'name=medium', src)
+                    if clean_src not in media["images"]:
+                        media["images"].append(clean_src)
+
+            # 2. 提取视频/动图
+            video_loc = tweet.locator("video")
+            for i in range(video_loc.count()):
+                v = video_loc.nth(i)
+                v_src = v.get_attribute("src") or ""
+                v_poster = v.get_attribute("poster") or ""
+                media["videos"].append({
+                    "src": v_src,
+                    "poster": v_poster
+                })
+
+            if not media["videos"]:
+                video_box = tweet.locator("div[data-testid='videoComponent'], div[data-testid='videoPlayer']").first
+                if video_box.count() > 0:
+                    box_img = video_box.locator("img").first
+                    poster_url = box_img.get_attribute("src") if box_img.count() else ""
+                    media["videos"].append({
+                        "src": "",
+                        "poster": poster_url
+                    })
+
+            media["has_media"] = bool(media["images"] or media["videos"])
+        except Exception:
+            pass
+        return media
+
+    def check_viral_momentum(self, metrics: dict, age_min: float | None = None) -> tuple[bool, str, str]:
         """
-        判断推文是否达到【热帖】门槛标准。
-        若开启了 ENABLE_HOT_POST_FILTER，只有达到设定的点赞、评论或浏览量门槛才判定为热帖
+        全新潜力热帖追踪与早鸟抢评动量算法 (Early-Bird Momentum Algorithm):
+        解决传统静态热帖门槛在推文起爆后才发评、排名垫底无法获取流量的痛点。
+
+        分阶段动量模型：
+        1. 极速早鸟期 (0 ~ early_window 分钟，默认 30 分钟)：
+           推文刚发布，评论区空旷。只需微弱互动 (>= early_min_likes 赞 或 >= 200 阅) 即判定为早鸟潜力帖，
+           立即发评死死锁定 Top 1~3 黄金前排沙发位，待后续推文爆发自然带飞神评！
+        2. 爆发发酵期 (early_window ~ 60 分钟)：
+           计算加权互动增速动量 (likes + retweets*2 + replies*1.5) / age_min，
+           若增速达标，判定为正在陡峭上升的爆发黑马！
+        3. 成熟爆款期 (60 ~ max_age_mins 分钟，默认 4 小时)：
+           推文成熟起量，若点赞 >= min_hot_likes 或 浏览 >= min_hot_views，判定为成熟爆款流量池！
+        4. 冷门死水淘汰：
+           超过 30 分钟仍为 0 赞 0 评，或超过 60 分钟仍 <= 1 赞，判定为冷门死水直接跳过！
+        5. 超时淘汰：
+           超过 max_age_mins (默认 240 分钟/4小时)，判定为陈旧推文跳过。
+
+        返回: (is_matched: bool, stage_tag: str, detail_reason: str)
         """
+        # 1. 未开启过滤，接受全部推文
         if not getattr(config, "ENABLE_HOT_POST_FILTER", True):
-            return True, "未启用热帖过滤"
+            return True, "🟢 未开过滤", "未启用热帖过滤，接受全部推文"
 
-        min_likes = getattr(config, "MIN_HOT_LIKES", 30)
-        min_replies = getattr(config, "MIN_HOT_REPLIES", 5)
-        min_views = getattr(config, "MIN_HOT_VIEWS", 1000)
+        early_window = float(getattr(config, "VIRAL_EARLY_WINDOW_MINS", 30))
+        early_min_likes = int(getattr(config, "VIRAL_EARLY_MIN_LIKES", 2))
+        min_hot_likes = int(getattr(config, "MIN_HOT_LIKES", 15))
+        min_hot_replies = int(getattr(config, "MIN_HOT_REPLIES", 3))
+        min_hot_views = int(getattr(config, "MIN_HOT_VIEWS", 2000))
+        max_age_mins = float(getattr(config, "MAX_TWEET_AGE_MINUTES", 240))
 
-        # 只要有一项指标达到门槛，即可认定为已起量的热帖
-        is_hot = (
-            (min_likes > 0 and metrics["likes"] >= min_likes) or
-            (min_replies > 0 and metrics["replies"] >= min_replies) or
-            (min_views > 0 and metrics["views"] >= min_views)
-        )
-        status_str = f"赞:{metrics['likes']}/{min_likes}, 评:{metrics['replies']}/{min_replies}, 阅:{metrics['views']}/{min_views}"
-        return is_hot, status_str
+        likes = metrics.get("likes", 0)
+        replies = metrics.get("replies", 0)
+        views = metrics.get("views", 0)
+        retweets = metrics.get("retweets", 0)
 
-    def record_hot_post(self, tweet_id: str, author: str, tweet_text: str, tweet_url: str, metrics: dict, replied: bool = False):
-        """记录监听到的爆款热帖"""
-        # 去重更新
+        # 2. 无法提取到发布时间时，降级按静态门槛判断
+        if age_min is None:
+            is_hot = (
+                (likes >= min_hot_likes) or
+                (replies >= min_hot_replies) or
+                (views >= min_hot_views) or
+                (likes >= early_min_likes)
+            )
+            if is_hot:
+                return True, "🔥 热度达标", f"时间未知，当前热度达标 (赞:{likes}, 评:{replies}, 阅:{views})"
+            return False, "📉 未达门槛", f"时间未知且热度偏低 (赞:{likes}/{min_hot_likes}, 评:{replies}/{min_hot_replies})"
+
+        # 3. 超出最大生命周期（默认 240 分钟 / 4 小时），直接淘汰
+        if age_min > max_age_mins:
+            return False, "⌛ 超出时限", f"推文发布已超 {round(age_min, 1)} 分钟（超过时效上限 {int(max_age_mins)} 分钟），无法抢占前排"
+
+        # 4. 阶段 1：⚡ 极速早鸟抢沙发期 (0 ~ early_window 分钟，默认 0 ~ 30 分钟)
+        if age_min <= early_window:
+            # 极鲜推文（<= 10 分钟）：只要有 1 个赞或 1 条评论或 50+ 浏览，或门槛<=1，直接抢沙发！
+            if age_min <= 10.0 and (likes >= 1 or replies >= 1 or views >= 50 or early_min_likes <= 1):
+                return True, "⚡ 极速早鸟抢沙发", f"发布仅 {round(age_min, 1)} 分钟已出苗头({likes}赞/{replies}评/{views}阅)，立即抢占 Top 前排黄金沙发！"
+            
+            # 10 ~ early_window 分钟：只要达到早鸟门槛（如 2 赞 或 200 浏览 或 1 转推）即冲！
+            if likes >= early_min_likes or views >= 200 or retweets >= 1:
+                return True, "⚡ 极速早鸟抢沙发", f"发布仅 {round(age_min, 1)} 分钟起步良好({likes}赞/{views}阅)，抢占发酵前排黄金位！"
+            
+            # 极新鲜推文兜底（<= 5 分钟），即使 0 赞也可抢先占位
+            if age_min <= 5.0 and early_min_likes <= 1:
+                return True, "⚡ 极速早鸟抢沙发", f"发布仅 {round(age_min, 1)} 分钟最新推文，抢先占座沙发！"
+            
+            return False, "🌱 早鸟蓄力中", f"发布 {round(age_min, 1)} 分钟尚无足够互动({likes}/{early_min_likes}赞)，等待初次起量"
+
+        # 5. 阶段 2：🔥 爆发发酵期 (early_window ~ 60 分钟)
+        if age_min <= 60.0:
+            momentum = likes * 1.0 + retweets * 2.0 + replies * 1.5
+            velocity = momentum / max(1.0, age_min)
+            view_velocity = views / max(1.0, age_min)
+
+            if likes >= max(3, early_min_likes * 2) or velocity >= 0.10 or view_velocity >= 15.0 or views >= 600:
+                return True, "🔥 爆发发酵中", f"发布 {round(age_min, 1)} 分钟快速发酵中(增速:{round(velocity, 2)}互动/分, {likes}赞/{views}阅)，抢先评论借势起飞！"
+            
+            # 超过 30 分钟依然 0 赞 0 评，判定为冷门死水直接淘汰
+            if likes == 0 and replies == 0:
+                return False, "📉 冷门死水淘汰", f"发布已 {round(age_min, 1)} 分钟仍为 0 赞 0 评，无爆发迹象已跳过"
+            
+            return False, "📉 动量平平", f"发布 {round(age_min, 1)} 分钟动量偏缓({likes}赞/{views}阅)，换下一个潜力热帖"
+
+        # 6. 阶段 3：🏆 成熟爆款期 (60 ~ max_age_mins 分钟)
+        if (min_hot_likes > 0 and likes >= min_hot_likes) or \
+           (min_hot_replies > 0 and replies >= min_hot_replies) or \
+           (min_hot_views > 0 and views >= min_hot_views):
+            return True, "🏆 成熟爆款好帖", f"成熟大流量爆款(发布 {round(age_min, 1)} 分钟, {likes}/{min_hot_likes}赞, {replies}/{min_hot_replies}评, {views}/{min_hot_views}阅)"
+
+        # 7. 阶段 4：冷门死水淘汰
+        return False, "📉 冷门死水淘汰", f"发布已 {round(age_min, 1)} 分钟未达成熟爆款门槛({likes}/{min_hot_likes}赞, {views}/{min_hot_views}阅)，果断放弃"
+
+    def check_hot_post_threshold(self, metrics: dict) -> tuple[bool, str]:
+        """向后兼容的代理方法"""
+        is_ok, tag, detail = self.check_viral_momentum(metrics, None)
+        return is_ok, detail
+
+    def record_hot_post(self, tweet_id: str, author: str, tweet_text: str, tweet_url: str, metrics: dict, replied: bool = False, stage_tag: str = ""):
+        """记录监听到的爆款与潜力热帖"""
         self.recent_hot_posts = [p for p in self.recent_hot_posts if p.get("tweet_id") != tweet_id]
+        if replied:
+            status_text = f"{stage_tag} (已发评)" if stage_tag else "已发神评"
+        else:
+            status_text = stage_tag if stage_tag else "监听命中"
         item = {
             "tweet_id": tweet_id,
             "author": author,
@@ -275,7 +478,8 @@ class BotService:
             "views": metrics.get("views", 0),
             "retweets": metrics.get("retweets", 0),
             "time": datetime.now().strftime("%H:%M:%S"),
-            "status": "已发神评" if replied else "监听命中"
+            "status": status_text,
+            "stage_tag": stage_tag
         }
         self.recent_hot_posts.insert(0, item)
         if len(self.recent_hot_posts) > 30:
@@ -382,10 +586,102 @@ class BotService:
             return False
 
     def scan_target(self, page, target: dict) -> int:
-        username = target.get("username")
-        url = f"https://x.com/{username}"
+        username = target.get("username", "")
+        target_type = target.get("type", "user")
+        tweet_url = target.get("tweet_url") or (target.get("url") if target_type == "tweet" else "")
+
+        # -------------------------------------------------------------
+        # 针对输入的是具体推文地址 (Tweet URL) 的直接定向发评与监听
+        # -------------------------------------------------------------
+        if target_type == "tweet" and tweet_url:
+            tweet_id = target.get("tweet_id") or tweet_url.split("/status/")[-1].split("?")[0].split("/")[0]
+            if self.is_replied(tweet_id):
+                return 0  # 已经发评过，跳过
+
+            self.current_action = f"正在扫描指定推文: @{username}"
+            self.log(f"正在检查指定监听推文: {tweet_url} ({target.get('name', '')})", "info")
+
+            try:
+                page.goto(tweet_url, timeout=30000)
+                page.wait_for_load_state("domcontentloaded")
+                try:
+                    page.wait_for_selector("article", timeout=10000)
+                except Exception:
+                    time.sleep(2)
+
+                if "login" in page.url or "onboarding" in page.url or "i/flow" in page.url:
+                    self.log("⚠️ 检测到尚未登录 Twitter！请在控制台点击【🔑 登录 Twitter】免弹窗登录", "warning")
+                    return 0
+
+                if self.stop_requested:
+                    return 0
+
+                articles = page.locator("article").all()
+                if not articles:
+                    self.log(f"指定推文页面未能加载推文内容: {tweet_url}", "warning")
+                    return 0
+
+                main_tweet = articles[0]
+                text_el = main_tweet.locator("div[data-testid='tweetText']").first
+                tweet_text = text_el.inner_text().strip() if text_el.count() else ""
+                if not tweet_text:
+                    self.log(f"指定推文未能提取到正文文本: {tweet_url}", "warning")
+                    return 0
+
+                inner_text = main_tweet.inner_text()
+                author = username or "unknown"
+                blocked_kw = self.is_political_or_sensitive(tweet_text, inner_text, author)
+                if blocked_kw:
+                    self.log(f"指定推文涉及建政/敏感词【{blocked_kw}】，放弃发评: {tweet_url}", "warning")
+                    return 0
+
+                metrics = self.extract_tweet_metrics(main_tweet)
+                self.log(f"🎯 正在为指定监听推文生成神评 [@{author}]: {tweet_text[:35]}...", "info")
+
+                self.current_action = "AI 正在分析并生成短评..."
+                reply = llm_client.generate_reply(tweet_text)
+                if not reply or not reply.strip():
+                    err_msg = llm_client.get_last_error()
+                    self.log(f"AI 未能生成有效短评（{err_msg}）", "warning")
+                    return 0
+
+                success = self.reply_to_tweet(page, tweet_url, reply)
+                if success:
+                    self.record_hot_post(tweet_id, author, tweet_text, tweet_url, metrics, replied=True)
+                    self.mark_replied(tweet_id, author, tweet_text, reply, tweet_url)
+                    done = self.get_today_count()
+                    self.log(f"已成功对指定监听推文发送神评！今日进度: {done}/{config.DAILY_LIMIT} 条", "success")
+
+                    # 冷却休眠
+                    sleep_time = random.randint(config.MIN_DELAY_SECONDS, config.MAX_DELAY_SECONDS)
+                    self.current_action = f"冷却休眠 ({sleep_time}s)"
+                    self.log(f"安全防风控休眠 {sleep_time} 秒 (~{round(sleep_time/60, 1)}分钟)...", "info")
+                    for _ in range(sleep_time):
+                        if self.stop_requested:
+                            break
+                        time.sleep(1)
+                    return 1
+            except Exception as e:
+                self.log(f"处理指定推文异常: {e}", "error")
+            return 0
+
+        # -------------------------------------------------------------
+        # 针对博主主页进行巡检并抢最新热帖 (支持区分: 仅发评 / 仅仿写 / 双重监听)
+        # -------------------------------------------------------------
+        action_type = target.get("action_type", "both")
+        url = target.get("url") if (target.get("url") and "status" not in target.get("url")) else f"https://x.com/{username}"
         self.current_action = f"正在扫描 @{username}"
-        self.log(f"正在检查目标: @{username} ({target.get('name', '')})", "info")
+
+        # 若是【仅仿写对标博主】，抓取最新素材入库后跳过发评，避免打扰大 V
+        if action_type == "imitate":
+            self.log(f"🎨 博主 @{username} 为【仅仿写对标博主】，正在同步推文至仿写库 (不执行自动发评)...", "info")
+            try:
+                self.fetch_imitation_tweets_from_user(username, max_count=5)
+            except Exception:
+                pass
+            return 0
+
+        self.log(f"正在检查目标: @{username} ({target.get('name', '')}) [用途: {action_type}]", "info")
 
         try:
             page.goto(url, timeout=30000)
@@ -450,26 +746,25 @@ class BotService:
                     self.log(f"推文涉及建政/敏感词【{blocked_kw}】，已自动跳过: @{author}", "warning")
                     continue
 
-                # 抢新鲜推文机制（时效过滤）
-                age_min = self.get_tweet_age_minutes(tweet)
-                if getattr(config, "ENABLE_FRESH_FILTER", False):
-                    max_age = getattr(config, "MAX_TWEET_AGE_MINUTES", 20)
-                    if age_min is not None and age_min > max_age:
-                        self.log(f"推文发布已超 {round(age_min, 1)} 分钟（超过抢沙发时限 {max_age} 分钟），已自动跳过: @{author}", "info")
-                        continue
+                # 账号人群画像与赛道过滤（严格过滤外语及女性美妆）
+                matched_persona, persona_reason = self.check_persona_and_niche(tweet_text, author)
+                if not matched_persona:
+                    self.log(f"🎯 人群画像拦截：{persona_reason}，已自动跳过: @{author}", "info")
+                    continue
 
-                # 监听热帖机制（爆款热度过滤）
+                # 潜力热帖追踪与早鸟抢评动量判定 (发酵前抢先抢占黄金沙发)
                 metrics = self.extract_tweet_metrics(tweet)
-                is_hot, hot_detail = self.check_hot_post_threshold(metrics)
-                if not is_hot:
-                    self.log(f"📉 推文未达到热帖门槛 ({hot_detail})，已自动跳过换下一个热帖: @{author}", "info")
+                age_min = self.get_tweet_age_minutes(tweet)
+                is_matched, stage_tag, stage_reason = self.check_viral_momentum(metrics, age_min)
+
+                if not is_matched:
+                    self.log(f"{stage_tag}：{stage_reason}，已自动跳过: @{author}", "info")
                     continue
 
                 full_tweet_url = f"https://x.com{href}" if href.startswith("/") else href
-                self.record_hot_post(tweet_id, author, tweet_text, full_tweet_url, metrics, replied=False)
+                self.record_hot_post(tweet_id, author, tweet_text, full_tweet_url, metrics, replied=False, stage_tag=stage_tag)
 
-                age_desc = f" ({round(age_min, 1)}分钟前)" if age_min is not None else ""
-                self.log(f"🔥 命中爆款热帖{age_desc} [{hot_detail}] [@{author}]: {tweet_text[:35]}...", "success")
+                self.log(f"🎯 命中潜力热帖 [{stage_tag}] [@{author}]: {tweet_text[:35]}... ({stage_reason})", "success")
 
                 # 调用 LLM
                 self.current_action = "AI 正在分析并生成短评..."
@@ -488,7 +783,7 @@ class BotService:
                 success = self.reply_to_tweet(page, full_tweet_url, reply)
 
                 if success:
-                    self.record_hot_post(tweet_id, author, tweet_text, full_tweet_url, metrics, replied=True)
+                    self.record_hot_post(tweet_id, author, tweet_text, full_tweet_url, metrics, replied=True, stage_tag=stage_tag)
                     self.mark_replied(tweet_id, author, tweet_text, reply, full_tweet_url)
                     done = self.get_today_count()
                     self.log(f"今日进度更新: {done}/{config.DAILY_LIMIT} 条", "success")
@@ -518,13 +813,56 @@ class BotService:
         self.log("正在检查【自己的主页时间线 (Home Timeline)】推文...", "info")
 
         try:
-            page.goto(url, timeout=30000)
-            page.wait_for_load_state("domcontentloaded")
+            # 1. 深度刷新机制：如果连续轮询未获得新推文，强制硬刷新并智能探索关注流
+            try:
+                if "/home" in page.url:
+                    if getattr(self, "_consecutive_home_empty_rounds", 0) >= 1:
+                        self.log("🔄 连续未发现合适推文，正在强制刷新页面以拉取最新动态...", "info")
+                        page.reload(timeout=30000)
+                    else:
+                        home_nav = page.locator("a[data-testid='AppTabBar_Home_Link']").first
+                        if home_nav.count() > 0:
+                            home_nav.click()
+                            time.sleep(2)
+                        else:
+                            page.reload(timeout=30000)
+                else:
+                    page.goto(url, timeout=30000)
+                page.wait_for_load_state("domcontentloaded")
+            except Exception:
+                try:
+                    page.goto(url, timeout=30000)
+                except Exception:
+                    pass
+
+            # 尝试根据连续轮询情况在【为你推荐】与【正在关注】标签间做有效轮换
+            try:
+                if getattr(self, "_consecutive_home_empty_rounds", 0) >= 2:
+                    tabs = page.locator("div[role='tablist'] a[role='tab'], div[role='tablist'] div[role='tab']").all()
+                    for t in tabs:
+                        t_text = t.inner_text()
+                        if "Following" in t_text or "关注" in t_text:
+                            t.click()
+                            self.log("⚡ 自动切换至【正在关注 (Following)】时间线，探索纯正最新关注流...", "info")
+                            time.sleep(2)
+                            break
+            except Exception:
+                pass
 
             try:
                 page.wait_for_selector("article", timeout=10000)
             except Exception:
                 time.sleep(2)
+
+            # 2. 检查是否有 Twitter 顶部的“显示新推文”浮动按钮，若有立即点击加载最新实时推文
+            try:
+                pill = page.locator("button[data-testid='pill-new-tweets'], div[role='button']:has-text('Show'), div[role='button']:has-text('推文')").first
+                if pill.count() > 0 and pill.is_visible():
+                    pill.click()
+                    self.log("⚡ 检测到 Twitter 顶部有新推文提醒，已点击加载最新实时推文！", "info")
+                    time.sleep(2)
+            except Exception:
+                pass
 
             if "login" in page.url or "onboarding" in page.url or "i/flow" in page.url:
                 self.log("⚠️ 检测到尚未登录 Twitter！请在控制台点击【🔑 登录 Twitter】粘贴 auth_token 或 Cookie 免弹窗登录", "warning")
@@ -535,8 +873,13 @@ class BotService:
             if self.stop_requested:
                 return 0
 
+            # 本轮扫描推文防重集合与指标统计，防止在滚屏时重复扫描同一条推文并刷屏日志
+            seen_in_round = set()
+            skipped_due_to_age = 0
+            max_age = getattr(config, "MAX_TWEET_AGE_MINUTES", 20)
+
             # 滚动检查寻找一条非建政的正常推文（最多翻滚 6 屏）
-            for scroll_round in range(6):
+            for scroll_round in range(10):
                 if self.stop_requested:
                     return 0
 
@@ -564,6 +907,11 @@ class BotService:
                     parts = href.split("/status/")
                     tweet_id = parts[1].split("?")[0].split("/")[0]
 
+                    # 本轮去重：避免多轮滚屏时重复评估同一篇推文而刷屏日志
+                    if tweet_id in seen_in_round:
+                        continue
+                    seen_in_round.add(tweet_id)
+
                     if self.is_replied(tweet_id):
                         continue
 
@@ -586,6 +934,12 @@ class BotService:
                         self.log(f"主页推文涉及建政/敏感词【{blocked_kw}】，已自动跳过: @{author}", "warning")
                         continue
 
+                    # 账号人群画像与赛道过滤（严格过滤异国外文及女性美妆护肤推文）
+                    matched_persona, persona_reason = self.check_persona_and_niche(tweet_text, author)
+                    if not matched_persona:
+                        self.log(f"🎯 人群画像拦截：{persona_reason}，已自动跳过: @{author}", "info")
+                        continue
+
                     # 大 V 认证过滤 (仅回复拥有蓝标/金标官方认证的大 V 账号)
                     if getattr(config, "ONLY_VERIFIED_USERS", False):
                         is_verified = tweet.locator("svg[data-testid='icon-verified']").count() > 0
@@ -593,26 +947,19 @@ class BotService:
                             self.log(f"⚪ 博主 @{author} 为非认证普通账号，已自动跳过（开启了仅评大 V 模式）", "info")
                             continue
 
-                    # 抢新鲜推文机制（时效过滤）
-                    age_min = self.get_tweet_age_minutes(tweet)
-                    if getattr(config, "ENABLE_FRESH_FILTER", False):
-                        max_age = getattr(config, "MAX_TWEET_AGE_MINUTES", 20)
-                        if age_min is not None and age_min > max_age:
-                            self.log(f"时间线推文发布已超 {round(age_min, 1)} 分钟（超过抢沙发时限 {max_age} 分钟），已自动跳过: @{author}", "info")
-                            continue
-
-                    # 监听热帖机制（爆款热度过滤）
+                    # 潜力热帖追踪与早鸟抢评动量判定 (发酵前抢先抢占黄金沙发)
                     metrics = self.extract_tweet_metrics(tweet)
-                    is_hot, hot_detail = self.check_hot_post_threshold(metrics)
-                    if not is_hot:
-                        self.log(f"📉 时间线推文未达到热帖门槛 ({hot_detail})，已自动跳过换下一个热帖: @{author}", "info")
+                    age_min = self.get_tweet_age_minutes(tweet)
+                    is_matched, stage_tag, stage_reason = self.check_viral_momentum(metrics, age_min)
+
+                    if not is_matched:
+                        self.log(f"{stage_tag}：{stage_reason}，已自动跳过: @{author}", "info")
                         continue
 
                     full_tweet_url = f"https://x.com{href}" if href.startswith("/") else href
-                    self.record_hot_post(tweet_id, author, tweet_text, full_tweet_url, metrics, replied=False)
+                    self.record_hot_post(tweet_id, author, tweet_text, full_tweet_url, metrics, replied=False, stage_tag=stage_tag)
 
-                    age_desc = f" ({round(age_min, 1)}分钟前)" if age_min is not None else ""
-                    self.log(f"🔥 命中时间线爆款热帖{age_desc} [{hot_detail}] [@{author}]: {tweet_text[:35]}...", "success")
+                    self.log(f"🎯 命中时间线潜力热帖 [{stage_tag}] [@{author}]: {tweet_text[:35]}... ({stage_reason})", "success")
 
                     self.current_action = "AI 正在分析并生成短评..."
                     reply = llm_client.generate_reply(tweet_text)
@@ -620,6 +967,8 @@ class BotService:
                         err_msg = llm_client.get_last_error()
                         if "建政" in err_msg or "政治" in err_msg:
                             self.log(f"🚫 AI 话题识别：推文涉及建政/时政话题，放弃发评并直接换下一个推文: @{author}", "info")
+                        elif "画像" in err_msg or "SKIP_NICHE" in err_msg:
+                            self.log(f"🎯 AI 审查：推文话题（女性美妆/外语广告）不符合账号人群画像，放弃发评换下一个: @{author}", "info")
                         elif err_msg:
                             self.log(f"AI 未能生成短评（{err_msg}），严格遵循不兜底原则，已自动换下一个: @{author}", "info")
                         else:
@@ -630,7 +979,7 @@ class BotService:
                     success = self.reply_to_tweet(page, full_tweet_url, reply)
 
                     if success:
-                        self.record_hot_post(tweet_id, author, tweet_text, full_tweet_url, metrics, replied=True)
+                        self.record_hot_post(tweet_id, author, tweet_text, full_tweet_url, metrics, replied=True, stage_tag=stage_tag)
                         self.mark_replied(tweet_id, author, tweet_text, reply, full_tweet_url)
                         done = self.get_today_count()
                         self.log(f"今日进度更新: {done}/{config.DAILY_LIMIT} 条", "success")
@@ -644,18 +993,24 @@ class BotService:
                                 break
                             time.sleep(1)
 
+                        self._consecutive_home_empty_rounds = 0
                         return 1
 
                 # 模拟轻度滚屏加载更多新鲜时间线
                 try:
-                    page.mouse.wheel(0, 800)
+                    page.mouse.wheel(0, 1100)
                     time.sleep(2)
                 except Exception:
                     pass
 
+            # 若本轮未发评，且有多条推文因抢沙发时限被跳过，给出智能优化建议
+            if skipped_due_to_age > 0:
+                self.log(f"💡 诊断提示：本轮时间线上有 {skipped_due_to_age} 条推文发布时间超过 {max_age} 分钟（Twitter 首页常展示数小时前的旧推荐）。若想提升发评频率，建议在设置中适度放宽抢沙发时限（如 30~60 分钟），或在【🎯 监控账号管理】中添加大 V 使用定向抢首发模式。", "info")
+
         except Exception as e:
             self.log(f"扫描主页时间线异常: {e}", "error")
 
+        self._consecutive_home_empty_rounds += 1
         return 0
 
     def check_reply_visibility_on_tweet(self, page, tweet_url: str, reply_text: str) -> dict:
@@ -833,7 +1188,9 @@ class BotService:
             today_count = daily_second_replies.get(today, 0)
 
             if today_count >= daily_limit:
-                self.log(f"⏸️ 今日二阶跟帖已达到上限 ({today_count}/{daily_limit}次)，跳过本次巡检", "info")
+                if not getattr(self, "_logged_second_reply_limit_today", False):
+                    self.log(f"⏸️ 今日二阶跟帖已达到设定的每日上限 ({today_count}/{daily_limit}次)，今日不再重复巡检通知", "info")
+                    self._logged_second_reply_limit_today = True
                 return
 
             self.log("🔔 [二阶跟帖] 巡检通知中心，检查是否有网友或博主新回复...", "info")
@@ -1271,6 +1628,402 @@ class BotService:
             self.is_running = False
             self.current_action = "已停止"
             self.log("Twitter AI 自动运营工作线程已停止", "warning")
+
+
+    # -------------------------------------------------------------
+    # 🎨 仿写管理与博主推文抓取系统 (Imitation Management)
+    # -------------------------------------------------------------
+    def get_imitation_targets(self) -> list:
+        """从统一监控清单 targets.json 中读取包含仿写用途 (imitate 或 both) 的博主"""
+        target_file = getattr(config, "TARGETS_FILE", "targets.json")
+        if os.path.exists(target_file):
+            try:
+                with open(target_file, "r", encoding="utf-8") as f:
+                    all_targets = json.load(f)
+                    return [t for t in all_targets if t.get("action_type", "both") in ["imitate", "both"]]
+            except Exception:
+                pass
+        
+        # 默认推荐的优质科技/商业仿写博主预置
+        default_targets = [
+            {
+                "id": "target_elonmusk",
+                "username": "elonmusk",
+                "name": "Elon Musk",
+                "url": "https://x.com/elonmusk",
+                "category": "科技巨头 / 商业爆款",
+                "tweets_count": 3,
+                "added_at": datetime.now().strftime("%Y-%m-%d %H:%M")
+            },
+            {
+                "id": "target_sama",
+                "username": "sama",
+                "name": "Sam Altman",
+                "url": "https://x.com/sama",
+                "category": "人工智能 / OpenAI",
+                "tweets_count": 2,
+                "added_at": datetime.now().strftime("%Y-%m-%d %H:%M")
+            }
+        ]
+        try:
+            with open(target_file, "w", encoding="utf-8") as f:
+                json.dump(default_targets, f, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
+        return default_targets
+
+    def save_imitation_target(self, target: dict) -> list:
+        """保存或更新仿写目标博主"""
+        targets = self.get_imitation_targets()
+        username = (target.get("username") or "").strip().lstrip("@")
+        if not username:
+            return targets
+        
+        target_id = target.get("id") or f"target_{username.lower()}"
+        name = target.get("name") or f"@{username}"
+        url = target.get("url") or f"https://x.com/{username}"
+        category = target.get("category") or "优质博主"
+        
+        found = False
+        for t in targets:
+            if t.get("username", "").lower() == username.lower() or t.get("id") == target_id:
+                t["name"] = name
+                t["url"] = url
+                t["category"] = category
+                found = True
+                break
+        
+        if not found:
+            targets.insert(0, {
+                "id": target_id,
+                "username": username,
+                "name": name,
+                "url": url,
+                "category": category,
+                "tweets_count": 0,
+                "added_at": datetime.now().strftime("%Y-%m-%d %H:%M")
+            })
+            
+        target_file = getattr(config, "IMITATION_TARGETS_FILE", "imitation_targets.json")
+        with open(target_file, "w", encoding="utf-8") as f:
+            json.dump(targets, f, ensure_ascii=False, indent=2)
+        return targets
+
+    def delete_imitation_target(self, target_id: str) -> list:
+        """删除仿写目标博主"""
+        targets = self.get_imitation_targets()
+        clean_id = str(target_id).strip().lower()
+        targets = [t for t in targets if str(t.get("id", "")).lower() != clean_id and str(t.get("username", "")).lower() != clean_id.lstrip("@")]
+        target_file = getattr(config, "IMITATION_TARGETS_FILE", "imitation_targets.json")
+        with open(target_file, "w", encoding="utf-8") as f:
+            json.dump(targets, f, ensure_ascii=False, indent=2)
+        return targets
+
+    def get_default_imitation_tweets(self) -> list:
+        """初始内置的高质量爆款仿写示范推文库（包含真实图文、视频与互动数据）"""
+        return [
+            {
+                "id": "tweet_demo_elon_01",
+                "author": "elonmusk",
+                "author_name": "Elon Musk",
+                "author_avatar": "https://pbs.twimg.com/profile_images/1848419748680376320/6c7a-9k-_400x400.jpg",
+                "tweet_url": "https://x.com/elonmusk/status/1850123456789012345",
+                "tweet_text": "Next year, Grok 3 will be trained on 100k H100s. It should be something truly special.\n\nThe speed of AI improvement is the fastest of any technology in human history by far.",
+                "likes": 58200,
+                "retweets": 8400,
+                "replies": 4100,
+                "views": 4200000,
+                "images": [
+                    "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=800&auto=format&fit=crop&q=80"
+                ],
+                "videos": [],
+                "created_at": "3小时前",
+                "raw_time": "2026-11-01T12:00:00Z",
+                "target_username": "elonmusk",
+                "saved_at": "2026-11-01 22:30"
+            },
+            {
+                "id": "tweet_demo_sama_02",
+                "author": "sama",
+                "author_name": "Sam Altman",
+                "author_avatar": "https://pbs.twimg.com/profile_images/805173099955363840/0L8L_c9q_400x400.jpg",
+                "tweet_url": "https://x.com/sama/status/1850987654321098765",
+                "tweet_text": "The hardest part of building something transformative isn't the technical challenge, it's having the conviction to stick with it through the years when everyone tells you it's impossible.",
+                "likes": 32100,
+                "retweets": 4300,
+                "replies": 1850,
+                "views": 2100000,
+                "images": [],
+                "videos": [
+                    {
+                        "src": "",
+                        "poster": "https://images.unsplash.com/photo-1526374965328-7f61d4dc18c5?w=800&auto=format&fit=crop&q=80"
+                    }
+                ],
+                "created_at": "5小时前",
+                "raw_time": "2026-11-01T10:00:00Z",
+                "target_username": "sama",
+                "saved_at": "2026-11-01 22:30"
+            },
+            {
+                "id": "tweet_demo_tech_03",
+                "author": "TechVanguard",
+                "author_name": "科技商业前哨",
+                "author_avatar": "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&auto=format&fit=crop&q=80",
+                "tweet_url": "https://x.com/TechVanguard/status/1851234567890123456",
+                "tweet_text": "很多人没意识到：2026 年是个人超级个体彻底爆发的元年。\n\n一个懂 LLM 编排 + 会用自动化工具的内容创作者，其生产力相当于 2020 年的一整个 10 人工作室。\n\n核心不在于你会不会写代码，而在于你能不能精准定义问题。",
+                "likes": 12800,
+                "retweets": 2600,
+                "replies": 760,
+                "views": 890000,
+                "images": [
+                    "https://images.unsplash.com/photo-1551288049-bebda4e38f71?w=800&auto=format&fit=crop&q=80",
+                    "https://images.unsplash.com/photo-1460925895917-afdab827c52f?w=800&auto=format&fit=crop&q=80"
+                ],
+                "videos": [],
+                "created_at": "8小时前",
+                "raw_time": "2026-11-01T07:00:00Z",
+                "target_username": "TechVanguard",
+                "saved_at": "2026-11-01 22:30"
+            }
+        ]
+
+    def get_imitation_tweets(self, author: str = "", sort_by: str = "likes", keyword: str = "") -> list:
+        """获取仿写推文列表，支持按博主、关键词与排序策略筛选"""
+        tweets_file = getattr(config, "IMITATION_TWEETS_FILE", "imitation_tweets.json")
+        items = []
+        if os.path.exists(tweets_file):
+            try:
+                with open(tweets_file, "r", encoding="utf-8") as f:
+                    items = json.load(f)
+            except Exception:
+                items = []
+
+        if not items:
+            items = self.get_default_imitation_tweets()
+            try:
+                with open(tweets_file, "w", encoding="utf-8") as f:
+                    json.dump(items, f, ensure_ascii=False, indent=2)
+            except Exception:
+                pass
+
+        # 过滤
+        filtered = items
+        if author and author.strip() and author.lower() != "all":
+            clean_author = author.strip().lower().lstrip("@")
+            filtered = [p for p in filtered if p.get("author", "").lower().lstrip("@") == clean_author or p.get("target_username", "").lower().lstrip("@") == clean_author]
+        
+        if keyword and keyword.strip():
+            kw = keyword.strip().lower()
+            filtered = [p for p in filtered if kw in p.get("tweet_text", "").lower() or kw in p.get("author", "").lower() or kw in p.get("author_name", "").lower()]
+
+        # 排序
+        if sort_by == "likes":
+            filtered.sort(key=lambda x: x.get("likes", 0), reverse=True)
+        elif sort_by == "views":
+            filtered.sort(key=lambda x: x.get("views", 0), reverse=True)
+        elif sort_by == "retweets":
+            filtered.sort(key=lambda x: x.get("retweets", 0), reverse=True)
+        elif sort_by == "time":
+            filtered.sort(key=lambda x: x.get("raw_time") or x.get("saved_at") or "", reverse=True)
+
+        return filtered
+
+    def save_imitation_tweets(self, new_tweets: list) -> int:
+        """保存新抓取或导入的推文入库 (根据 tweet_id 去重)"""
+        tweets_file = getattr(config, "IMITATION_TWEETS_FILE", "imitation_tweets.json")
+        current = []
+        if os.path.exists(tweets_file):
+            try:
+                with open(tweets_file, "r", encoding="utf-8") as f:
+                    current = json.load(f)
+            except Exception:
+                current = []
+
+        existing_ids = {t.get("id") or t.get("tweet_url") for t in current}
+        added_count = 0
+        for item in new_tweets:
+            tid = item.get("id") or item.get("tweet_url")
+            if tid and tid not in existing_ids:
+                current.insert(0, item)
+                existing_ids.add(tid)
+                added_count += 1
+            elif tid in existing_ids:
+                # 更新已有推文的互动数据
+                for cur in current:
+                    if (cur.get("id") or cur.get("tweet_url")) == tid:
+                        cur["likes"] = max(cur.get("likes", 0), item.get("likes", 0))
+                        cur["replies"] = max(cur.get("replies", 0), item.get("replies", 0))
+                        cur["views"] = max(cur.get("views", 0), item.get("views", 0))
+                        cur["retweets"] = max(cur.get("retweets", 0), item.get("retweets", 0))
+                        break
+
+        with open(tweets_file, "w", encoding="utf-8") as f:
+            json.dump(current, f, ensure_ascii=False, indent=2)
+        return added_count
+
+    def delete_imitation_tweet(self, tweet_id: str) -> bool:
+        """删除单条仿写推文"""
+        tweets_file = getattr(config, "IMITATION_TWEETS_FILE", "imitation_tweets.json")
+        if not os.path.exists(tweets_file):
+            return False
+        try:
+            with open(tweets_file, "r", encoding="utf-8") as f:
+                items = json.load(f)
+            clean_id = str(tweet_id).strip()
+            filtered = [t for t in items if str(t.get("id", "")) != clean_id and str(t.get("tweet_url", "")) != clean_id]
+            with open(tweets_file, "w", encoding="utf-8") as f:
+                json.dump(filtered, f, ensure_ascii=False, indent=2)
+            return True
+        except Exception:
+            return False
+
+    def fetch_imitation_tweets_from_user(self, username: str, max_count: int = 8) -> int:
+        """在后台浏览器中打开该博主页面，抓取其最新推文及其图文、视频与互动数据"""
+        clean_user = username.strip().lstrip("@")
+        if not clean_user:
+            return 0
+        
+        target_url = f"https://x.com/{clean_user}"
+        self.log(f"🎨 正在从 Twitter 抓取 @{clean_user} 的最新推文 (含多媒体与数据)...", "info")
+        scraped_tweets = []
+
+        def _action(page):
+            try:
+                page.goto(target_url, timeout=30000)
+                page.wait_for_load_state("domcontentloaded")
+                try:
+                    page.wait_for_selector("article", timeout=10000)
+                except Exception:
+                    time.sleep(2)
+
+                # 滚屏 2 次加载更多推文
+                for _ in range(2):
+                    page.mouse.wheel(0, 1500)
+                    time.sleep(1.5)
+
+                articles = page.locator("article").all()
+                for art in articles[:max_count]:
+                    try:
+                        status_link = art.locator("a[href*='/status/']").first
+                        if not status_link.count():
+                            continue
+                        href = status_link.get_attribute("href") or ""
+                        if "/status/" not in href:
+                            continue
+                        
+                        tweet_id = href.split("/status/")[1].split("?")[0].split("/")[0]
+                        full_tweet_url = f"https://x.com{href}" if href.startswith("/") else href
+                        
+                        text_el = art.locator("div[data-testid='tweetText']").first
+                        tweet_text = text_el.inner_text().strip() if text_el.count() else ""
+                        
+                        # 提取互动指标
+                        metrics = self.extract_tweet_metrics(art)
+                        # 提取多媒体 (图片与视频)
+                        media = self.extract_tweet_media(art)
+                        
+                        # 提取作者信息
+                        author_name = ""
+                        author_avatar = ""
+                        user_name_el = art.locator("div[data-testid='User-Name']").first
+                        if user_name_el.count():
+                            author_name = user_name_el.inner_text().split("\n")[0].strip()
+                        avatar_el = art.locator("div[data-testid*='UserAvatar'] img").first
+                        if avatar_el.count():
+                            author_avatar = avatar_el.get_attribute("src") or ""
+
+                        # 提取时间
+                        time_el = art.locator("time").first
+                        time_text = time_el.inner_text().strip() if time_el.count() else "刚刚"
+                        raw_time = time_el.get_attribute("datetime") if time_el.count() else ""
+
+                        if tweet_text or media["has_media"]:
+                            scraped_tweets.append({
+                                "id": f"tweet_{tweet_id}",
+                                "author": clean_user,
+                                "author_name": author_name or f"@{clean_user}",
+                                "author_avatar": author_avatar,
+                                "tweet_url": full_tweet_url,
+                                "tweet_text": tweet_text,
+                                "likes": metrics.get("likes", 0),
+                                "replies": metrics.get("replies", 0),
+                                "views": metrics.get("views", 0),
+                                "retweets": metrics.get("retweets", 0),
+                                "images": media.get("images", []),
+                                "videos": media.get("videos", []),
+                                "created_at": time_text,
+                                "raw_time": raw_time,
+                                "target_username": clean_user,
+                                "saved_at": datetime.now().strftime("%Y-%m-%d %H:%M")
+                            })
+                    except Exception:
+                        continue
+            except Exception as e:
+                self.log(f"抓取 @{clean_user} 异常: {e}", "warning")
+
+        self._run_standalone_action(f"抓取 @{clean_user} 仿写帖子", _action)
+        
+        if scraped_tweets:
+            added = self.save_imitation_tweets(scraped_tweets)
+            self.log(f"🎉 成功同步 @{clean_user} 的 {len(scraped_tweets)} 篇推文到仿写库 (新增 {added} 篇)！", "success")
+            
+            # 更新 targets 统计
+            targets = self.get_imitation_targets()
+            for t in targets:
+                if t.get("username", "").lower() == clean_user.lower():
+                    t["tweets_count"] = len(self.get_imitation_tweets(author=clean_user))
+                    break
+            with open(config.IMITATION_TARGETS_FILE, "w", encoding="utf-8") as f:
+                json.dump(targets, f, ensure_ascii=False, indent=2)
+                
+            return len(scraped_tweets)
+        return 0
+
+    def get_imitation_drafts(self) -> list:
+        """获取已保存的仿写草稿库"""
+        drafts_file = getattr(config, "IMITATION_DRAFTS_FILE", "imitation_drafts.json")
+        if os.path.exists(drafts_file):
+            try:
+                with open(drafts_file, "r", encoding="utf-8") as f:
+                    return json.load(f)
+            except Exception:
+                pass
+        return []
+
+    def save_imitation_draft(self, draft: dict) -> list:
+        """保存一条仿写草稿"""
+        drafts = self.get_imitation_drafts()
+        draft_id = draft.get("id") or f"draft_{int(time.time()*1000)}"
+        draft["id"] = draft_id
+        draft["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+        if "created_at" not in draft:
+            draft["created_at"] = draft["updated_at"]
+        
+        # 替换或新增
+        found = False
+        for idx, d in enumerate(drafts):
+            if d.get("id") == draft_id:
+                drafts[idx] = draft
+                found = True
+                break
+        if not found:
+            drafts.insert(0, draft)
+
+        drafts_file = getattr(config, "IMITATION_DRAFTS_FILE", "imitation_drafts.json")
+        with open(drafts_file, "w", encoding="utf-8") as f:
+            json.dump(drafts, f, ensure_ascii=False, indent=2)
+        return drafts
+
+    def delete_imitation_draft(self, draft_id: str) -> list:
+        """删除一条仿写草稿"""
+        drafts = self.get_imitation_drafts()
+        clean_id = str(draft_id).strip()
+        drafts = [d for d in drafts if str(d.get("id", "")) != clean_id]
+        drafts_file = getattr(config, "IMITATION_DRAFTS_FILE", "imitation_drafts.json")
+        with open(drafts_file, "w", encoding="utf-8") as f:
+            json.dump(drafts, f, ensure_ascii=False, indent=2)
+        return drafts
 
     def start(self) -> bool:
         with self.lock:

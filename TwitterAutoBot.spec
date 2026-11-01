@@ -1,7 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_all
 
-datas = [('D:/Projects/wiki-projects/projects/xspuerman/static', 'static'), ('D:/Projects/wiki-projects/projects/xspuerman/targets.json', '.'), ('D:/Projects/wiki-projects/projects/xspuerman/blocked_keywords.json', '.'), ('D:/Projects/wiki-projects/projects/xspuerman/rest_periods.json', '.'), ('D:/Projects/wiki-projects/projects/xspuerman/app.ico', '.'), ('D:/Projects/wiki-projects/projects/xspuerman/app.png', '.'), ('D:/Projects/wiki-projects/projects/xspuerman/.env.example', '.')]
+datas = [('D:/wiki-projects/xspuerman/static', 'static'), ('D:/wiki-projects/xspuerman/targets.json', '.'), ('D:/wiki-projects/xspuerman/blocked_keywords.json', '.'), ('D:/wiki-projects/xspuerman/rest_periods.json', '.'), ('D:/wiki-projects/xspuerman/app.ico', '.'), ('D:/wiki-projects/xspuerman/app.png', '.'), ('D:/wiki-projects/xspuerman/.env.example', '.')]
 binaries = []
 hiddenimports = ['uvicorn.protocols.http.auto', 'uvicorn.protocols.http.h11_impl', 'uvicorn.protocols.http.httptools_impl', 'uvicorn.protocols.websockets.auto', 'uvicorn.protocols.websockets.websockets_impl', 'uvicorn.lifespan.on', 'uvicorn.lifespan.off', 'fastapi', 'starlette', 'playwright.sync_api', 'clr_loader', 'pythonnet']
 tmp_ret = collect_all('playwright')
@@ -17,7 +17,7 @@ datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 
 
 a = Analysis(
-    ['D:/Projects/wiki-projects/projects/xspuerman/run_gui.py'],
+    ['D:/wiki-projects/xspuerman/run_gui.py'],
     pathex=[],
     binaries=binaries,
     datas=datas,
@@ -50,5 +50,5 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=['D:/Projects/wiki-projects/projects/xspuerman/app.ico'],
+    icon=['D:/wiki-projects/xspuerman/app.ico'],
 )

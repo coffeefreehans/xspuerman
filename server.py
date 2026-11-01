@@ -37,6 +37,10 @@ class TargetModel(BaseModel):
     name: str = ""
     category: str = "泛流量"
     priority: str = "medium"
+    type: str = "user"
+    url: str = ""
+    tweet_id: str = ""
+    action_type: str = "both"  # "both" (发评+仿写) | "comment" (仅发评) | "imitate" (仅仿写)
 
 class TestGenerateRequest(BaseModel):
     tweet_text: str
@@ -75,16 +79,22 @@ class ConfigUpdateRequest(BaseModel):
     close_to_tray: bool = True
     max_comment_length: int = 25
     enable_fresh_filter: bool = False
-    max_tweet_age_minutes: int = 20
+    viral_preset: str = "early"
+    viral_early_window_mins: int = 30
+    viral_early_min_likes: int = 2
+    max_tweet_age_minutes: int = 240
     enable_hot_post_filter: bool = True
-    min_hot_likes: int = 30
-    min_hot_replies: int = 5
-    min_hot_views: int = 1000
+    min_hot_likes: int = 15
+    min_hot_replies: int = 3
+    min_hot_views: int = 2000
     only_verified_users: bool = False
     enable_second_reply: bool = True
     max_second_replies_per_tweet: int = 1
     daily_second_reply_limit: int = 20
     enable_health_check: bool = True
+    target_language: str = "zh"
+    filter_cosmetics: bool = True
+    account_persona: str = "中文泛互联网综合账号，聚焦科技数码、互联网商业、社会现实梗、生活趣闻、硬核幽默神评。严禁参与女性美妆护肤、化妆品推销及异国外语内容。" 
 
 def parse_twitter_cookies(text: str) -> dict:
     text = text.strip()
@@ -218,47 +228,178 @@ def get_targets():
             return json.load(f)
     return []
 
+def parse_target_input(raw: str):
+    raw = (raw or "").strip()
+    if not raw:
+        return None
+
+    # 1. 匹配单条推文链接 (例如 https://x.com/elonmusk/status/1234567890)
+    tweet_pattern = r'(?:https?:\/\/)?(?:www\.|mobile\.)?(?:twitter\.com|x\.com)\/([a-zA-Z0-9_]{1,50})\/status\/(\d+)'
+    m_tweet = re.search(tweet_pattern, raw, re.IGNORECASE)
+    if m_tweet:
+        username = m_tweet.group(1)
+        tweet_id = m_tweet.group(2)
+        canonical_url = f"https://x.com/{username}/status/{tweet_id}"
+        return {
+            "type": "tweet",
+            "username": username,
+            "tweet_id": tweet_id,
+            "tweet_url": canonical_url,
+            "url": canonical_url,
+            "id": f"tweet_{tweet_id}"
+        }
+
+    # 2. 匹配博主主页链接 (例如 https://x.com/elonmusk 或 x.com/@elonmusk)
+    user_url_pattern = r'(?:https?:\/\/)?(?:www\.|mobile\.)?(?:twitter\.com|x\.com)\/@?([a-zA-Z0-9_]{1,50})'
+    m_user = re.search(user_url_pattern, raw, re.IGNORECASE)
+    if m_user:
+        username = m_user.group(1)
+        if username.lower() not in ['home', 'explore', 'notifications', 'messages', 'settings', 'i', 'search']:
+            canonical_url = f"https://x.com/{username}"
+            return {
+                "type": "user",
+                "username": username,
+                "url": canonical_url,
+                "id": username.lower()
+            }
+
+    # 3. 普通用户名输入 (支持带@或不带@，支持前后空格)
+    clean_username = raw.lstrip("@").strip().split("/")[0].split("?")[0].strip()
+    if clean_username:
+        canonical_url = f"https://x.com/{clean_username}"
+        return {
+            "type": "user",
+            "username": clean_username,
+            "url": canonical_url,
+            "id": clean_username.lower()
+        }
+
+    return None
+
 @app.post("/api/targets")
 def add_target(target: TargetModel):
     targets = []
     if os.path.exists(config.TARGETS_FILE):
-        with open(config.TARGETS_FILE, "r", encoding="utf-8") as f:
-            targets = json.load(f)
+        try:
+            with open(config.TARGETS_FILE, "r", encoding="utf-8") as f:
+                targets = json.load(f)
+        except Exception:
+            targets = []
 
-    clean_username = target.username.lstrip("@").strip()
-    # 检查是否已存在
+    parsed = parse_target_input(target.username)
+    if not parsed:
+        raise HTTPException(status_code=400, detail="无效的推特账号或链接地址，请重新输入")
+
+    target_type = parsed["type"]
+    clean_username = parsed["username"]
+    tweet_id = parsed.get("tweet_id", "")
+    target_url = parsed["url"]
+    target_id = parsed["id"]
+
+    # 查重逻辑
     for t in targets:
-        if t.get("username").lower() == clean_username.lower():
-            raise HTTPException(status_code=400, detail="该账号已在列表中")
+        if target_type == "tweet" and tweet_id:
+            if t.get("tweet_id") == tweet_id or t.get("tweet_url") == target_url or t.get("url") == target_url:
+                raise HTTPException(status_code=400, detail="该推文链接已在监听列表中")
+        elif target_type == "user" and t.get("type", "user") == "user":
+            if t.get("username", "").lower() == clean_username.lower():
+                raise HTTPException(status_code=400, detail=f"博主 @{clean_username} 已在监控列表中")
 
+    display_name = (target.name or "").strip()
+    if not display_name:
+        display_name = f"@{clean_username} 专属推文" if target_type == "tweet" else f"@{clean_username}"
+
+    action_type = getattr(target, "action_type", None) or "both"
     new_entry = {
+        "id": target_id,
+        "type": target_type,
         "username": clean_username,
-        "name": target.name or clean_username,
-        "category": target.category or "泛流量",
-        "priority": target.priority or "medium"
+        "name": display_name,
+        "url": target_url,
+        "category": target.category or ("精细截流" if target_type == "tweet" else "泛流量"),
+        "priority": target.priority or "medium",
+        "action_type": action_type
     }
+    if target_type == "tweet":
+        new_entry["tweet_id"] = tweet_id
+        new_entry["tweet_url"] = target_url
+
     targets.append(new_entry)
 
     with open(config.TARGETS_FILE, "w", encoding="utf-8") as f:
         json.dump(targets, f, ensure_ascii=False, indent=2)
 
-    bot_service.log(f"已将 @{clean_username} 添加到监控清单", "success")
+    if target_type == "tweet":
+        bot_service.log(f"已将推文监听地址添加到监控清单: @{clean_username} (ID: {tweet_id})", "success")
+    else:
+        bot_service.log(f"已将 @{clean_username} 添加到监控清单", "success")
+
     return {"status": "success", "targets": targets}
 
-@app.delete("/api/targets/{username}")
-def delete_target(username: str):
+
+class UpdateTargetActionTypeRequest(BaseModel):
+    action_type: str  # "both" | "comment" | "imitate"
+
+@app.put("/api/targets/{identifier:path}/action-type")
+def update_target_action_type(identifier: str, req: UpdateTargetActionTypeRequest):
     targets = []
     if os.path.exists(config.TARGETS_FILE):
-        with open(config.TARGETS_FILE, "r", encoding="utf-8") as f:
-            targets = json.load(f)
+        try:
+            with open(config.TARGETS_FILE, "r", encoding="utf-8") as f:
+                targets = json.load(f)
+        except Exception:
+            targets = []
 
-    clean_username = username.lstrip("@").strip().lower()
-    filtered = [t for t in targets if t.get("username").lower() != clean_username]
+    clean_id = identifier.strip().lower().lstrip("@")
+    found_target = None
+    for t in targets:
+        t_id = str(t.get("id", "")).lower()
+        t_user = str(t.get("username", "")).lower().lstrip("@")
+        t_tid = str(t.get("tweet_id", "")).lower()
+        if clean_id in (t_id, t_user, t_tid):
+            t["action_type"] = req.action_type
+            found_target = t
+            break
+
+    if not found_target:
+        raise HTTPException(status_code=404, detail="未找到该监听目标")
+
+    with open(config.TARGETS_FILE, "w", encoding="utf-8") as f:
+        json.dump(targets, f, ensure_ascii=False, indent=2)
+
+    type_desc = {
+        "both": "🌟 发评 + 仿写 (双重监听)",
+        "comment": "💬 仅自动发评",
+        "imitate": "🎨 仅仿写对标"
+    }.get(req.action_type, req.action_type)
+
+    bot_service.log(f"已将目标 @{found_target.get('username')} 监听用途调整为【{type_desc}】", "success")
+    return {"status": "success", "targets": targets, "target": found_target}
+
+@app.delete("/api/targets/{identifier:path}")
+def delete_target(identifier: str):
+    targets = []
+    if os.path.exists(config.TARGETS_FILE):
+        try:
+            with open(config.TARGETS_FILE, "r", encoding="utf-8") as f:
+                targets = json.load(f)
+        except Exception:
+            targets = []
+
+    clean_id = identifier.lstrip("@").strip().lower()
+    filtered = []
+    for t in targets:
+        t_id = str(t.get("id", "")).lower()
+        t_user = str(t.get("username", "")).lower()
+        t_tid = str(t.get("tweet_id", "")).lower()
+        if clean_id in (t_id, t_user, t_tid):
+            continue
+        filtered.append(t)
 
     with open(config.TARGETS_FILE, "w", encoding="utf-8") as f:
         json.dump(filtered, f, ensure_ascii=False, indent=2)
 
-    bot_service.log(f"已将 @{username} 移出监控清单", "info")
+    bot_service.log(f"已将目标 [{identifier}] 移出监控清单", "info")
     return {"status": "success", "targets": filtered}
 
 @app.get("/api/blocked-keywords")
@@ -428,6 +569,26 @@ def get_history():
     items.sort(key=lambda x: x["timestamp"], reverse=True)
     return items
 
+class BatchDeleteHistoryRequest(BaseModel):
+    tweet_ids: list[str]
+
+@app.delete("/api/history/{tweet_id}")
+def delete_history_item(tweet_id: str):
+    success = bot_service.delete_history_item(tweet_id)
+    if success:
+        return {"status": "success", "message": "删除成功"}
+    raise HTTPException(status_code=404, detail="未找到该历史记录")
+
+@app.post("/api/history/batch-delete")
+def batch_delete_history(req: BatchDeleteHistoryRequest):
+    count = bot_service.delete_history_batch(req.tweet_ids)
+    return {"status": "success", "deleted_count": count}
+
+@app.delete("/api/history")
+def clear_history():
+    count = bot_service.clear_history()
+    return {"status": "success", "cleared_count": count}
+
 @app.get("/api/analytics/overview")
 def get_analytics_overview():
     return bot_service.get_analytics_overview()
@@ -457,6 +618,31 @@ def test_generate(req: TestGenerateRequest):
         "blocked_keyword": hit_kw
     }
 
+class TweetRewriteRequest(BaseModel):
+    text: str
+    style: str = "all"
+    include_tags: bool = True
+    include_emojis: bool = True
+    include_cta: bool = True
+    custom_instruction: str = ""
+
+@app.post("/api/ai/rewrite")
+def api_rewrite_tweet(req: TweetRewriteRequest):
+    raw = req.text.strip()
+    if not raw:
+        raise HTTPException(status_code=400, detail="改写素材不能为空")
+    result = llm_client.rewrite_tweet(
+        original_text=raw,
+        style=req.style,
+        include_tags=req.include_tags,
+        include_emojis=req.include_emojis,
+        include_cta=req.include_cta,
+        custom_instruction=req.custom_instruction
+    )
+    if not result.get("success"):
+        raise HTTPException(status_code=500, detail=result.get("error", "AI改写失败，请检查模型配置"))
+    return result
+
 @app.get("/api/config")
 def get_config():
     # 隐藏 API Key 部分字符
@@ -481,16 +667,22 @@ def get_config():
         "close_to_tray": getattr(config, "CLOSE_TO_TRAY", True),
         "max_comment_length": getattr(config, "MAX_COMMENT_LENGTH", 25),
         "enable_fresh_filter": getattr(config, "ENABLE_FRESH_FILTER", False),
-        "max_tweet_age_minutes": getattr(config, "MAX_TWEET_AGE_MINUTES", 20),
+        "viral_preset": getattr(config, "VIRAL_PRESET", "early"),
+        "viral_early_window_mins": getattr(config, "VIRAL_EARLY_WINDOW_MINS", 30),
+        "viral_early_min_likes": getattr(config, "VIRAL_EARLY_MIN_LIKES", 2),
+        "max_tweet_age_minutes": getattr(config, "MAX_TWEET_AGE_MINUTES", 240),
         "enable_hot_post_filter": getattr(config, "ENABLE_HOT_POST_FILTER", True),
-        "min_hot_likes": getattr(config, "MIN_HOT_LIKES", 30),
-        "min_hot_replies": getattr(config, "MIN_HOT_REPLIES", 5),
-        "min_hot_views": getattr(config, "MIN_HOT_VIEWS", 1000),
+        "min_hot_likes": getattr(config, "MIN_HOT_LIKES", 15),
+        "min_hot_replies": getattr(config, "MIN_HOT_REPLIES", 3),
+        "min_hot_views": getattr(config, "MIN_HOT_VIEWS", 2000),
         "only_verified_users": getattr(config, "ONLY_VERIFIED_USERS", False),
         "enable_second_reply": getattr(config, "ENABLE_SECOND_REPLY", True),
         "max_second_replies_per_tweet": getattr(config, "MAX_SECOND_REPLIES_PER_TWEET", 1),
         "daily_second_reply_limit": getattr(config, "DAILY_SECOND_REPLY_LIMIT", 20),
-        "enable_health_check": getattr(config, "ENABLE_HEALTH_CHECK", True)
+        "enable_health_check": getattr(config, "ENABLE_HEALTH_CHECK", True),
+        "target_language": getattr(config, "TARGET_LANGUAGE", "zh"),
+        "filter_cosmetics": getattr(config, "FILTER_COSMETICS", True),
+        "account_persona": getattr(config, "ACCOUNT_PERSONA", "中文泛互联网综合账号，聚焦科技数码、互联网商业、社会现实梗、生活趣闻、硬核幽默神评。严禁参与女性美妆护肤、化妆品推销及异国外语内容。")
     }
 
 @app.post("/api/config")
@@ -516,17 +708,23 @@ MAX_COMMENT_LENGTH={req.max_comment_length}
 MIN_DELAY_SECONDS={req.min_delay}
 MAX_DELAY_SECONDS={req.max_delay}
 COMMENT_MODE={req.comment_mode}
-ENABLE_FRESH_FILTER={str(req.enable_fresh_filter).lower()}
-MAX_TWEET_AGE_MINUTES={req.max_tweet_age_minutes}
 ENABLE_HOT_POST_FILTER={str(req.enable_hot_post_filter).lower()}
+VIRAL_PRESET={req.viral_preset}
+VIRAL_EARLY_WINDOW_MINS={req.viral_early_window_mins}
+VIRAL_EARLY_MIN_LIKES={req.viral_early_min_likes}
 MIN_HOT_LIKES={req.min_hot_likes}
 MIN_HOT_REPLIES={req.min_hot_replies}
 MIN_HOT_VIEWS={req.min_hot_views}
+MAX_TWEET_AGE_MINUTES={req.max_tweet_age_minutes}
+ENABLE_FRESH_FILTER={str(req.enable_fresh_filter).lower()}
 ONLY_VERIFIED_USERS={str(req.only_verified_users).lower()}
 ENABLE_SECOND_REPLY={str(req.enable_second_reply).lower()}
 MAX_SECOND_REPLIES_PER_TWEET={req.max_second_replies_per_tweet}
 DAILY_SECOND_REPLY_LIMIT={req.daily_second_reply_limit}
 ENABLE_HEALTH_CHECK={str(req.enable_health_check).lower()}
+TARGET_LANGUAGE={req.target_language}
+FILTER_COSMETICS={str(req.filter_cosmetics).lower()}
+ACCOUNT_PERSONA={req.account_persona}
 USE_CDP={str(req.use_cdp).lower()}
 CDP_URL={req.cdp_url}
 TWITTER_AUTH_TOKEN={getattr(config, "TWITTER_AUTH_TOKEN", "")}
@@ -548,17 +746,23 @@ CLOSE_TO_TRAY={str(req.close_to_tray).lower()}
     config.MIN_DELAY_SECONDS = req.min_delay
     config.MAX_DELAY_SECONDS = req.max_delay
     config.COMMENT_MODE = req.comment_mode
-    config.ENABLE_FRESH_FILTER = req.enable_fresh_filter
-    config.MAX_TWEET_AGE_MINUTES = req.max_tweet_age_minutes
     config.ENABLE_HOT_POST_FILTER = req.enable_hot_post_filter
+    config.VIRAL_PRESET = req.viral_preset
+    config.VIRAL_EARLY_WINDOW_MINS = req.viral_early_window_mins
+    config.VIRAL_EARLY_MIN_LIKES = req.viral_early_min_likes
     config.MIN_HOT_LIKES = req.min_hot_likes
     config.MIN_HOT_REPLIES = req.min_hot_replies
     config.MIN_HOT_VIEWS = req.min_hot_views
+    config.MAX_TWEET_AGE_MINUTES = req.max_tweet_age_minutes
+    config.ENABLE_FRESH_FILTER = req.enable_fresh_filter
     config.ONLY_VERIFIED_USERS = req.only_verified_users
     config.ENABLE_SECOND_REPLY = req.enable_second_reply
     config.MAX_SECOND_REPLIES_PER_TWEET = req.max_second_replies_per_tweet
     config.DAILY_SECOND_REPLY_LIMIT = req.daily_second_reply_limit
     config.ENABLE_HEALTH_CHECK = req.enable_health_check
+    config.TARGET_LANGUAGE = req.target_language
+    config.FILTER_COSMETICS = req.filter_cosmetics
+    config.ACCOUNT_PERSONA = req.account_persona
     config.USE_CDP = req.use_cdp
     config.CDP_URL = req.cdp_url
     config.HEADLESS = req.headless
@@ -616,3 +820,256 @@ def index():
         with open(html_file, "r", encoding="utf-8") as f:
             return f.read()
     return "<h1>可视化前端 index.html 正在生成...</h1>"
+
+
+
+# -------------------------------------------------------------
+# 🎨 仿写管理系统 API 接口 (Imitation Management APIs)
+# -------------------------------------------------------------
+class AddImitationTargetRequest(BaseModel):
+    input_str: str # 用户输入的地址或用户名，如 https://x.com/elonmusk 或 @elonmusk 或 https://x.com/elonmusk/status/xxx
+    name: Optional[str] = ""
+    category: Optional[str] = "优质博主"
+
+class ImportTweetRequest(BaseModel):
+    tweet_text: str
+    author: Optional[str] = "原创作者"
+    author_name: Optional[str] = ""
+    author_avatar: Optional[str] = ""
+    tweet_url: Optional[str] = ""
+    likes: Optional[int] = 1000
+    retweets: Optional[int] = 100
+    replies: Optional[int] = 50
+    views: Optional[int] = 50000
+    images: Optional[list] = []
+    videos: Optional[list] = []
+
+class FetchTargetTweetsRequest(BaseModel):
+    username: str
+    max_count: Optional[int] = 8
+
+class SaveDraftRequest(BaseModel):
+    id: Optional[str] = ""
+    source_tweet_id: Optional[str] = ""
+    source_author: Optional[str] = ""
+    source_text: Optional[str] = ""
+    draft_text: str
+    style: Optional[str] = "viral"
+
+@app.get("/api/imitation/targets")
+def api_get_imitation_targets():
+    # 统一从 targets.json 读取包含仿写用途 (imitate 或 both) 的博主
+    targets = []
+    if os.path.exists(config.TARGETS_FILE):
+        try:
+            with open(config.TARGETS_FILE, "r", encoding="utf-8") as f:
+                targets = json.load(f)
+        except Exception:
+            targets = []
+    return [t for t in targets if t.get("action_type", "both") in ["imitate", "both"]]
+
+@app.post("/api/imitation/targets")
+def api_add_imitation_target(req: AddImitationTargetRequest):
+    raw = req.input_str.strip()
+    if not raw:
+        raise HTTPException(status_code=400, detail="博主地址或用户名不能为空")
+
+    parsed = parse_target_input(raw)
+    if not parsed:
+        raise HTTPException(status_code=400, detail="未能解析出有效的 Twitter 用户名或链接")
+
+    clean_username = parsed["username"]
+    target_id = parsed["id"]
+    target_url = parsed["url"]
+    target_type = parsed["type"]
+
+    targets = []
+    if os.path.exists(config.TARGETS_FILE):
+        try:
+            with open(config.TARGETS_FILE, "r", encoding="utf-8") as f:
+                targets = json.load(f)
+        except Exception:
+            targets = []
+
+    # 检查是否已存在
+    existing = None
+    for t in targets:
+        if t.get("username", "").lower() == clean_username.lower() or t.get("id") == target_id:
+            existing = t
+            break
+
+    if existing:
+        if existing.get("action_type") == "comment":
+            existing["action_type"] = "both"
+            bot_service.log(f"博主 @{clean_username} 已在监听清单，已自动升级为【🌟 发评+仿写】双重监听！", "success")
+        else:
+            bot_service.log(f"博主 @{clean_username} 已在仿写监听清单中", "info")
+    else:
+        new_entry = {
+            "id": target_id,
+            "type": target_type,
+            "username": clean_username,
+            "name": (req.name or "").strip() or f"@{clean_username}",
+            "url": target_url,
+            "category": req.category or "优质博主",
+            "priority": "medium",
+            "action_type": "both"
+        }
+        if target_type == "tweet":
+            new_entry["tweet_id"] = parsed.get("tweet_id", "")
+            new_entry["tweet_url"] = target_url
+        targets.insert(0, new_entry)
+        bot_service.log(f"已将 @{clean_username} 添加到统一监听清单 (双重监听)", "success")
+
+    with open(config.TARGETS_FILE, "w", encoding="utf-8") as f:
+        json.dump(targets, f, ensure_ascii=False, indent=2)
+
+    imitation_targets = [t for t in targets if t.get("action_type", "both") in ["imitate", "both"]]
+    return {"status": "success", "targets": imitation_targets}
+
+@app.delete("/api/imitation/targets/{target_id:path}")
+def api_delete_imitation_target(target_id: str):
+    targets = []
+    if os.path.exists(config.TARGETS_FILE):
+        try:
+            with open(config.TARGETS_FILE, "r", encoding="utf-8") as f:
+                targets = json.load(f)
+        except Exception:
+            targets = []
+
+    clean_id = str(target_id).strip().lower().lstrip("@")
+    for t in targets:
+        t_id = str(t.get("id", "")).lower()
+        t_user = str(t.get("username", "")).lower().lstrip("@")
+        if clean_id in (t_id, t_user):
+            # 若是 both，仅移出仿写并保留其评论监听！
+            if t.get("action_type") == "both":
+                t["action_type"] = "comment"
+                bot_service.log(f"已将 @{t.get('username')} 转为【💬 仅发评】，移出仿写列表", "info")
+            else:
+                targets.remove(t)
+                bot_service.log(f"已将 @{t.get('username')} 移出监听清单", "info")
+            break
+
+    with open(config.TARGETS_FILE, "w", encoding="utf-8") as f:
+        json.dump(targets, f, ensure_ascii=False, indent=2)
+
+    imitation_targets = [t for t in targets if t.get("action_type", "both") in ["imitate", "both"]]
+    return {"status": "success", "targets": imitation_targets}
+
+@app.get("/api/imitation/tweets")
+def api_get_imitation_tweets(author: str = "", sort_by: str = "likes", keyword: str = ""):
+    return bot_service.get_imitation_tweets(author=author, sort_by=sort_by, keyword=keyword)
+
+
+@app.post("/api/imitation/tweets/fetch-all")
+def api_fetch_all_imitation_tweets():
+    targets = []
+    if os.path.exists(config.TARGETS_FILE):
+        try:
+            with open(config.TARGETS_FILE, "r", encoding="utf-8") as f:
+                targets = json.load(f)
+        except Exception:
+            targets = []
+
+    imitate_users = [
+        t.get("username", "").strip().lstrip("@")
+        for t in targets
+        if t.get("action_type", "both") in ["imitate", "both"] and t.get("username")
+    ]
+
+    if not imitate_users:
+        raise HTTPException(status_code=400, detail="当前暂无已添加的仿写博主")
+
+    def _bg_fetch_all():
+        bot_service.log(f"🎨 正在批量抓取全部 {len(imitate_users)} 位博主的最新推文素材...", "info")
+        total_fetched = 0
+        for u in imitate_users:
+            if bot_service.stop_requested:
+                break
+            try:
+                cnt = bot_service.fetch_imitation_tweets_from_user(u, max_count=5)
+                total_fetched += cnt
+                time.sleep(2)
+            except Exception as e:
+                bot_service.log(f"抓取 @{u} 异常: {e}", "warning")
+        bot_service.log(f"🎉 全部仿写博主推文抓取完毕，共录入更新 {total_fetched} 篇推文！", "success")
+
+    t = threading.Thread(target=_bg_fetch_all, daemon=True)
+    t.start()
+    return {"status": "started", "users_count": len(imitate_users), "message": f"已在后台启动全部 {len(imitate_users)} 位博主的推文批量抓取"}
+
+@app.post("/api/imitation/tweets/fetch")
+def api_fetch_imitation_tweets(req: FetchTargetTweetsRequest):
+    username = req.username.strip().lstrip("@")
+    if not username:
+        raise HTTPException(status_code=400, detail="用户名不能为空")
+
+    # 启动后台异步线程执行抓取，避免阻塞 HTTP 请求
+    def _bg_fetch():
+        bot_service.fetch_imitation_tweets_from_user(username, max_count=req.max_count or 8)
+
+    t = threading.Thread(target=_bg_fetch, daemon=True)
+    t.start()
+    return {"status": "started", "message": f"已在后台启动 @{username} 推文多媒体与数据抓取，请稍候刷新"}
+
+@app.post("/api/imitation/tweets/import")
+def api_import_imitation_tweet(req: ImportTweetRequest):
+    text = req.tweet_text.strip()
+    if not text and not req.images and not req.videos:
+        raise HTTPException(status_code=400, detail="推文内容或媒体不能完全为空")
+
+    tid = f"tweet_custom_{int(time.time()*1000)}"
+    new_item = {
+        "id": tid,
+        "author": req.author.strip().lstrip("@") or "原创作者",
+        "author_name": req.author_name.strip() or f"@{req.author}",
+        "author_avatar": req.author_avatar.strip() or "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&auto=format&fit=crop&q=80",
+        "tweet_url": req.tweet_url.strip() or f"https://x.com/i/web/status/{tid}",
+        "tweet_text": text,
+        "likes": int(req.likes or 0),
+        "replies": int(req.replies or 0),
+        "views": int(req.views or 0),
+        "retweets": int(req.retweets or 0),
+        "images": req.images or [],
+        "videos": req.videos or [],
+        "created_at": "刚刚导入",
+        "raw_time": datetime.now().isoformat(),
+        "target_username": req.author.strip().lstrip("@"),
+        "saved_at": datetime.now().strftime("%Y-%m-%d %H:%M")
+    }
+
+    added = bot_service.save_imitation_tweets([new_item])
+    bot_service.log(f"已手动导入新推文素材至仿写库 (作者: @{new_item['author']})", "success")
+    return {"status": "success", "tweet": new_item}
+
+@app.delete("/api/imitation/tweets/{tweet_id:path}")
+def api_delete_imitation_tweet(tweet_id: str):
+    success = bot_service.delete_imitation_tweet(tweet_id)
+    if success:
+        return {"status": "success"}
+    raise HTTPException(status_code=404, detail="未找到要删除的推文")
+
+@app.get("/api/imitation/drafts")
+def api_get_imitation_drafts():
+    return bot_service.get_imitation_drafts()
+
+@app.post("/api/imitation/drafts")
+def api_save_imitation_draft(req: SaveDraftRequest):
+    if not req.draft_text.strip():
+        raise HTTPException(status_code=400, detail="草稿内容不能为空")
+    draft_data = {
+        "id": req.id,
+        "source_tweet_id": req.source_tweet_id,
+        "source_author": req.source_author,
+        "source_text": req.source_text,
+        "draft_text": req.draft_text,
+        "style": req.style or "viral"
+    }
+    drafts = bot_service.save_imitation_draft(draft_data)
+    return {"status": "success", "drafts": drafts}
+
+@app.delete("/api/imitation/drafts/{draft_id:path}")
+def api_delete_imitation_draft(draft_id: str):
+    drafts = bot_service.delete_imitation_draft(draft_id)
+    return {"status": "success", "drafts": drafts}
