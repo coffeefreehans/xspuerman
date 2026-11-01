@@ -523,6 +523,26 @@ def get_history():
     items.sort(key=lambda x: x["timestamp"], reverse=True)
     return items
 
+class BatchDeleteHistoryRequest(BaseModel):
+    tweet_ids: list[str]
+
+@app.delete("/api/history/{tweet_id}")
+def delete_history_item(tweet_id: str):
+    success = bot_service.delete_history_item(tweet_id)
+    if success:
+        return {"status": "success", "message": "删除成功"}
+    raise HTTPException(status_code=404, detail="未找到该历史记录")
+
+@app.post("/api/history/batch-delete")
+def batch_delete_history(req: BatchDeleteHistoryRequest):
+    count = bot_service.delete_history_batch(req.tweet_ids)
+    return {"status": "success", "deleted_count": count}
+
+@app.delete("/api/history")
+def clear_history():
+    count = bot_service.clear_history()
+    return {"status": "success", "cleared_count": count}
+
 @app.get("/api/analytics/overview")
 def get_analytics_overview():
     return bot_service.get_analytics_overview()

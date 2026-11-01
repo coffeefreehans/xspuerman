@@ -381,6 +381,14 @@
               </span>
             </div>
             <div class="flex items-center gap-2">
+              <button v-if="selectedHistoryIds.length > 0" @click="batchDeleteHistory"
+                      class="px-2.5 py-1 text-xs rounded-lg font-medium bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30 transition flex items-center gap-1">
+                <span>🗑️</span> 批量删除 ({{ selectedHistoryIds.length }})
+              </button>
+              <button @click="clearAllHistory" :disabled="history.length === 0"
+                      class="px-2.5 py-1 text-xs rounded-lg font-medium bg-slate-800 text-slate-400 border border-slate-700 hover:bg-rose-500/20 hover:text-rose-300 hover:border-rose-500/30 transition flex items-center gap-1 disabled:opacity-40">
+                <span>🧹</span> 清空记录
+              </button>
               <button @click="triggerHealthCheck" :disabled="checkingHealth"
                       class="px-2.5 py-1 text-xs rounded-lg font-medium bg-rose-500/10 text-rose-300 border border-rose-500/30 hover:bg-rose-500/20 transition flex items-center gap-1 disabled:opacity-50">
                 <span>🛡️</span> {{ checkingHealth ? '自检中...' : '一键防坑自检' }}
@@ -398,20 +406,29 @@
             <table class="w-full text-left text-xs text-slate-300">
               <thead class="bg-[#161d2d] text-slate-400 font-semibold border-b border-[#1f293d]">
                 <tr>
-                  <th class="py-3 px-4 w-32">目标账号</th>
+                  <th class="py-3 px-3 w-10 text-center">
+                    <input type="checkbox" :checked="isAllHistorySelected" @change="toggleSelectAllHistory"
+                           class="rounded bg-[#111622] border-slate-700 text-sky-500 focus:ring-0 cursor-pointer">
+                  </th>
+                  <th class="py-3 px-4 w-28">目标账号</th>
                   <th class="py-3 px-4 w-4/12">推文原内容</th>
                   <th class="py-3 px-4">AI 实际评论</th>
-                  <th class="py-3 px-3 w-16 text-center">获赞</th>
-                  <th class="py-3 px-3 w-16 text-center">回复</th>
-                  <th class="py-3 px-3 w-24 text-center">展示状态</th>
-                  <th class="py-3 px-4 w-36 text-right">发送时间</th>
+                  <th class="py-3 px-3 w-14 text-center">获赞</th>
+                  <th class="py-3 px-3 w-14 text-center">回复</th>
+                  <th class="py-3 px-3 w-20 text-center">展示状态</th>
+                  <th class="py-3 px-4 w-32 text-right">发送时间</th>
+                  <th class="py-3 px-3 w-16 text-center">操作</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-[#1f293d]">
                 <tr v-if="history.length === 0">
-                  <td colspan="7" class="py-8 text-center text-slate-500">暂无评论记录，启动机器人后会自动汇总在此</td>
+                  <td colspan="9" class="py-8 text-center text-slate-500">暂无评论记录，启动机器人后会自动汇总在此</td>
                 </tr>
-                <tr v-for="h in history" :key="h.tweet_id" class="hover:bg-[#151c2a] transition">
+                <tr v-for="h in history" :key="h.tweet_id" class="hover:bg-[#151c2a] transition" :class="{'bg-[#182030]/40': selectedHistoryIds.includes(h.tweet_id)}">
+                  <td class="py-3.5 px-3 text-center align-top">
+                    <input type="checkbox" :value="h.tweet_id" v-model="selectedHistoryIds"
+                           class="rounded bg-[#111622] border-slate-700 text-sky-500 focus:ring-0 cursor-pointer">
+                  </td>
                   <td class="py-3.5 px-4 font-mono font-medium text-sky-400 align-top">
                     <a v-if="h.tweet_url" :href="h.tweet_url" target="_blank" class="hover:underline flex items-center gap-1">
                       @{{ h.author }} <span class="text-[10px] text-slate-500">🔗</span>
@@ -435,6 +452,11 @@
                     </span>
                   </td>
                   <td class="py-3.5 px-4 text-right text-slate-400 font-mono text-[11px] whitespace-nowrap align-top">{{ formatTime(h.timestamp) }}</td>
+                  <td class="py-3.5 px-3 text-center align-top whitespace-nowrap">
+                    <button @click="deleteHistoryItem(h)" title="删除本条记录" class="text-rose-400 hover:text-rose-300 font-medium px-2 py-0.5 rounded hover:bg-rose-500/10 transition">
+                      删除
+                    </button>
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -1048,7 +1070,7 @@
   </div>
 
   <script>
-    const { createApp, ref, watch, onMounted, nextTick } = Vue;
+    const { createApp, ref, computed, watch, onMounted, nextTick } = Vue;
 
     createApp({
       setup() {
@@ -1089,6 +1111,72 @@
         const logContainer = ref(null);
         const targets = ref([]);
         const history = ref([]);
+        const selectedHistoryIds = ref([]);
+        const isAllHistorySelected = computed(() => {
+          return history.value.length > 0 && selectedHistoryIds.value.length === history.value.length;
+        });
+
+        const toggleSelectAllHistory = () => {
+          if (isAllHistorySelected.value) {
+            selectedHistoryIds.value = [];
+          } else {
+            selectedHistoryIds.value = history.value.map(h => h.tweet_id);
+          }
+        };
+
+        const deleteHistoryItem = async (item) => {
+          if (!confirm(`确定要从历史记录中删除该评论记录吗？\n目标：@${item.author}\n评论："${item.reply_text}"`)) return;
+          try {
+            const res = await fetch(`/api/history/${item.tweet_id}`, { method: 'DELETE' });
+            if (res.ok) {
+              history.value = history.value.filter(h => h.tweet_id !== item.tweet_id);
+              selectedHistoryIds.value = selectedHistoryIds.value.filter(id => id !== item.tweet_id);
+              fetchAnalytics();
+            } else {
+              alert('删除失败，请稍后重试');
+            }
+          } catch (e) {
+            console.error('删除评论记录失败:', e);
+          }
+        };
+
+        const batchDeleteHistory = async () => {
+          if (!selectedHistoryIds.value.length) return;
+          if (!confirm(`确定要批量删除选中的 ${selectedHistoryIds.value.length} 条评论记录吗？`)) return;
+          try {
+            const res = await fetch('/api/history/batch-delete', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ tweet_ids: selectedHistoryIds.value })
+            });
+            if (res.ok) {
+              const set = new Set(selectedHistoryIds.value);
+              history.value = history.value.filter(h => !set.has(h.tweet_id));
+              selectedHistoryIds.value = [];
+              fetchAnalytics();
+            } else {
+              alert('批量删除失败，请稍后重试');
+            }
+          } catch (e) {
+            console.error('批量删除失败:', e);
+          }
+        };
+
+        const clearAllHistory = async () => {
+          if (!confirm(`⚠️ 危险操作：确定要清空全部 ${history.value.length} 条评论历史记录吗？\n清空后不可恢复！`)) return;
+          try {
+            const res = await fetch('/api/history', { method: 'DELETE' });
+            if (res.ok) {
+              history.value = [];
+              selectedHistoryIds.value = [];
+              fetchAnalytics();
+            } else {
+              alert('清空记录失败，请稍后重试');
+            }
+          } catch (e) {
+            console.error('清空记录失败:', e);
+          }
+        };
 
         const newTarget = ref({ username: '', name: '', category: '泛流量' });
         const testInput = ref('刚刚看到最新数据，人工智能已经替程序员完成了 50% 的初级代码！');
@@ -1699,7 +1787,13 @@
           saveSettings,
           clearLogs,
           fetchHistory,
-          formatTime
+          formatTime,
+          selectedHistoryIds,
+          isAllHistorySelected,
+          toggleSelectAllHistory,
+          deleteHistoryItem,
+          batchDeleteHistory,
+          clearAllHistory
         };
       }
     }).mount('#app');

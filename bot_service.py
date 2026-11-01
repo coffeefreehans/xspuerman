@@ -129,6 +129,52 @@ class BotService:
         history = self.get_history()
         return tweet_id in history.get("replied_ids", {})
 
+    def delete_history_item(self, tweet_id: str) -> bool:
+        """从已回复历史中删除指定的推文记录"""
+        history = self.get_history()
+        replied_ids = history.get("replied_ids", {})
+        if tweet_id in replied_ids:
+            del replied_ids[tweet_id]
+            if tweet_id in history.get("second_replied_ids", []):
+                history["second_replied_ids"] = [i for i in history["second_replied_ids"] if i != tweet_id]
+            if tweet_id in history.get("second_reply_counts", {}):
+                del history["second_reply_counts"][tweet_id]
+            self.save_history(history)
+            self.log(f"已成功删除推文评论记录: {tweet_id}", "info")
+            return True
+        return False
+
+    def delete_history_batch(self, tweet_ids: list[str]) -> int:
+        """批量删除历史评论记录"""
+        history = self.get_history()
+        replied_ids = history.get("replied_ids", {})
+        count = 0
+        id_set = set(tweet_ids)
+        for tid in list(replied_ids.keys()):
+            if tid in id_set:
+                del replied_ids[tid]
+                count += 1
+                if tid in history.get("second_reply_counts", {}):
+                    del history["second_reply_counts"][tid]
+        if count > 0:
+            if history.get("second_replied_ids"):
+                history["second_replied_ids"] = [i for i in history["second_replied_ids"] if i not in id_set]
+            self.save_history(history)
+            self.log(f"已成功批量删除 {count} 条推文评论记录", "info")
+        return count
+
+    def clear_history(self) -> int:
+        """清空所有历史评论记录"""
+        history = self.get_history()
+        replied_ids = history.get("replied_ids", {})
+        count = len(replied_ids)
+        history["replied_ids"] = {}
+        history["second_replied_ids"] = []
+        history["second_reply_counts"] = {}
+        self.save_history(history)
+        self.log(f"已清空全部历史评论记录 (共 {count} 条)", "info")
+        return count
+
     def get_blocked_keywords(self) -> list:
         if os.path.exists(config.BLOCKED_KEYWORDS_FILE):
             try:
