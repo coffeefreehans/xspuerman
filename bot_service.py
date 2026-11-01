@@ -599,13 +599,38 @@ class BotService:
         self.log("正在检查【自己的主页时间线 (Home Timeline)】推文...", "info")
 
         try:
-            page.goto(url, timeout=30000)
-            page.wait_for_load_state("domcontentloaded")
+            # 1. 如果已在 /home，通过点击主页导航图标触发实时刷新最新推文，避免停留在陈旧的静态缓存 DOM
+            try:
+                if "/home" in page.url:
+                    home_nav = page.locator("a[data-testid='AppTabBar_Home_Link']").first
+                    if home_nav.count() > 0:
+                        home_nav.click()
+                        time.sleep(2)
+                    else:
+                        page.reload(timeout=30000)
+                else:
+                    page.goto(url, timeout=30000)
+                page.wait_for_load_state("domcontentloaded")
+            except Exception:
+                try:
+                    page.goto(url, timeout=30000)
+                except Exception:
+                    pass
 
             try:
                 page.wait_for_selector("article", timeout=10000)
             except Exception:
                 time.sleep(2)
+
+            # 2. 检查是否有 Twitter 顶部的“显示新推文”浮动按钮，若有立即点击加载最新实时推文
+            try:
+                pill = page.locator("button[data-testid='pill-new-tweets'], div[role='button']:has-text('Show'), div[role='button']:has-text('推文')").first
+                if pill.count() > 0 and pill.is_visible():
+                    pill.click()
+                    self.log("⚡ 检测到 Twitter 顶部有新推文提醒，已点击加载最新实时推文！", "info")
+                    time.sleep(2)
+            except Exception:
+                pass
 
             if "login" in page.url or "onboarding" in page.url or "i/flow" in page.url:
                 self.log("⚠️ 检测到尚未登录 Twitter！请在控制台点击【🔑 登录 Twitter】粘贴 auth_token 或 Cookie 免弹窗登录", "warning")
@@ -615,6 +640,11 @@ class BotService:
 
             if self.stop_requested:
                 return 0
+
+            # 本轮扫描推文防重集合与指标统计，防止在滚屏时重复扫描同一条推文并刷屏日志
+            seen_in_round = set()
+            skipped_due_to_age = 0
+            max_age = getattr(config, "MAX_TWEET_AGE_MINUTES", 20)
 
             # 滚动检查寻找一条非建政的正常推文（最多翻滚 6 屏）
             for scroll_round in range(6):
@@ -644,6 +674,11 @@ class BotService:
 
                     parts = href.split("/status/")
                     tweet_id = parts[1].split("?")[0].split("/")[0]
+
+                    # 本轮去重：避免多轮滚屏时重复评估同一篇推文而刷屏日志
+                    if tweet_id in seen_in_round:
+                        continue
+                    seen_in_round.add(tweet_id)
 
                     if self.is_replied(tweet_id):
                         continue
@@ -677,8 +712,8 @@ class BotService:
                     # 抢新鲜推文机制（时效过滤）
                     age_min = self.get_tweet_age_minutes(tweet)
                     if getattr(config, "ENABLE_FRESH_FILTER", False):
-                        max_age = getattr(config, "MAX_TWEET_AGE_MINUTES", 20)
                         if age_min is not None and age_min > max_age:
+                            skipped_due_to_age += 1
                             self.log(f"时间线推文发布已超 {round(age_min, 1)} 分钟（超过抢沙发时限 {max_age} 分钟），已自动跳过: @{author}", "info")
                             continue
 
@@ -733,6 +768,10 @@ class BotService:
                     time.sleep(2)
                 except Exception:
                     pass
+
+            # 若本轮未发评，且有多条推文因抢沙发时限被跳过，给出智能优化建议
+            if skipped_due_to_age > 0:
+                self.log(f"💡 诊断提示：本轮时间线上有 {skipped_due_to_age} 条推文发布时间超过 {max_age} 分钟（Twitter 首页常展示数小时前的旧推荐）。若想提升发评频率，建议在设置中适度放宽抢沙发时限（如 30~60 分钟），或在【🎯 监控账号管理】中添加大 V 使用定向抢首发模式。", "info")
 
         except Exception as e:
             self.log(f"扫描主页时间线异常: {e}", "error")
@@ -914,7 +953,9 @@ class BotService:
             today_count = daily_second_replies.get(today, 0)
 
             if today_count >= daily_limit:
-                self.log(f"⏸️ 今日二阶跟帖已达到上限 ({today_count}/{daily_limit}次)，跳过本次巡检", "info")
+                if not getattr(self, "_logged_second_reply_limit_today", False):
+                    self.log(f"⏸️ 今日二阶跟帖已达到设定的每日上限 ({today_count}/{daily_limit}次)，今日不再重复巡检通知", "info")
+                    self._logged_second_reply_limit_today = True
                 return
 
             self.log("🔔 [二阶跟帖] 巡检通知中心，检查是否有网友或博主新回复...", "info")
