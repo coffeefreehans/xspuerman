@@ -321,6 +321,159 @@
         </div>
       </div>
 
+      <!-- Tab: AI 改写 (Twitter 爆款推文重构) -->
+      <div v-show="activeTab === 'rewrite'" class="space-y-5">
+        <!-- 顶部操作卡片 -->
+        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-4">
+          <div class="border-b border-[#1f293d] pb-3 flex flex-wrap justify-between items-center gap-3">
+            <div>
+              <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                <span>✍️</span> Twitter 爆款推文 AI 智能改写工作台
+                <span class="px-2 py-0.5 rounded-full text-[10px] bg-purple-500/20 text-purple-300 border border-purple-500/30">
+                  多视角生成 · 算法推流加权
+                </span>
+              </h3>
+              <p class="text-xs text-slate-400 mt-0.5">
+                将同行高赞推文、热点新闻或随手素材，一键重构成符合 Twitter 算法推荐的“强 Hook + 呼吸感排版 + 互动金句”爆款原创推文。
+              </p>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="text-xs text-slate-400">快速填入示例素材：</span>
+              <button @click="fillRewriteSample('tech')" class="px-2.5 py-1 text-xs rounded-lg bg-[#182030] hover:bg-[#202b40] text-sky-400 border border-[#2a3752] transition">
+                🚀 科技重磅
+              </button>
+              <button @click="fillRewriteSample('biz')" class="px-2.5 py-1 text-xs rounded-lg bg-[#182030] hover:bg-[#202b40] text-amber-400 border border-[#2a3752] transition">
+                💡 商业洞察
+              </button>
+              <button @click="fillRewriteSample('fun')" class="px-2.5 py-1 text-xs rounded-lg bg-[#182030] hover:bg-[#202b40] text-emerald-400 border border-[#2a3752] transition">
+                🤣 现实吐槽
+              </button>
+              <button v-if="rewriteInput" @click="rewriteInput = ''; rewriteResults = []" class="px-2.5 py-1 text-xs rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 transition">
+                清空
+              </button>
+            </div>
+          </div>
+
+          <!-- 原素材输入框 -->
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between">
+              <label class="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+                <span>📄</span> 待改写的推文素材 / 原始新闻 / 行业文章内容：
+              </label>
+              <span class="text-[11px] text-slate-500 font-mono">{{ rewriteInput.length }} 字</span>
+            </div>
+            <textarea v-model="rewriteInput" rows="4"
+                      placeholder="请在此粘贴您想改写的原推文、热点科技新闻、商业观点或随手记笔记...&#10;示例：今天宣布最新脑机接口进入人体临床试验，未来瘫痪患者有望恢复行走能力！"
+                      class="w-full bg-[#182030] border border-[#2a3752] rounded-xl p-3.5 text-xs text-white focus:outline-none focus:border-purple-500 placeholder-slate-500 leading-relaxed"></textarea>
+          </div>
+
+          <!-- 定制选项与参数 -->
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-3.5 p-3.5 bg-[#182030]/60 rounded-xl border border-[#232d42]">
+            <div>
+              <label class="text-xs text-slate-300 block mb-1.5 font-medium">🎯 改写风格与切入策略</label>
+              <select v-model="rewriteStyle"
+                      class="w-full bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500">
+                <option value="all">🔥 综合多版本推荐 (爆款 + 毒舌 + 深度 各一版)</option>
+                <option value="viral">🔥 爆款吸睛体 (极强Hook悬念 + 算法推流)</option>
+                <option value="humor">🤣 毒舌神评体 (幽默辛辣 + 互联网嘴替)</option>
+                <option value="insight">🧠 深度硬核体 (商业逻辑剖析 + 结构化干货)</option>
+                <option value="curiosity">⚡ 悬念冲突体 (制造巨大认知落差 + 冲突揭秘)</option>
+                <option value="thread">🧵 Twitter 串推体 (分段递进剖析)</option>
+              </select>
+            </div>
+
+            <div>
+              <label class="text-xs text-slate-300 block mb-1.5 font-medium">✨ 爆款元素开关</label>
+              <div class="flex flex-wrap items-center gap-3 pt-1">
+                <label class="flex items-center space-x-1.5 text-xs text-slate-300 cursor-pointer">
+                  <input type="checkbox" v-model="rewriteOptions.include_tags" class="rounded bg-[#111622] border-slate-700 text-purple-500 focus:ring-0">
+                  <span>#Tag话题</span>
+                </label>
+                <label class="flex items-center space-x-1.5 text-xs text-slate-300 cursor-pointer">
+                  <input type="checkbox" v-model="rewriteOptions.include_emojis" class="rounded bg-[#111622] border-slate-700 text-purple-500 focus:ring-0">
+                  <span>视觉 Emoji</span>
+                </label>
+                <label class="flex items-center space-x-1.5 text-xs text-slate-300 cursor-pointer">
+                  <input type="checkbox" v-model="rewriteOptions.include_cta" class="rounded bg-[#111622] border-slate-700 text-purple-500 focus:ring-0">
+                  <span>末尾互动 (CTA)</span>
+                </label>
+              </div>
+            </div>
+
+            <div>
+              <label class="text-xs text-slate-300 block mb-1.5 font-medium">💡 补充定制指令 (可选)</label>
+              <input v-model="rewriteCustom" placeholder="例如：语气尖锐一点、面向职场打工人、突出普通人机会"
+                     class="w-full bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500 placeholder-slate-500">
+            </div>
+          </div>
+
+          <!-- 立即生成按钮 -->
+          <div class="flex items-center gap-3 pt-1">
+            <button @click="runRewrite" :disabled="rewriting || !rewriteInput.trim()"
+                    class="px-6 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 disabled:opacity-50 text-white font-bold text-xs rounded-xl shadow-lg transition flex items-center gap-2">
+              <span v-if="rewriting">⚡ 正在调用大模型生成多视角爆款推文...</span>
+              <span v-else>🚀 立即智能改写为爆款推文</span>
+            </button>
+            <span v-if="rewriteError" class="text-xs text-rose-400 font-medium">⚠️ {{ rewriteError }}</span>
+          </div>
+        </div>
+
+        <!-- 改写结果展示区域 -->
+        <div v-if="rewriteResults && rewriteResults.length > 0" class="space-y-4">
+          <div class="flex items-center justify-between">
+            <h4 class="text-xs font-bold text-white flex items-center gap-2">
+              <span>🎉</span> 改写生成结果（共 {{ rewriteResults.length }} 个版本供选择）：
+            </h4>
+            <span class="text-[11px] text-slate-400">已匹配 Twitter 算法高权重完读与评论互动机制</span>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div v-for="(ver, idx) in rewriteResults" :key="ver.id || idx"
+                 class="bg-[#111622] border border-[#2a3752] hover:border-purple-500/50 rounded-2xl p-4 flex flex-col justify-between transition group shadow-md">
+              
+              <div class="space-y-3">
+                <!-- 头部标签 -->
+                <div class="flex items-center justify-between border-b border-[#1f293d] pb-2.5">
+                  <span class="text-xs font-bold text-white flex items-center gap-1.5">
+                    {{ ver.style_name }}
+                  </span>
+                  <span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#182030] text-purple-300 border border-purple-500/30">
+                    {{ ver.char_count || ver.content.length }} 字
+                  </span>
+                </div>
+
+                <!-- Hook 说明 -->
+                <div v-if="ver.hook" class="p-2 bg-purple-950/20 rounded-lg border border-purple-500/20 text-[11px] text-purple-300 leading-snug">
+                  <b>🎯 核心抓手：</b>{{ ver.hook }}
+                </div>
+
+                <!-- 推文正文 (支持换行与排版) -->
+                <div class="bg-[#161d2d] rounded-xl p-3 text-xs text-slate-200 leading-relaxed font-sans whitespace-pre-wrap select-text border border-[#232d42]">
+{{ ver.content }}
+                </div>
+              </div>
+
+              <!-- 底部操作按钮 -->
+              <div class="pt-3 border-t border-[#1f293d] flex items-center justify-between gap-2 mt-3">
+                <button @click="copyRewriteText(ver.content, idx)"
+                        class="flex-1 py-1.5 px-3 text-xs rounded-lg font-medium transition flex items-center justify-center gap-1 border"
+                        :class="copiedIndex === idx ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30' : 'bg-[#182030] text-slate-300 hover:text-white hover:bg-[#202b40] border-[#2a3752]'">
+                  <span>{{ copiedIndex === idx ? '✓' : '📋' }}</span>
+                  <span>{{ copiedIndex === idx ? '已复制！' : '复制文案' }}</span>
+                </button>
+
+                <button @click="openTwitterIntent(ver.content)"
+                        class="flex-1 py-1.5 px-3 text-xs rounded-lg font-medium bg-sky-500/10 hover:bg-sky-500/20 text-sky-400 border border-sky-500/30 transition flex items-center justify-center gap-1"
+                        title="在推特中调出发推编辑框，内容已自动填好">
+                  <span>🐦</span>
+                  <span>一键发推</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- Tab 4: 评论历史与效果复盘 -->
       <div v-show="activeTab === 'history'" class="space-y-5">
         
@@ -1079,6 +1232,7 @@
           { id: 'console', name: '实时控制台', icon: '💻' },
           { id: 'targets', name: '监控账号管理', icon: '🎯' },
           { id: 'sandbox', name: 'AI 评论', icon: '💬' },
+          { id: 'rewrite', name: 'AI 改写', icon: '✍️' },
           { id: 'history', name: '评论历史', icon: '📜' },
           { id: 'settings', name: '参数设置', icon: '⚙️' }
         ];
@@ -1179,6 +1333,87 @@
         };
 
         const newTarget = ref({ username: '', name: '', category: '泛流量' });
+        // AI 爆款推文改写状态
+        const rewriteInput = ref('');
+        const rewriteStyle = ref('all');
+        const rewriteOptions = ref({
+          include_tags: true,
+          include_emojis: true,
+          include_cta: true
+        });
+        const rewriteCustom = ref('');
+        const rewriting = ref(false);
+        const rewriteResults = ref([]);
+        const rewriteError = ref('');
+        const copiedIndex = ref(-1);
+
+        const fillRewriteSample = (type) => {
+          if (type === 'tech') {
+            rewriteInput.value = '今天早间，微软官方正式宣布已将 Copilot 全面整合进 Windows 11 底层内核，彻底取代了原本的传统任务栏搜索与小组件系统，首批面向全球用户灰度推送。';
+          } else if (type === 'biz') {
+            rewriteInput.value = '根据彭博社披露的最新财报，英伟达最新一代芯片的单颗利润率已经突破 85%，但硅谷大多数初创 AI 软件公司的毛利率却在从 70% 骤降至不足 20%，算力巨头正在吸干整个应用层的利润。';
+          } else if (type === 'fun') {
+            rewriteInput.value = '周一早晨 8 点半的地铁早高峰，所有人面无表情地挤在车厢里刷手机，突然看到一条热搜说人工智能将在三年内让人类每周只工作三天。车厢里甚至没有人笑一下，因为大家都知道，哪怕只工作三天，也轮不到自己准时下班。';
+          }
+          rewriteError.value = '';
+        };
+
+        const runRewrite = async () => {
+          if (!rewriteInput.value.trim()) return;
+          rewriting.value = true;
+          rewriteError.value = '';
+          try {
+            const res = await fetch('/api/ai/rewrite', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                text: rewriteInput.value.trim(),
+                style: rewriteStyle.value,
+                include_tags: rewriteOptions.value.include_tags,
+                include_emojis: rewriteOptions.value.include_emojis,
+                include_cta: rewriteOptions.value.include_cta,
+                custom_instruction: rewriteCustom.value.trim()
+              })
+            });
+            const data = await res.json();
+            if (res.ok && data.success) {
+              rewriteResults.value = data.versions || [];
+            } else {
+              rewriteError.value = data.detail || data.error || '改写失败，请检查模型连接';
+            }
+          } catch (e) {
+            rewriteError.value = `请求异常: ${e.message}`;
+          } finally {
+            rewriting.value = false;
+          }
+        };
+
+        const copyRewriteText = (text, index) => {
+          if (!text) return;
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text);
+          } else {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            document.body.removeChild(ta);
+          }
+          copiedIndex.value = index;
+          setTimeout(() => {
+            if (copiedIndex.value === index) {
+              copiedIndex.value = -1;
+            }
+          }, 2000);
+        };
+
+        const openTwitterIntent = (text) => {
+          if (!text) return;
+          const url = 'https://twitter.com/intent/tweet?text=' + encodeURIComponent(text);
+          window.open(url, '_blank');
+        };
+
         const testInput = ref('刚刚看到最新数据，人工智能已经替程序员完成了 50% 的初级代码！');
         const testResult = ref(null);
         const testing = ref(false);
@@ -1793,7 +2028,19 @@
           toggleSelectAllHistory,
           deleteHistoryItem,
           batchDeleteHistory,
-          clearAllHistory
+          clearAllHistory,
+          rewriteInput,
+          rewriteStyle,
+          rewriteOptions,
+          rewriteCustom,
+          rewriting,
+          rewriteResults,
+          rewriteError,
+          copiedIndex,
+          fillRewriteSample,
+          runRewrite,
+          copyRewriteText,
+          openTwitterIntent
         };
       }
     }).mount('#app');

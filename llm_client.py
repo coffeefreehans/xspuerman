@@ -375,6 +375,212 @@ def generate_reply(tweet_text: str, max_chars: int = None) -> str:
         print(f"[LLM异常] {_last_error}")
         return ""
 
+def rewrite_tweet(
+    original_text: str,
+    style: str = "all",
+    include_tags: bool = True,
+    include_emojis: bool = True,
+    include_cta: bool = True,
+    custom_instruction: str = ""
+) -> dict:
+    """
+    智能推特爆款改写引擎：
+    将输入的原材料（热点新闻、同行爆款推文、行业动态或随手记），
+    重构为符合 Twitter (X) 顶级推流算法的原创推文，支持多视角版本、强Hook、呼吸感排版与互动诱饵。
+    """
+    import json
+    has_custom_key = config.LLM_API_KEY and config.LLM_API_KEY != "your_api_key_here" and not config.LLM_API_KEY.startswith("sk-xxxx")
+    if not has_custom_key:
+        return {"success": False, "error": "未配置有效的 API Key，请在【参数设置】中配置 LLM API"}
+
+    style_desc_map = {
+        "all": "请综合输出 3 种完全不同视角的改写方案：版本1【🔥 爆款吸睛体】、版本2【🤣 毒舌神评体】、版本3【🧠 深度硬核体】",
+        "viral": "主打【🔥 爆款吸睛体】：极强的信息差或悬念第一句(Hook)，反常识痛点，呼吸感排版，结尾抛出站队争议，激发海量转评",
+        "humor": "主打【🤣 毒舌神评体】：幽默辛辣讽刺，互联网真实嘴替，反转现实梗，自嘲幽默，高网感高互动",
+        "insight": "主打【🧠 深度硬核体】：剥离表象直击本质，商业/技术逻辑深度拆解，提炼 3 点结构化干货金句，适合高赞收藏与转发",
+        "curiosity": "主打【⚡ 悬念冲突体】：制造强烈认知落差，揭秘不为人知的内幕或细节，挑动读者好奇心",
+        "thread": "主打【🧵 Twitter 串推/长推体】：Hook总起 + 分点深度递进 (1/ 2/ 3/) + 升华总结与互动"
+    }
+    style_guide = style_desc_map.get(style, style_desc_map["all"])
+
+    elements = []
+    if include_emojis:
+        elements.append("合理使用 2-3 个 Emoji 作为视觉锚点与分段标尺")
+    else:
+        elements.append("尽量克制少用或不用 Emoji，保持素雅文字感")
+    if include_tags:
+        elements.append("在推文末尾或合适位置附带 1-3 个推特高热度 Tag 标签（如 #科技 #AI趋势）")
+    if include_cta:
+        elements.append("推文结尾必须带有强互动诱饵（反问句、抛出站队争议点或征集读者经历看法）")
+    if custom_instruction:
+        elements.append(f"用户额外指令约束：{custom_instruction}")
+
+    elements_text = "\n".join([f"- {e}" for e in elements])
+
+    system_prompt = f"""你是一位拥有百万级粉丝的推特 (Twitter/X) 顶级中文爆款操盘手。
+你的任务是将用户提供的原始素材（热点新闻、行业动态、观点或原推文），按照推特平台的顶级算法推流机制，改写为高完读率、高点赞、强互动的爆款原创推文。
+
+【推特爆款的核心算法底层密码】：
+1. 黄金第一句（The Hook）：第一句话必须制造强烈的好奇心、悬念、认知颠覆或情绪反差（例如："刚刚发生了一件极其魔幻的事："、"所有人都在吹xx，但没人意识到真正的雷在这里："、"普通人还没反应过来，这个行业已经被直接重写了"）。绝不能用平铺直叙的传统新闻播报！
+2. 呼吸感排版（Readability）：段落短小，必须用空行隔开；要点用 1、2、3 清晰递进；段落间留足视觉呼吸感。
+3. 认知增量与锐利金句（Takeaway）：提炼犀利独特的个人观点或行业洞察，杜绝无聊正确的废话。
+4. 结尾互动诱饵（CTA）：结尾抛出一个有争议、有站队空间的反问句或互动诱饵，激发读者在评论区激烈争论。
+
+【改写风格定位】：
+{style_guide}
+
+【格式与元素要求】：
+{elements_text}
+
+请根据原始素材，生成 3 个不同视角或侧重点的完整推文改写版本。
+请严格输出为符合以下 JSON 格式的内容（不要在 JSON 前后输出任何 markdown 代码块外部的闲聊）：
+{{
+  "versions": [
+    {{
+      "id": 1,
+      "style_name": "🔥 爆款流量吸睛版",
+      "hook": "说明本版本第一句的核心吸睛抓手与切入点",
+      "content": "改写后的完整推特正文（排版换行、emoji与末尾互动）",
+      "tags": ["#话题1", "#话题2"],
+      "char_count": 120
+    }},
+    {{
+      "id": 2,
+      "style_name": "🤣 毒舌神评嘴替版",
+      "hook": "说明本版本核心讽刺/幽默反差点",
+      "content": "改写后的完整推特正文（排版换行、emoji与末尾互动）",
+      "tags": ["#话题1", "#话题2"],
+      "char_count": 110
+    }},
+    {{
+      "id": 3,
+      "style_name": "🧠 深度商业干货版",
+      "hook": "说明本版本核心行业洞察与商业逻辑",
+      "content": "改写后的完整推特正文（排版换行、emoji与末尾互动）",
+      "tags": ["#话题1", "#话题2"],
+      "char_count": 135
+    }}
+  ]
+}}"""
+
+    user_prompt = f"请将以下原始素材改写为推特爆款推文：\n\n{original_text}"
+
+    try:
+        raw_output = ""
+        model_name = config.LLM_MODEL if config.LLM_MODEL else "deepseek-chat"
+
+        if config.LLM_PROVIDER == "gemini":
+            m_path = model_name if model_name.startswith("models/") else f"models/{model_name}"
+            url = f"https://generativelanguage.googleapis.com/v1beta/{m_path}:generateContent?key={config.LLM_API_KEY}"
+            headers = {"Content-Type": "application/json"}
+            payload = {
+                "contents": [
+                    {"role": "user", "parts": [{"text": f"{system_prompt}\n\n{user_prompt}"}]}
+                ]
+            }
+            resp = requests.post(url, headers=headers, json=payload, timeout=40)
+            if resp.status_code == 200:
+                data = resp.json()
+                raw_output = data["candidates"][0]["content"]["parts"][0]["text"]
+            else:
+                return {"success": False, "error": f"Gemini 接口响应异常 (HTTP {resp.status_code}): {resp.text[:200]}"}
+        else:
+            url = f"{config.LLM_BASE_URL.rstrip('/')}/chat/completions"
+            headers = {
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {config.LLM_API_KEY}"
+            }
+            payload = {
+                "model": model_name,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt}
+                ],
+                "temperature": 0.75
+            }
+            resp = requests.post(url, headers=headers, json=payload, timeout=45)
+            if resp.status_code == 200:
+                data = resp.json()
+                choice = data["choices"][0]
+                msg = choice.get("message", {})
+                raw_output = msg.get("content") or msg.get("reasoning_content") or ""
+            else:
+                return {"success": False, "error": f"模型接口响应异常 (HTTP {resp.status_code}): {resp.text[:200]}"}
+
+        raw_output = re.sub(r"<think>[\s\S]*?</think>", "", raw_output, flags=re.DOTALL).strip()
+
+        json_str = ""
+        m = re.search(r'\{[\s\S]*"versions"[\s\S]*\}', raw_output)
+        if m:
+            json_str = m.group(0)
+        else:
+            m_alt = re.search(r'\{[\s\S]*\}', raw_output)
+            if m_alt:
+                json_str = m_alt.group(0)
+
+        versions = []
+        if json_str:
+            try:
+                parsed = json.loads(json_str)
+                versions = parsed.get("versions", [])
+            except Exception:
+                pass
+
+        if not versions and raw_output:
+            blocks = re.split(r'(?:版本\s*[123一二三]|###|\n---\n)', raw_output)
+            vid = 1
+            for b in blocks:
+                b_clean = b.strip()
+                if len(b_clean) > 20:
+                    lines = b_clean.split("\n")
+                    first_line = lines[0].strip()
+                    body = "\n".join(lines[1:]).strip() if len(lines) > 1 else b_clean
+                    style_title = first_line if len(first_line) < 30 else f"版本 {vid}"
+                    versions.append({
+                        "id": vid,
+                        "style_name": style_title,
+                        "hook": "深度重构推文",
+                        "content": body or b_clean,
+                        "tags": ["#热点", "#推特"],
+                        "char_count": len(body or b_clean)
+                    })
+                    vid += 1
+
+        clean_versions = []
+        for idx, v in enumerate(versions):
+            content = v.get("content", "").strip()
+            tags = v.get("tags", [])
+            if isinstance(tags, str):
+                tags = [t.strip() for t in tags.split() if t.strip()]
+            tag_str = " ".join([t if t.startswith("#") else f"#{t}" for t in tags]) if tags else ""
+            if tag_str and tag_str not in content:
+                content = f"{content}\n\n{tag_str}"
+
+            clean_versions.append({
+                "id": v.get("id", idx + 1),
+                "style_name": v.get("style_name", f"版本 {idx + 1}"),
+                "hook": v.get("hook", "高完读率排版与黄金钩子"),
+                "content": content,
+                "tags": tags,
+                "char_count": len(content)
+            })
+
+        if not clean_versions:
+            return {"success": False, "error": "模型未返回可识别的改写推文，请稍后重试"}
+
+        return {
+            "success": True,
+            "versions": clean_versions,
+            "model": model_name
+        }
+
+    except requests.exceptions.Timeout:
+        return {"success": False, "error": "改写请求超时（模型响应超过 45 秒），请检查网络或模型服务状态"}
+    except requests.exceptions.ConnectionError:
+        return {"success": False, "error": f"无法连接到模型服务: {config.LLM_BASE_URL}"}
+    except Exception as e:
+        return {"success": False, "error": f"改写异常: {str(e)}"}
+
 if __name__ == "__main__":
     tests = [
         "OpenAI releases GPT-5 with full autonomous coding capabilities!",

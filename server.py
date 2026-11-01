@@ -572,6 +572,31 @@ def test_generate(req: TestGenerateRequest):
         "blocked_keyword": hit_kw
     }
 
+class TweetRewriteRequest(BaseModel):
+    text: str
+    style: str = "all"
+    include_tags: bool = True
+    include_emojis: bool = True
+    include_cta: bool = True
+    custom_instruction: str = ""
+
+@app.post("/api/ai/rewrite")
+def api_rewrite_tweet(req: TweetRewriteRequest):
+    raw = req.text.strip()
+    if not raw:
+        raise HTTPException(status_code=400, detail="改写素材不能为空")
+    result = llm_client.rewrite_tweet(
+        original_text=raw,
+        style=req.style,
+        include_tags=req.include_tags,
+        include_emojis=req.include_emojis,
+        include_cta=req.include_cta,
+        custom_instruction=req.custom_instruction
+    )
+    if not result.get("success"):
+        raise HTTPException(status_code=500, detail=result.get("error", "AI改写失败，请检查模型配置"))
+    return result
+
 @app.get("/api/config")
 def get_config():
     # 隐藏 API Key 部分字符
