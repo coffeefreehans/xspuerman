@@ -55,6 +55,7 @@ class BotService:
         self._active_page = None
         self._last_auto_health_check = 0
         self.recent_hot_posts = []
+        self._consecutive_home_empty_rounds = 0
 
     def log(self, message: str, level: str = "info"):
         now_str = datetime.now().strftime("%H:%M:%S")
@@ -613,18 +614,26 @@ class BotService:
                     self.log(f"🎯 人群画像拦截：{persona_reason}，已自动跳过: @{author}", "info")
                     continue
 
-                # 抢新鲜推文机制（时效过滤）
+                # 1. 监听热帖机制（爆款热度提取与门槛检查）
+                metrics = self.extract_tweet_metrics(tweet)
+                is_hot, hot_detail = self.check_hot_post_threshold(metrics)
+
+                # 2. 抢新鲜推文机制（时效过滤与热帖智能协调）
                 age_min = self.get_tweet_age_minutes(tweet)
                 if getattr(config, "ENABLE_FRESH_FILTER", False):
                     max_age = getattr(config, "MAX_TWEET_AGE_MINUTES", 20)
-                    if age_min is not None and age_min > max_age:
-                        self.log(f"推文发布已超 {round(age_min, 1)} 分钟（超过抢沙发时限 {max_age} 分钟），已自动跳过: @{author}", "info")
+                    is_hot_mode = getattr(config, "ENABLE_HOT_POST_FILTER", False)
+                    # 爆款推文自动放宽时限至 4 小时 (240分钟)，防止高流量推文与 30 分钟限时死锁冲突
+                    effective_max_age = max(max_age * 4, 240) if (is_hot_mode and is_hot) else max_age
+                    if age_min is not None and age_min > effective_max_age:
+                        if is_hot:
+                            self.log(f"爆款推文发布已超 {round(age_min, 1)} 分钟（超过热帖放宽时限 {effective_max_age} 分钟），已自动跳过: @{author}", "info")
+                        else:
+                            self.log(f"推文发布已超 {round(age_min, 1)} 分钟（超过抢沙发时限 {max_age} 分钟），已自动跳过: @{author}", "info")
                         continue
 
-                # 监听热帖机制（爆款热度过滤）
-                metrics = self.extract_tweet_metrics(tweet)
-                is_hot, hot_detail = self.check_hot_post_threshold(metrics)
-                if not is_hot:
+                # 3. 如果开启了热帖过滤且推文未达标则跳过
+                if getattr(config, "ENABLE_HOT_POST_FILTER", False) and not is_hot:
                     self.log(f"📉 推文未达到热帖门槛 ({hot_detail})，已自动跳过换下一个热帖: @{author}", "info")
                     continue
 
@@ -681,15 +690,19 @@ class BotService:
         self.log("正在检查【自己的主页时间线 (Home Timeline)】推文...", "info")
 
         try:
-            # 1. 如果已在 /home，通过点击主页导航图标触发实时刷新最新推文，避免停留在陈旧的静态缓存 DOM
+            # 1. 深度刷新机制：如果连续轮询未获得新推文，强制硬刷新并智能探索关注流
             try:
                 if "/home" in page.url:
-                    home_nav = page.locator("a[data-testid='AppTabBar_Home_Link']").first
-                    if home_nav.count() > 0:
-                        home_nav.click()
-                        time.sleep(2)
-                    else:
+                    if getattr(self, "_consecutive_home_empty_rounds", 0) >= 1:
+                        self.log("🔄 连续未发现合适推文，正在强制刷新页面以拉取最新动态...", "info")
                         page.reload(timeout=30000)
+                    else:
+                        home_nav = page.locator("a[data-testid='AppTabBar_Home_Link']").first
+                        if home_nav.count() > 0:
+                            home_nav.click()
+                            time.sleep(2)
+                        else:
+                            page.reload(timeout=30000)
                 else:
                     page.goto(url, timeout=30000)
                 page.wait_for_load_state("domcontentloaded")
@@ -698,6 +711,20 @@ class BotService:
                     page.goto(url, timeout=30000)
                 except Exception:
                     pass
+
+            # 尝试根据连续轮询情况在【为你推荐】与【正在关注】标签间做有效轮换
+            try:
+                if getattr(self, "_consecutive_home_empty_rounds", 0) >= 2:
+                    tabs = page.locator("div[role='tablist'] a[role='tab'], div[role='tablist'] div[role='tab']").all()
+                    for t in tabs:
+                        t_text = t.inner_text()
+                        if "Following" in t_text or "关注" in t_text:
+                            t.click()
+                            self.log("⚡ 自动切换至【正在关注 (Following)】时间线，探索纯正最新关注流...", "info")
+                            time.sleep(2)
+                            break
+            except Exception:
+                pass
 
             try:
                 page.wait_for_selector("article", timeout=10000)
@@ -729,7 +756,7 @@ class BotService:
             max_age = getattr(config, "MAX_TWEET_AGE_MINUTES", 20)
 
             # 滚动检查寻找一条非建政的正常推文（最多翻滚 6 屏）
-            for scroll_round in range(6):
+            for scroll_round in range(10):
                 if self.stop_requested:
                     return 0
 
@@ -797,18 +824,26 @@ class BotService:
                             self.log(f"⚪ 博主 @{author} 为非认证普通账号，已自动跳过（开启了仅评大 V 模式）", "info")
                             continue
 
-                    # 抢新鲜推文机制（时效过滤）
-                    age_min = self.get_tweet_age_minutes(tweet)
-                    if getattr(config, "ENABLE_FRESH_FILTER", False):
-                        if age_min is not None and age_min > max_age:
-                            skipped_due_to_age += 1
-                            self.log(f"时间线推文发布已超 {round(age_min, 1)} 分钟（超过抢沙发时限 {max_age} 分钟），已自动跳过: @{author}", "info")
-                            continue
-
-                    # 监听热帖机制（爆款热度过滤）
+                    # 1. 监听热帖机制（提前提取互动指标，协同避免时效死锁）
                     metrics = self.extract_tweet_metrics(tweet)
                     is_hot, hot_detail = self.check_hot_post_threshold(metrics)
-                    if not is_hot:
+
+                    # 2. 抢新鲜推文机制（时效过滤与热帖智能协调）
+                    age_min = self.get_tweet_age_minutes(tweet)
+                    if getattr(config, "ENABLE_FRESH_FILTER", False):
+                        is_hot_mode = getattr(config, "ENABLE_HOT_POST_FILTER", False)
+                        # 智能解耦：已起量的优质爆款推文自动放宽至 4 小时 (240分钟) 黄金爆发期，绝不死板卡在 30 分钟导致全被跳过！
+                        effective_max_age = max(max_age * 4, 240) if (is_hot_mode and is_hot) else max_age
+                        if age_min is not None and age_min > effective_max_age:
+                            skipped_due_to_age += 1
+                            if is_hot:
+                                self.log(f"爆款推文发布已超 {round(age_min, 1)} 分钟（超过热帖放宽时限 {effective_max_age} 分钟），已自动跳过: @{author}", "info")
+                            else:
+                                self.log(f"时间线推文发布已超 {round(age_min, 1)} 分钟（超过抢沙发时限 {max_age} 分钟），已自动跳过: @{author}", "info")
+                            continue
+
+                    # 3. 如果开启了热帖过滤且推文未达标则跳过
+                    if getattr(config, "ENABLE_HOT_POST_FILTER", False) and not is_hot:
                         self.log(f"📉 时间线推文未达到热帖门槛 ({hot_detail})，已自动跳过换下一个热帖: @{author}", "info")
                         continue
 
@@ -850,11 +885,12 @@ class BotService:
                                 break
                             time.sleep(1)
 
+                        self._consecutive_home_empty_rounds = 0
                         return 1
 
                 # 模拟轻度滚屏加载更多新鲜时间线
                 try:
-                    page.mouse.wheel(0, 800)
+                    page.mouse.wheel(0, 1100)
                     time.sleep(2)
                 except Exception:
                     pass
@@ -866,6 +902,7 @@ class BotService:
         except Exception as e:
             self.log(f"扫描主页时间线异常: {e}", "error")
 
+        self._consecutive_home_empty_rounds += 1
         return 0
 
     def check_reply_visibility_on_tweet(self, page, tweet_url: str, reply_text: str) -> dict:
