@@ -371,59 +371,6 @@
           </div>
         </div>
 
-        <!-- 🔥 实时爆款热帖监听流 -->
-        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-4 space-y-3">
-          <div class="flex flex-wrap items-center justify-between border-b border-[#1f293d] pb-3 gap-2">
-            <div class="flex items-center gap-2">
-              <h4 class="text-xs font-bold text-white flex items-center gap-1.5">
-                <span class="text-amber-400">🔥</span> 实时爆款热帖监听流
-              </h4>
-              <span class="text-[11px] px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/20 font-mono">
-                监听门槛: 赞 ≥ {{ settings.min_hot_likes }} | 评 ≥ {{ settings.min_hot_replies }} | 阅 ≥ {{ settings.min_hot_views }}
-              </span>
-            </div>
-            <div class="flex items-center gap-2">
-              <span class="text-[11px] text-slate-400">
-                已捕获 {{ (analyticsData.hot_posts || []).length }} 条热帖
-              </span>
-              <button @click="fetchAnalytics" class="text-xs text-amber-400 hover:text-amber-300 transition flex items-center gap-1">
-                <span>🔄</span> 刷新热帖
-              </button>
-            </div>
-          </div>
-
-          <div v-if="!analyticsData.hot_posts || analyticsData.hot_posts.length === 0" class="py-6 text-center text-xs text-slate-500">
-            暂未捕获热帖。启动机器人后，将自动实时扫描大 V 或时间线中达到点赞/评论门槛的爆款热帖并在此列出。
-          </div>
-          <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div v-for="item in analyticsData.hot_posts" :key="item.tweet_id"
-                 class="p-3 bg-[#161d2d] rounded-xl border border-[#232d42] hover:border-amber-500/40 transition flex flex-col justify-between gap-2">
-              <div class="flex items-center justify-between text-xs">
-                <div class="flex items-center gap-1.5">
-                  <span class="text-sky-400 font-mono font-bold">@{{ item.author }}</span>
-                  <span class="text-[10px] text-slate-500 font-mono">{{ item.time }}</span>
-                </div>
-                <div class="flex items-center gap-1.5">
-                  <span class="text-[10px] px-2 py-0.5 rounded-full font-medium"
-                        :class="item.status === '已发神评' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'">
-                    {{ item.status }}
-                  </span>
-                  <a v-if="item.tweet_url" :href="item.tweet_url" target="_blank" class="text-slate-400 hover:text-white" title="打开推文">🔗</a>
-                </div>
-              </div>
-              <p class="text-xs text-slate-300 line-clamp-2 leading-relaxed">
-                {{ item.tweet_text }}
-              </p>
-              <div class="flex items-center gap-3 text-[11px] font-mono text-slate-400 pt-1 border-t border-[#1f293d]/50">
-                <span class="text-amber-400 font-medium">👍 {{ item.likes }} 赞</span>
-                <span class="text-sky-400 font-medium">💬 {{ item.replies }} 评</span>
-                <span class="text-purple-400 font-medium">👁️ {{ item.views }} 阅</span>
-                <span v-if="item.retweets > 0" class="text-emerald-400 font-medium">🔁 {{ item.retweets }} 转</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
         <!-- 详细评论历史表单 -->
         <div class="bg-[#111622] border border-[#1f293d] rounded-2xl overflow-hidden">
           <div class="p-4 border-b border-[#1f293d] flex flex-wrap justify-between items-center gap-3">
@@ -674,12 +621,54 @@
           <div v-show="activeSettingCategory === 'filter'" class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-4">
             <div class="border-b border-[#1f293d] pb-3">
               <h3 class="text-sm font-bold text-white flex items-center gap-2">
-                <span>🔥</span> 爆款热帖与大 V 过滤机制 (Viral & Verified)
+                <span>🔥</span> 爆款热帖与赛道人群画像过滤 (Viral & Persona)
               </h3>
-              <p class="text-xs text-slate-400 mt-0.5">过滤 0 赞 0 评路人冷门推文，抢占黄金前排沙发位，定向打头部大 V 爆款流量</p>
+              <p class="text-xs text-slate-400 mt-0.5">匹配您的账号调性，杜绝异国日文与女性化妆品，精准锁定中文高价值大 V 爆款流量</p>
             </div>
 
             <div class="space-y-4">
+              <!-- 🎯 目标语言过滤与赛道人群画像 -->
+              <div class="space-y-3 p-3.5 bg-[#182030]/60 rounded-xl border border-[#232d42]">
+                <div class="flex items-center justify-between">
+                  <div>
+                    <h4 class="text-xs text-white font-semibold flex items-center gap-1.5">
+                      <span>🎯</span> 目标语言过滤与赛道人群画像 (Persona & Language)
+                    </h4>
+                    <p class="text-[11px] text-slate-400 mt-0.5 ml-5">
+                      严格匹配您的账号语言与赛道画像，杜绝在异国推文（日文/韩文）以及不相干的女性化妆品/卸妆护肤广告下发评。
+                    </p>
+                  </div>
+                </div>
+
+                <div class="ml-5 grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-[#1f293d]/60">
+                  <div>
+                    <label class="text-xs text-slate-300 block mb-1">推文语言过滤</label>
+                    <select v-model="settings.target_language"
+                            class="w-full bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
+                      <option value="zh">🇨🇳 仅中文推文 (自动严格过滤日文、外语异国推文)</option>
+                      <option value="all">🌐 不限语言 (接收所有推文)</option>
+                    </select>
+                    <span class="text-[10px] text-slate-500 mt-1 block">自动检测日文假名与中文字符，非目标语言直接跳过</span>
+                  </div>
+
+                  <div>
+                    <label class="text-xs text-slate-300 block mb-1">不相关垂直赛道拦截</label>
+                    <label class="flex items-center space-x-2.5 p-2 bg-[#111622] rounded-lg border border-[#2a3752] cursor-pointer">
+                      <input type="checkbox" v-model="settings.filter_cosmetics" class="rounded bg-[#182030] border-slate-700 text-sky-500 focus:ring-0">
+                      <span class="text-xs text-slate-200">坚决屏蔽女性化妆品 / 卸妆 / 护肤美妆赛道</span>
+                    </label>
+                    <span class="text-[10px] text-slate-500 mt-1 block">命中抗衰老、化妆品、卸妆、护肤等词汇自动跳过</span>
+                  </div>
+
+                  <div class="col-span-full">
+                    <label class="text-xs text-slate-300 block mb-1">我的账号人群画像与赛道定位 (AI 上下文约束)</label>
+                    <textarea v-model="settings.account_persona" rows="2"
+                              placeholder="例如：中文泛互联网综合账号，聚焦科技数码、互联网商业、社会现实梗、生活趣闻、硬核幽默神评。严禁参与女性美妆护肤、化妆品推销及异国外语内容。"
+                              class="w-full bg-[#111622] border border-[#2a3752] rounded-lg p-2.5 text-xs text-white focus:outline-none focus:border-sky-500"></textarea>
+                    <span class="text-[10px] text-slate-500 mt-1 block">设定后，AI 将严格按照此画像筛选推文并生成神评，遇到违和话题直接拒评跳过</span>
+                  </div>
+                </div>
+              </div>
               <!-- 👑 仅回复认证大 V (蓝标/金标博主) -->
               <div class="flex items-start justify-between p-3.5 bg-[#182030]/60 rounded-xl border border-[#232d42]">
                 <div class="space-y-1">
@@ -1181,6 +1170,9 @@
           min_hot_replies: 5,
           min_hot_views: 1000,
           only_verified_users: false,
+          target_language: 'zh',
+          filter_cosmetics: true,
+          account_persona: '中文泛互联网综合账号，聚焦科技数码、互联网商业、社会现实梗、生活趣闻、硬核幽默神评。严禁参与女性美妆护肤、化妆品推销及异国外语内容。',
           enable_second_reply: true,
           max_second_replies_per_tweet: 1,
           daily_second_reply_limit: 20,

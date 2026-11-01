@@ -88,6 +88,9 @@ class ConfigUpdateRequest(BaseModel):
     max_second_replies_per_tweet: int = 1
     daily_second_reply_limit: int = 20
     enable_health_check: bool = True
+    target_language: str = "zh"
+    filter_cosmetics: bool = True
+    account_persona: str = "中文泛互联网综合账号，聚焦科技数码、互联网商业、社会现实梗、生活趣闻、硬核幽默神评。严禁参与女性美妆护肤、化妆品推销及异国外语内容。" 
 
 def parse_twitter_cookies(text: str) -> dict:
     text = text.strip()
@@ -582,7 +585,10 @@ def get_config():
         "enable_second_reply": getattr(config, "ENABLE_SECOND_REPLY", True),
         "max_second_replies_per_tweet": getattr(config, "MAX_SECOND_REPLIES_PER_TWEET", 1),
         "daily_second_reply_limit": getattr(config, "DAILY_SECOND_REPLY_LIMIT", 20),
-        "enable_health_check": getattr(config, "ENABLE_HEALTH_CHECK", True)
+        "enable_health_check": getattr(config, "ENABLE_HEALTH_CHECK", True),
+        "target_language": getattr(config, "TARGET_LANGUAGE", "zh"),
+        "filter_cosmetics": getattr(config, "FILTER_COSMETICS", True),
+        "account_persona": getattr(config, "ACCOUNT_PERSONA", "中文泛互联网综合账号，聚焦科技数码、互联网商业、社会现实梗、生活趣闻、硬核幽默神评。严禁参与女性美妆护肤、化妆品推销及异国外语内容。")
     }
 
 @app.post("/api/config")
@@ -619,6 +625,9 @@ ENABLE_SECOND_REPLY={str(req.enable_second_reply).lower()}
 MAX_SECOND_REPLIES_PER_TWEET={req.max_second_replies_per_tweet}
 DAILY_SECOND_REPLY_LIMIT={req.daily_second_reply_limit}
 ENABLE_HEALTH_CHECK={str(req.enable_health_check).lower()}
+TARGET_LANGUAGE={req.target_language}
+FILTER_COSMETICS={str(req.filter_cosmetics).lower()}
+ACCOUNT_PERSONA={req.account_persona}
 USE_CDP={str(req.use_cdp).lower()}
 CDP_URL={req.cdp_url}
 TWITTER_AUTH_TOKEN={getattr(config, "TWITTER_AUTH_TOKEN", "")}
@@ -651,6 +660,9 @@ CLOSE_TO_TRAY={str(req.close_to_tray).lower()}
     config.MAX_SECOND_REPLIES_PER_TWEET = req.max_second_replies_per_tweet
     config.DAILY_SECOND_REPLY_LIMIT = req.daily_second_reply_limit
     config.ENABLE_HEALTH_CHECK = req.enable_health_check
+    config.TARGET_LANGUAGE = req.target_language
+    config.FILTER_COSMETICS = req.filter_cosmetics
+    config.ACCOUNT_PERSONA = req.account_persona
     config.USE_CDP = req.use_cdp
     config.CDP_URL = req.cdp_url
     config.HEADLESS = req.headless

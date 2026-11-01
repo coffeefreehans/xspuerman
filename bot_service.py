@@ -148,6 +148,36 @@ class BotService:
                 return str(kw).strip()
         return None
 
+    def check_persona_and_niche(self, tweet_text: str, author: str = "") -> tuple[bool, str]:
+        """
+        账号人群画像与赛道严格过滤：
+        1. 语言检查：默认仅中文，过滤日文/韩文等外语异国推文；
+        2. 赛道过滤：严禁在女性美妆护肤、化妆品、卸妆、医美带货等非目标赛道发评。
+        """
+        # A. 语言检查（针对用户被推异国外文推文的痛点）
+        target_lang = getattr(config, "TARGET_LANGUAGE", "zh")  # "zh" | "all"
+        if target_lang == "zh":
+            has_chinese = bool(re.search(r'[一-龥]', tweet_text))
+            japanese_chars = len(re.findall(r'[぀-ゟ゠-ヿ]', tweet_text))
+            if japanese_chars >= 2:
+                return False, f"推文包含日文内容({japanese_chars}假名)，不符合【中文人群画像】"
+            if not has_chinese:
+                return False, "推文无中文字符（纯外文），不符合【中文人群画像】"
+
+        # B. 女性美妆/护肤品/化妆品赛道过滤（针对用户痛点）
+        filter_cosmetics = getattr(config, "FILTER_COSMETICS", True)
+        if filter_cosmetics:
+            cosmetic_keywords = [
+                "化妆品", "护肤", "卸妆", "美妆", "口红", "唇膏", "眼影", "粉底", "遮瑕", "面膜",
+                "抗衰老", "美白", "去角质", "洗面奶", "腮红", "睫毛膏", "防晒霜", "眼霜", "水乳",
+                "抗老", "肤质", "彩妆", "香水", "美甲", "玻尿酸", "医美", "スキンケア", "コスメ", "メイク"
+            ]
+            for kw in cosmetic_keywords:
+                if kw.lower() in tweet_text.lower():
+                    return False, f"命中不相关垂直赛道【女性美妆/护肤品: {kw}】，不符合账号画像"
+
+        return True, ""
+
     def is_political_or_sensitive(self, *texts) -> str | None:
         """
         专门识别时政、键政、政治辩论、敏感人物与体制话题，彻底避免去建政推文下发评
@@ -531,6 +561,12 @@ class BotService:
                     self.log(f"推文涉及建政/敏感词【{blocked_kw}】，已自动跳过: @{author}", "warning")
                     continue
 
+                # 账号人群画像与赛道过滤（严格过滤外语及女性美妆）
+                matched_persona, persona_reason = self.check_persona_and_niche(tweet_text, author)
+                if not matched_persona:
+                    self.log(f"🎯 人群画像拦截：{persona_reason}，已自动跳过: @{author}", "info")
+                    continue
+
                 # 抢新鲜推文机制（时效过滤）
                 age_min = self.get_tweet_age_minutes(tweet)
                 if getattr(config, "ENABLE_FRESH_FILTER", False):
@@ -702,6 +738,12 @@ class BotService:
                         self.log(f"主页推文涉及建政/敏感词【{blocked_kw}】，已自动跳过: @{author}", "warning")
                         continue
 
+                    # 账号人群画像与赛道过滤（严格过滤异国外文及女性美妆护肤推文）
+                    matched_persona, persona_reason = self.check_persona_and_niche(tweet_text, author)
+                    if not matched_persona:
+                        self.log(f"🎯 人群画像拦截：{persona_reason}，已自动跳过: @{author}", "info")
+                        continue
+
                     # 大 V 认证过滤 (仅回复拥有蓝标/金标官方认证的大 V 账号)
                     if getattr(config, "ONLY_VERIFIED_USERS", False):
                         is_verified = tweet.locator("svg[data-testid='icon-verified']").count() > 0
@@ -736,6 +778,8 @@ class BotService:
                         err_msg = llm_client.get_last_error()
                         if "建政" in err_msg or "政治" in err_msg:
                             self.log(f"🚫 AI 话题识别：推文涉及建政/时政话题，放弃发评并直接换下一个推文: @{author}", "info")
+                        elif "画像" in err_msg or "SKIP_NICHE" in err_msg:
+                            self.log(f"🎯 AI 审查：推文话题（女性美妆/外语广告）不符合账号人群画像，放弃发评换下一个: @{author}", "info")
                         elif err_msg:
                             self.log(f"AI 未能生成短评（{err_msg}），严格遵循不兜底原则，已自动换下一个: @{author}", "info")
                         else:

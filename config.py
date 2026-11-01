@@ -135,6 +135,15 @@ MIN_HOT_REPLIES = int(os.getenv("MIN_HOT_REPLIES", "5"))
 MIN_HOT_VIEWS = int(os.getenv("MIN_HOT_VIEWS", "1000"))
 ONLY_VERIFIED_USERS = os.getenv("ONLY_VERIFIED_USERS", "false").lower() == "true"
 
+# 人群画像与赛道过滤设置
+TARGET_LANGUAGE = os.getenv("TARGET_LANGUAGE", "zh")  # zh (仅中文), all (不限)
+FILTER_COSMETICS = os.getenv("FILTER_COSMETICS", "true").lower() == "true"
+ACCOUNT_PERSONA = os.getenv(
+    "ACCOUNT_PERSONA",
+    "中文泛互联网综合账号，聚焦科技数码、互联网商业、社会现实梗、生活趣闻、硬核幽默神评。严禁参与女性美妆护肤、化妆品推销及异国外语内容。"
+)
+
+
 # 运营自检设置
 ENABLE_SECOND_REPLY = os.getenv("ENABLE_SECOND_REPLY", "true").lower() == "true"
 MAX_SECOND_REPLIES_PER_TWEET = int(os.getenv("MAX_SECOND_REPLIES_PER_TWEET", "1"))
