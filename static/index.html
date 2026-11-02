@@ -415,7 +415,7 @@
 
           <button type="button" @click="activeTab = 'settings'; activeSettingCategory = 'strategy'"
                   class="bg-[#182030] hover:bg-[#202b40] text-amber-300 border border-amber-500/30 text-xs px-3.5 py-2 rounded-lg transition flex items-center gap-1.5 shadow-sm">
-            <span>⚙️ 前往【参数设置 -> 发评模式与活人人设】修改全天挂机默认风格</span>
+            <span>⚙️ 前往【参数设置 -> 评论人设和模式】修改全天挂机默认风格</span>
             <span>👉</span>
           </button>
         </div>
@@ -1111,16 +1111,16 @@
             </div>
           </div>
 
-          <!-- 2. ⚡ 发评模式与活人人设面板 (Limits, Strategy & Human Persona) -->
+          <!-- 2. 🎭 评论人设和模式面板 (Persona, Strategy & Limits) -->
           <div v-show="activeSettingCategory === 'strategy'" class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-6">
             <div class="border-b border-[#1f293d] pb-3">
               <h3 class="text-sm font-bold text-white flex items-center gap-2">
-                <span>⚡</span> 发评模式与活人人设 (Strategy, Limits & Human Vibe)
+                <span>🎭</span> 评论人设和模式 (Persona, Strategy & Limits)
                 <span class="px-2 py-0.5 rounded-full text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                  运行策略 · 真人人设 · 防风控限额
+                  真人人设 · 运行策略 · 防风控限额
                 </span>
               </h3>
-              <p class="text-xs text-slate-400 mt-0.5">设定发评触发模式、每日任务配额、真人冲浪说话风格与情绪调性，彻底告别机械假人感</p>
+              <p class="text-xs text-slate-400 mt-0.5">设定真人冲浪说话风格与情绪调性、发评触发场景、每日任务配额与防风控休眠</p>
             </div>
 
             <!-- 子模块 1: 🎭 活人人设与推特神评风格 (去 AI 化 · 真实情绪) -->
@@ -2148,7 +2148,7 @@
         const activeSettingCategory = ref('ai');
         const settingCategories = [
           { id: 'ai', name: 'AI 模型接口', icon: '🤖', badge: 'LLM API' },
-          { id: 'strategy', name: '发评模式与活人人设', icon: '⚡', badge: '模式/人设' },
+          { id: 'strategy', name: '评论人设和模式', icon: '🎭', badge: '人设/模式' },
           { id: 'filter', name: '热帖与大V过滤', icon: '🔥', badge: '过滤' },
           { id: 'growth', name: '二阶跟帖与防坑', icon: '🚀', badge: '加权' },
           { id: 'rest', name: '拟人休眠作息', icon: '💤', badge: '时段' },
