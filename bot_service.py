@@ -1830,7 +1830,7 @@ class BotService:
         return filtered
 
     def save_imitation_tweets(self, new_tweets: list) -> int:
-        """保存新抓取或导入的推文入库 (根据 tweet_id 去重)"""
+        """保存新抓取或导入的推文入库 (自动清除占位假数据并去重)"""
         tweets_file = getattr(config, "IMITATION_TWEETS_FILE", "imitation_tweets.json")
         current = []
         if os.path.exists(tweets_file):
@@ -1839,6 +1839,10 @@ class BotService:
                     current = json.load(f)
             except Exception:
                 current = []
+
+        # 如果已有真实推文录入，彻底移除初始占位假数据 (demo 演示数据)
+        if new_tweets:
+            current = [t for t in current if not str(t.get("id", "")).startswith("tweet_demo_")]
 
         existing_ids = {t.get("id") or t.get("tweet_url") for t in current}
         added_count = 0
@@ -1879,28 +1883,27 @@ class BotService:
             return False
 
     def fetch_imitation_tweets_from_user(self, username: str, max_count: int = 8) -> int:
-        """在后台浏览器中打开该博主页面，抓取其最新推文及其图文、视频与互动数据"""
+        """在浏览器中打开该博主主页，真实抓取其最新推文及其图文、视频与互动数据并持久化落盘"""
         clean_user = username.strip().lstrip("@")
         if not clean_user:
             return 0
         
         target_url = f"https://x.com/{clean_user}"
-        self.log(f"🎨 正在从 Twitter 抓取 @{clean_user} 的最新推文 (含多媒体与数据)...", "info")
+        self.log(f"🎨 正在从 Twitter 抓取 @{clean_user} 的最新推文素材与数据...", "info")
         scraped_tweets = []
 
-        def _action(page):
+        def _do_scrape(page):
             try:
-                page.goto(target_url, timeout=30000)
+                page.goto(target_url, timeout=35000)
                 page.wait_for_load_state("domcontentloaded")
-                try:
-                    page.wait_for_selector("article", timeout=10000)
-                except Exception:
-                    time.sleep(2)
+                time.sleep(3)
 
-                # 滚屏 2 次加载更多推文
-                for _ in range(2):
-                    page.mouse.wheel(0, 1500)
+                # 滚屏加载更多推文与媒体
+                try:
+                    page.mouse.wheel(0, 1000)
                     time.sleep(1.5)
+                except Exception:
+                    pass
 
                 articles = page.locator("article").all()
                 for art in articles[:max_count]:
@@ -1918,12 +1921,10 @@ class BotService:
                         text_el = art.locator("div[data-testid='tweetText']").first
                         tweet_text = text_el.inner_text().strip() if text_el.count() else ""
                         
-                        # 提取互动指标
+                        # 提取互动指标与媒体
                         metrics = self.extract_tweet_metrics(art)
-                        # 提取多媒体 (图片与视频)
                         media = self.extract_tweet_media(art)
-                        
-                        # 提取作者信息
+
                         author_name = ""
                         author_avatar = ""
                         user_name_el = art.locator("div[data-testid='User-Name']").first
@@ -1933,12 +1934,11 @@ class BotService:
                         if avatar_el.count():
                             author_avatar = avatar_el.get_attribute("src") or ""
 
-                        # 提取时间
                         time_el = art.locator("time").first
                         time_text = time_el.inner_text().strip() if time_el.count() else "刚刚"
                         raw_time = time_el.get_attribute("datetime") if time_el.count() else ""
 
-                        if tweet_text or media["has_media"]:
+                        if tweet_text or media.get("has_media"):
                             scraped_tweets.append({
                                 "id": f"tweet_{tweet_id}",
                                 "author": clean_user,
@@ -1960,25 +1960,78 @@ class BotService:
                     except Exception:
                         continue
             except Exception as e:
-                self.log(f"抓取 @{clean_user} 异常: {e}", "warning")
+                self.log(f"抓取 @{clean_user} 页面异常: {e}", "warning")
 
-        self._run_standalone_action(f"抓取 @{clean_user} 仿写帖子", _action)
+        # 1. 若机器人主服务正在运行且上下文存在，新建独立标签页复用认证上下文
+        if self.is_running and hasattr(self, "_active_context") and self._active_context:
+            try:
+                temp_page = self._active_context.new_page()
+                try:
+                    _do_scrape(temp_page)
+                finally:
+                    temp_page.close()
+            except Exception as e:
+                self.log(f"复用运行上下文抓取失败: {e}", "warning")
         
+        # 2. 否则独立启动 Playwright 执行同步抓取
+        if not scraped_tweets:
+            try:
+                with sync_playwright() as p:
+                    browser = None
+                    for ch in [getattr(config, "BROWSER_CHANNEL", "chrome"), "chrome", "msedge"]:
+                        try:
+                            browser = p.chromium.launch(channel=ch, headless=True)
+                            break
+                        except Exception:
+                            continue
+                    if not browser:
+                        browser = p.chromium.launch(headless=True)
+
+                    context = browser.new_context(
+                        user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+                        viewport={"width": 1280, "height": 800}
+                    )
+                    
+                    auth_token = getattr(config, "TWITTER_AUTH_TOKEN", "").strip()
+                    ct0 = getattr(config, "TWITTER_CT0", "").strip()
+                    cookies = []
+                    if auth_token:
+                        cookies.append({"name": "auth_token", "value": auth_token, "domain": ".x.com", "path": "/", "secure": True, "httpOnly": True})
+                    if ct0:
+                        cookies.append({"name": "ct0", "value": ct0, "domain": ".x.com", "path": "/", "secure": False, "httpOnly": False})
+                    if cookies:
+                        context.add_cookies(cookies)
+
+                    page = context.new_page()
+                    try:
+                        _do_scrape(page)
+                    finally:
+                        browser.close()
+            except Exception as e:
+                self.log(f"后台独立抓取 @{clean_user} 异常: {e}", "error")
+
         if scraped_tweets:
             added = self.save_imitation_tweets(scraped_tweets)
-            self.log(f"🎉 成功同步 @{clean_user} 的 {len(scraped_tweets)} 篇推文到仿写库 (新增 {added} 篇)！", "success")
+            self.log(f"🎉 成功抓取 @{clean_user} 的 {len(scraped_tweets)} 篇推文！(仿写库新增 {added} 篇)", "success")
             
-            # 更新 targets 统计
-            targets = self.get_imitation_targets()
-            for t in targets:
-                if t.get("username", "").lower() == clean_user.lower():
-                    t["tweets_count"] = len(self.get_imitation_tweets(author=clean_user))
-                    break
-            with open(config.IMITATION_TARGETS_FILE, "w", encoding="utf-8") as f:
-                json.dump(targets, f, ensure_ascii=False, indent=2)
+            # 更新 targets.json 中的统计计数值
+            try:
+                if os.path.exists(config.TARGETS_FILE):
+                    with open(config.TARGETS_FILE, "r", encoding="utf-8") as f:
+                        t_list = json.load(f)
+                    for t in t_list:
+                        if t.get("username", "").lower().lstrip("@") == clean_user.lower():
+                            t["tweets_count"] = len(self.get_imitation_tweets(author=clean_user))
+                            break
+                    with open(config.TARGETS_FILE, "w", encoding="utf-8") as f:
+                        json.dump(t_list, f, ensure_ascii=False, indent=2)
+            except Exception:
+                pass
                 
             return len(scraped_tweets)
-        return 0
+        else:
+            self.log(f"⚠️ 未能在 @{clean_user} 主页提取到推文，可能页面被限制或账号无公开推文", "warning")
+            return 0
 
     def get_imitation_drafts(self) -> list:
         """获取已保存的仿写草稿库"""

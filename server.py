@@ -26,9 +26,10 @@ from bot_service import bot_service
 
 app = FastAPI(title="Twitter AI Operator Dashboard")
 
-STATIC_DIR = os.path.join(config.BASE_DIR, "static")
+# 优先使用打包解压的最新资源 (RESOURCE_DIR = _MEIPASS)，杜绝 exe 旁边遗留的陈旧 static 目录干扰
+STATIC_DIR = os.path.join(getattr(config, "RESOURCE_DIR", config.BASE_DIR), "static")
 if not os.path.exists(STATIC_DIR):
-    STATIC_DIR = os.path.join(getattr(config, "RESOURCE_DIR", config.BASE_DIR), "static")
+    STATIC_DIR = os.path.join(config.BASE_DIR, "static")
 os.makedirs(STATIC_DIR, exist_ok=True)
 
 # 数据模型定义

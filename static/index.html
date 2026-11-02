@@ -400,11 +400,19 @@
                     class="w-full bg-[#182030] border border-[#2a3752] rounded-xl p-3 text-xs text-white focus:outline-none focus:border-sky-500"></textarea>
         </div>
 
-        <button @click="runTestGenerate" :disabled="testing"
-                class="bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs px-5 py-2.5 rounded-lg transition shadow flex items-center space-x-2">
-          <span v-if="testing">正在调用 LLM 分析...</span>
-          <span v-else>✨ 立即生成 AI 评论</span>
-        </button>
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <button @click="runTestGenerate" :disabled="testing"
+                  class="bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs px-5 py-2.5 rounded-lg transition shadow flex items-center space-x-2">
+            <span v-if="testing">正在调用 LLM 分析...</span>
+            <span v-else>✨ 立即生成 AI 评论</span>
+          </button>
+
+          <button type="button" @click="activeTab = 'settings'; activeSettingCategory = 'persona'"
+                  class="bg-[#182030] hover:bg-[#202b40] text-amber-300 border border-amber-500/30 text-xs px-3.5 py-2 rounded-lg transition flex items-center gap-1.5 shadow-sm">
+            <span>⚙️ 前往【参数设置 -> 活人人设】修改全天挂机默认风格</span>
+            <span>👉</span>
+          </button>
+        </div>
 
         <div v-if="testResult" class="bg-[#161d2d] border border-sky-500/30 rounded-xl p-4 space-y-3 mt-4">
           <div v-if="testResult.blocked_keyword" class="p-2.5 bg-rose-500/15 border border-rose-500/30 rounded-lg text-xs text-rose-300 flex items-center gap-2">
@@ -1032,6 +1040,22 @@
                 <span>🤖</span> AI 大语言模型配置 (LLM API)
               </h3>
               <p class="text-xs text-slate-400 mt-0.5">配置用于智能分析推文并生成高网感神评的大模型服务</p>
+            </div>
+
+            <!-- 🎭 活人感风格直达跳转横幅 -->
+            <div class="p-3 bg-gradient-to-r from-amber-500/15 via-rose-500/10 to-transparent border border-amber-500/30 rounded-xl flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center gap-2.5">
+                <span class="text-xl">🎭</span>
+                <div>
+                  <div class="text-xs font-bold text-amber-300">需要调整真人说话风格？彻底杜绝机器假人味</div>
+                  <div class="text-[11px] text-slate-300 mt-0.5">内置 5 大高网感活人预设：毒舌吐槽、打工共鸣、冲浪乐子、清醒洞察、随性老友</div>
+                </div>
+              </div>
+              <button type="button" @click="activeSettingCategory = 'persona'"
+                      class="bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-bold text-xs px-3.5 py-1.5 rounded-lg transition shadow flex items-center gap-1">
+                <span>前往【活人人设与神评风格】</span>
+                <span>👉</span>
+              </button>
             </div>
             
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
