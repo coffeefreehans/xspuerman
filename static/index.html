@@ -1938,18 +1938,61 @@
       </div>
     </div>
 
-    <!-- 📥 快速录入单篇推文 Modal -->
+    <!-- 📥 录入对标推文素材 Modal (支持链接一键智能抓取与手工录入) -->
     <div v-if="showImportTweetModal" class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
       <div class="bg-[#111622] border border-[#232f48] rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
         <div class="flex items-center justify-between border-b border-[#1f293d] pb-3">
           <div class="flex items-center gap-2">
             <span class="text-base">📥</span>
-            <h3 class="text-sm font-bold text-white">快速录入单篇推文素材</h3>
+            <h3 class="text-sm font-bold text-white">录入对标推文素材</h3>
           </div>
           <button @click="showImportTweetModal = false" class="text-slate-400 hover:text-white text-lg font-mono">✕</button>
         </div>
 
-        <div class="space-y-3">
+        <!-- 标签切换：链接一键抓取 vs 手工填写录入 -->
+        <div class="flex items-center gap-2 bg-[#182030] p-1 rounded-xl border border-[#2a3752] text-xs">
+          <button @click="importModalTab = 'url'"
+                  :class="importModalTab === 'url' ? 'bg-amber-500/20 text-amber-300 font-bold border border-amber-500/40 shadow-sm' : 'text-slate-400 hover:text-white'"
+                  class="flex-1 py-1.5 rounded-lg transition flex items-center justify-center gap-1.5">
+            <span>⚡</span> 链接智能抓取录入 (推荐)
+          </button>
+          <button @click="importModalTab = 'manual'"
+                  :class="importModalTab === 'manual' ? 'bg-sky-500/20 text-sky-300 font-bold border border-sky-500/40 shadow-sm' : 'text-slate-400 hover:text-white'"
+                  class="flex-1 py-1.5 rounded-lg transition flex items-center justify-center gap-1.5">
+            <span>✍️</span> 手工填写录入
+          </button>
+        </div>
+
+        <!-- 模式 1：链接一键智能抓取 -->
+        <div v-if="importModalTab === 'url'" class="space-y-4 pt-1">
+          <div>
+            <label class="text-xs text-slate-300 block mb-1.5 font-medium">Twitter 单篇推文链接 或 博主主页</label>
+            <input type="text" v-model="importUrlInput" @keyup.enter="submitImportUrl"
+                   placeholder="粘贴推文链接 (如 https://x.com/elonmusk/status/1850...) 或博主链接"
+                   class="w-full bg-[#182030] border border-[#2a3752] rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-amber-500 placeholder-slate-500">
+            <span class="text-[11px] text-slate-400 block mt-1.5 leading-relaxed">
+              💡 粘贴单篇推文链接后，系统将自动在后台打开该推文，提取其<b>完整正文、高清原图、视频以及互动数据</b>并直接加入仿写库！
+            </span>
+          </div>
+
+          <div v-if="isImportingUrl" class="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-xs text-amber-300 flex items-center gap-2 animate-pulse">
+            <span class="animate-spin text-base">⏳</span>
+            <span>正在从 Twitter 深度解析并提取推文多媒体与数据，请稍候...</span>
+          </div>
+
+          <div class="flex items-center justify-end gap-2 border-t border-[#1f293d] pt-3">
+            <button @click="showImportTweetModal = false" :disabled="isImportingUrl" class="text-xs text-slate-400 hover:text-white px-3 py-2">取消</button>
+            <button @click="submitImportUrl" :disabled="!importUrlInput.trim() || isImportingUrl"
+                    class="bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 disabled:opacity-50 text-slate-950 font-bold text-xs px-5 py-2 rounded-xl transition shadow flex items-center gap-1.5">
+              <span v-if="isImportingUrl" class="animate-spin">⏳</span>
+              <span v-else>⚡</span>
+              <span>{{ isImportingUrl ? '正在解析录入中...' : '智能抓取并录入' }}</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 模式 2：手工填写录入 -->
+        <div v-else class="space-y-3 pt-1">
           <div>
             <label class="text-[11px] text-slate-300 block mb-1">推文原文正文 *</label>
             <textarea v-model="importTweetForm.tweet_text" rows="4" placeholder="在此粘贴对标爆款推文的完整文本..."
@@ -1988,18 +2031,18 @@
           </div>
 
           <div>
-            <label class="text-[11px] text-slate-300 block mb-1">图片链接 (选填，换行隔开)</label>
+            <label class="text-[11px] text-slate-300 block mb-1">图片链接 (选填，单图或首图)</label>
             <input type="text" v-model="importTweetForm.image_url" placeholder="https://...jpg"
                    class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-1.5 text-xs text-white">
           </div>
-        </div>
 
-        <div class="flex items-center justify-end gap-2 border-t border-[#1f293d] pt-3">
-          <button @click="showImportTweetModal = false" class="text-xs text-slate-400 hover:text-white px-3 py-2">取消</button>
-          <button @click="submitImportTweet" :disabled="!importTweetForm.tweet_text.trim()"
-                  class="bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-bold text-xs px-4 py-2 rounded-xl transition shadow">
-            确认导入素材库
-          </button>
+          <div class="flex items-center justify-end gap-2 border-t border-[#1f293d] pt-3">
+            <button @click="showImportTweetModal = false" class="text-xs text-slate-400 hover:text-white px-3 py-2">取消</button>
+            <button @click="submitImportTweet" :disabled="!importTweetForm.tweet_text.trim()"
+                    class="bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-bold text-xs px-4 py-2 rounded-xl transition shadow">
+              确认手工录入
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -2335,6 +2378,40 @@
         const showMediaPreviewModal = ref(false);
         const mediaPreviewUrl = ref('');
         const showImportTweetModal = ref(false);
+        const importModalTab = ref('url');
+        const importUrlInput = ref('');
+        const isImportingUrl = ref(false);
+
+        const submitImportUrl = async () => {
+          const raw = importUrlInput.value.trim();
+          if (!raw || isImportingUrl.value) return;
+          isImportingUrl.value = true;
+          try {
+            const res = await fetch('/api/imitation/tweets/import-url', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ url: raw })
+            });
+            let data = {};
+            try {
+              data = await res.json();
+            } catch (_) {
+              data = { detail: await res.text().catch(() => '请求失败') };
+            }
+            if (res.ok) {
+              alert(data.message || '🎉 成功录入推文素材！');
+              importUrlInput.value = '';
+              showImportTweetModal.value = false;
+              await fetchImitationTweets();
+            } else {
+              alert(`⚠️ 录入失败: ${data.detail || '无法抓取该推文，请检查推文是否公开'}`);
+            }
+          } catch (e) {
+            alert(`抓取请求异常: ${e}`);
+          } finally {
+            isImportingUrl.value = false;
+          }
+        };
         const importTweetForm = ref({
           tweet_text: '',
           author: '',
@@ -3359,6 +3436,10 @@
           showMediaPreviewModal,
           mediaPreviewUrl,
           showImportTweetModal,
+          importModalTab,
+          importUrlInput,
+          isImportingUrl,
+          submitImportUrl,
           importTweetForm,
           fetchImitationTargets,
           fetchImitationTweets,

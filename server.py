@@ -339,6 +339,20 @@ def add_target(target: TargetModel):
     else:
         bot_service.log(f"已将 @{clean_username} 添加到监控清单", "success")
 
+    # 若新添加的目标包含仿写用途，立即启动异步抓取推文素材入库
+    if action_type in ["both", "imitate"]:
+        def _bg_fetch_new_target():
+            try:
+                time.sleep(1)
+                if target_type == "tweet" and tweet_id:
+                    bot_service.fetch_imitation_single_tweet(target_url)
+                else:
+                    bot_service.fetch_imitation_tweets_from_user(clean_username, max_count=6)
+            except Exception as e:
+                bot_service.log(f"自动抓取新录入目标推文异常: {e}", "warning")
+
+        threading.Thread(target=_bg_fetch_new_target, daemon=True).start()
+
     return {"status": "success", "targets": targets}
 
 
@@ -379,6 +393,23 @@ def update_target_action_type(identifier: str, req: UpdateTargetActionTypeReques
     }.get(req.action_type, req.action_type)
 
     bot_service.log(f"已将目标 @{found_target.get('username')} 监听用途调整为【{type_desc}】", "success")
+
+    # 若调整为仿写用途，自动后台补充抓取该目标推文素材入库
+    if req.action_type in ["both", "imitate"]:
+        def _bg_fetch_target():
+            try:
+                time.sleep(1)
+                t_user = found_target.get("username", "").strip().lstrip("@")
+                t_type = found_target.get("type", "user")
+                t_url = found_target.get("url", "")
+                if t_type == "tweet" and t_url:
+                    bot_service.fetch_imitation_single_tweet(t_url)
+                elif t_user:
+                    bot_service.fetch_imitation_tweets_from_user(t_user, max_count=6)
+            except Exception as e:
+                bot_service.log(f"自动抓取仿写推文素材异常: {e}", "warning")
+        threading.Thread(target=_bg_fetch_target, daemon=True).start()
+
     return {"status": "success", "targets": targets, "target": found_target}
 
 @app.delete("/api/targets/{identifier:path}")
@@ -847,6 +878,9 @@ class AddImitationTargetRequest(BaseModel):
     name: Optional[str] = ""
     category: Optional[str] = "优质博主"
 
+class ImportTweetUrlRequest(BaseModel):
+    url: str
+
 class ImportTweetRequest(BaseModel):
     tweet_text: str
     author: Optional[str] = "原创作者"
@@ -994,60 +1028,75 @@ def api_get_imitation_scrape_status():
 
 @app.post("/api/imitation/tweets/fetch-all")
 def api_fetch_all_imitation_tweets():
-    targets = []
-    if os.path.exists(config.TARGETS_FILE):
-        try:
-            with open(config.TARGETS_FILE, "r", encoding="utf-8") as f:
-                targets = json.load(f)
-        except Exception:
-            targets = []
+    try:
+        targets = []
+        if os.path.exists(config.TARGETS_FILE):
+            try:
+                with open(config.TARGETS_FILE, "r", encoding="utf-8") as f:
+                    targets = json.load(f)
+            except Exception:
+                targets = []
 
-    imitate_users = [
-        t.get("username", "").strip().lstrip("@")
-        for t in targets
-        if (t.get("action_type") or "both") in ["imitate", "both"] and t.get("username")
-    ]
-    imitate_users = list(dict.fromkeys(filter(None, imitate_users)))
+        imitate_users = []
+        for t in targets:
+            if isinstance(t, dict):
+                act = t.get("action_type") or "both"
+                u = t.get("username", "").strip().lstrip("@")
+                if act in ["imitate", "both"] and u:
+                    imitate_users.append(u)
+            elif isinstance(t, str):
+                u = t.strip().lstrip("@")
+                if u:
+                    imitate_users.append(u)
+        imitate_users = list(dict.fromkeys(filter(None, imitate_users)))
 
-    if not imitate_users:
-        raise HTTPException(status_code=400, detail="当前暂无已添加的仿写博主")
+        if not imitate_users:
+            raise HTTPException(status_code=400, detail="当前暂无已添加的仿写目标博主，请先在【监控账号管理】中添加")
 
-    _scrape_tasks["is_scraping"] = True
-    _scrape_tasks["current_user"] = "all"
-    _scrape_tasks["status"] = "scraping"
-    _scrape_tasks["message"] = f"正在批量抓取全部 {len(imitate_users)} 位博主的最新推文素材..."
-    _scrape_tasks["last_updated"] = time.time()
+        if _scrape_tasks.get("is_scraping"):
+            return {"status": "busy", "message": "推文抓取任务已在后台执行中，请稍候"}
 
-    def _bg_fetch_all():
-        total_fetched = 0
-        try:
-            bot_service.log(f"🎨 正在批量抓取全部 {len(imitate_users)} 位博主的最新推文素材...", "info")
-            for u in imitate_users:
-                if bot_service.stop_requested:
-                    break
-                _scrape_tasks["message"] = f"正在抓取 @{u} 最新推文素材..."
-                _scrape_tasks["current_user"] = u
-                try:
-                    cnt = bot_service.fetch_imitation_tweets_from_user(u, max_count=5)
-                    total_fetched += cnt
-                    time.sleep(2)
-                except Exception as e:
-                    bot_service.log(f"抓取 @{u} 异常: {e}", "warning")
-            _scrape_tasks["is_scraping"] = False
-            _scrape_tasks["count"] = total_fetched
-            _scrape_tasks["status"] = "success" if total_fetched > 0 else "empty"
-            _scrape_tasks["message"] = f"全部博主抓取完毕，共录入 {total_fetched} 篇推文素材！" if total_fetched > 0 else "抓取完成，但未能提取到新推文"
-            bot_service.log(f"🎉 全部仿写博主推文抓取完毕，共录入更新 {total_fetched} 篇推文！", "success")
-        except Exception as err:
-            _scrape_tasks["is_scraping"] = False
-            _scrape_tasks["status"] = "error"
-            _scrape_tasks["message"] = f"批量抓取异常: {err}"
-        finally:
-            _scrape_tasks["last_updated"] = time.time()
+        _scrape_tasks["is_scraping"] = True
+        _scrape_tasks["current_user"] = "all"
+        _scrape_tasks["status"] = "scraping"
+        _scrape_tasks["message"] = f"正在批量抓取全部 {len(imitate_users)} 位博主的最新推文素材..."
+        _scrape_tasks["last_updated"] = time.time()
 
-    t = threading.Thread(target=_bg_fetch_all, daemon=True)
-    t.start()
-    return {"status": "started", "users_count": len(imitate_users), "message": f"已在后台启动全部 {len(imitate_users)} 位博主的推文批量抓取"}
+        def _bg_fetch_all():
+            total_fetched = 0
+            try:
+                bot_service.log(f"🎨 正在批量抓取全部 {len(imitate_users)} 位博主的最新推文素材...", "info")
+                for u in imitate_users:
+                    if bot_service.stop_requested:
+                        break
+                    _scrape_tasks["message"] = f"正在抓取 @{u} 最新推文素材..."
+                    _scrape_tasks["current_user"] = u
+                    try:
+                        cnt = bot_service.fetch_imitation_tweets_from_user(u, max_count=5)
+                        total_fetched += cnt
+                        time.sleep(2)
+                    except Exception as e:
+                        bot_service.log(f"抓取 @{u} 异常: {e}", "warning")
+                _scrape_tasks["is_scraping"] = False
+                _scrape_tasks["count"] = total_fetched
+                _scrape_tasks["status"] = "success" if total_fetched > 0 else "empty"
+                _scrape_tasks["message"] = f"全部博主抓取完毕，共录入 {total_fetched} 篇推文素材！" if total_fetched > 0 else "抓取完成，但未能提取到新推文"
+                bot_service.log(f"🎉 全部仿写博主推文抓取完毕，共录入更新 {total_fetched} 篇推文！", "success")
+            except Exception as err:
+                _scrape_tasks["is_scraping"] = False
+                _scrape_tasks["status"] = "error"
+                _scrape_tasks["message"] = f"批量抓取异常: {err}"
+            finally:
+                _scrape_tasks["last_updated"] = time.time()
+
+        t = threading.Thread(target=_bg_fetch_all, daemon=True)
+        t.start()
+        return {"status": "started", "users_count": len(imitate_users), "message": f"已在后台启动全部 {len(imitate_users)} 位博主的推文批量抓取"}
+    except HTTPException:
+        raise
+    except Exception as e:
+        bot_service.log(f"批量抓取接口异常: {e}", "error")
+        raise HTTPException(status_code=500, detail=f"批量抓取接口异常: {str(e)}")
 
 @app.post("/api/imitation/tweets/fetch")
 def api_fetch_imitation_tweets(req: FetchTargetTweetsRequest):
@@ -1078,6 +1127,29 @@ def api_fetch_imitation_tweets(req: FetchTargetTweetsRequest):
     t = threading.Thread(target=_bg_fetch, daemon=True)
     t.start()
     return {"status": "started", "message": f"已在后台启动 @{username} 推文多媒体与数据抓取，请稍候刷新"}
+
+@app.post("/api/imitation/tweets/import-url")
+def api_import_imitation_tweet_by_url(req: ImportTweetUrlRequest):
+    url = req.url.strip()
+    if not url:
+        raise HTTPException(status_code=400, detail="推文或博主链接不能为空")
+
+    # 1. 若输入的是单篇推文链接 (含 /status/) 或推文纯数字 ID
+    if "/status/" in url or re.match(r'^\d{10,25}$', url):
+        tweet = bot_service.fetch_imitation_single_tweet(url)
+        if not tweet:
+            raise HTTPException(status_code=400, detail="未能抓取到该推文，请检查推文是否公开或网络是否正常")
+        return {"status": "success", "tweet": tweet, "message": f"成功抓取并录入 @{tweet['author']} 的推文素材！"}
+    else:
+        # 2. 用户输入的是博主主页链接或账号名 (@username)
+        parsed = parse_target_input(url)
+        username = parsed["username"] if parsed else url.replace("https://x.com/", "").replace("@", "").strip("/").split("/")[0]
+        if not username:
+            raise HTTPException(status_code=400, detail="无法识别的推文或博主链接")
+        count = bot_service.fetch_imitation_tweets_from_user(username, max_count=6)
+        if count == 0:
+            raise HTTPException(status_code=400, detail=f"未能从 @{username} 主页提取到推文素材")
+        return {"status": "success", "count": count, "message": f"成功从 @{username} 抓取并录入 {count} 篇最新推文素材！"}
 
 @app.post("/api/imitation/tweets/import")
 def api_import_imitation_tweet(req: ImportTweetRequest):

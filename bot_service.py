@@ -325,27 +325,29 @@ class BotService:
             "has_media": False
         }
         try:
-            # 1. 提取视频/动图 (优先提取视频结构)
+            # 1. 提取视频/动图 (优先提取视频结构，严格去重)
             video_loc = tweet.locator("video")
             for i in range(video_loc.count()):
                 v = video_loc.nth(i)
                 v_src = v.get_attribute("src") or ""
                 v_poster = v.get_attribute("poster") or ""
-                media["videos"].append({
-                    "src": v_src,
-                    "poster": v_poster
-                })
+                if v_src or v_poster:
+                    if not any(ex.get("src") == v_src and ex.get("poster") == v_poster for ex in media["videos"]):
+                        media["videos"].append({
+                            "src": v_src,
+                            "poster": v_poster
+                        })
 
             if not media["videos"]:
                 video_box = tweet.locator("div[data-testid='videoComponent'], div[data-testid='videoPlayer']").first
                 if video_box.count() > 0:
                     box_img = video_box.locator("img").first
                     poster_url = box_img.get_attribute("src") if box_img.count() else ""
-                    media["videos"].append({
-                        "src": "",
-                        "poster": poster_url
-                    })
-
+                    if poster_url and not any(ex.get("poster") == poster_url for ex in media["videos"]):
+                        media["videos"].append({
+                            "src": "",
+                            "poster": poster_url
+                        })
             # 2. 提取图片 (仅在没有视频时提取图片，或严格排除视频封面/缩略图，杜绝同一视频被重复当成图片展示)
             img_loc = tweet.locator("div[data-testid='tweetPhoto'] img, img[src*='media']")
             count = min(img_loc.count(), 6)
@@ -2053,6 +2055,164 @@ class BotService:
             self.log(f"⚠️ 未能在 @{clean_user} 主页提取到推文，可能页面被限制或账号无公开推文", "warning")
             return 0
 
+    def fetch_imitation_single_tweet(self, tweet_url_or_id: str) -> dict | None:
+            """从给定的 Twitter 推文链接或 ID 中精准抓取单篇推文的正文、作者头像、多媒体与互动数据并持久化存入仿写库"""
+            clean_url = tweet_url_or_id.strip()
+            if not clean_url:
+                return None
+    
+            # 兼容只输入纯数字 ID 或完整链接
+            if "/status/" not in clean_url:
+                digits = re.findall(r'\d{10,25}', clean_url)
+                if digits:
+                    clean_url = f"https://x.com/i/web/status/{digits[0]}"
+                else:
+                    return None
+    
+            try:
+                tweet_id = clean_url.split("/status/")[1].split("?")[0].split("/")[0]
+            except Exception:
+                tweet_id = f"tweet_{int(time.time()*1000)}"
+    
+            self.log(f"🎨 正在从 Twitter 精准抓取单篇推文素材 ({clean_url})...", "info")
+            scraped_item = None
+    
+            def _do_scrape_tweet(page):
+                nonlocal scraped_item
+                try:
+                    page.goto(clean_url, timeout=35000)
+                    page.wait_for_load_state("domcontentloaded")
+                    try:
+                        page.wait_for_selector("article", timeout=12000)
+                    except Exception:
+                        pass
+                    time.sleep(2)
+    
+                    articles = page.locator("article").all()
+                    target_art = None
+                    for art in articles:
+                        link = art.locator(f"a[href*='{tweet_id}']").first
+                        if link.count() > 0 or len(articles) == 1:
+                            target_art = art
+                            break
+                    if not target_art and articles:
+                        target_art = articles[0]
+    
+                    if not target_art:
+                        self.log(f"⚠️ 未在页面中定位到推文组件，可能该推文已被删除或设有访问限制", "warning")
+                        return
+    
+                    # 提取作者信息
+                    author_username = ""
+                    author_name = ""
+                    author_avatar = ""
+                    user_name_el = target_art.locator("div[data-testid='User-Name']").first
+                    if user_name_el.count():
+                        lines = [l.strip() for l in user_name_el.inner_text().split("\n") if l.strip()]
+                        if lines:
+                            author_name = lines[0]
+                        for l in lines:
+                            if l.startswith("@"):
+                                author_username = l.lstrip("@")
+                                break
+    
+                    if not author_username and "/x.com/" in clean_url:
+                        parts = clean_url.split("/x.com/")[1].split("/status/")[0].split("/")
+                        if parts:
+                            author_username = parts[0]
+    
+                    avatar_el = target_art.locator("div[data-testid*='UserAvatar'] img, div[data-testid='Tweet-User-Avatar'] img").first
+                    if avatar_el.count():
+                        author_avatar = avatar_el.get_attribute("src") or ""
+    
+                    # 提取正文
+                    text_el = target_art.locator("div[data-testid='tweetText']").first
+                    tweet_text = text_el.inner_text().strip() if text_el.count() else ""
+    
+                    # 提取互动数据与媒体
+                    metrics = self.extract_tweet_metrics(target_art)
+                    media = self.extract_tweet_media(target_art)
+    
+                    time_el = target_art.locator("time").first
+                    time_text = time_el.inner_text().strip() if time_el.count() else "刚刚"
+                    raw_time = time_el.get_attribute("datetime") if time_el.count() else datetime.now().isoformat()
+    
+                    scraped_item = {
+                        "id": f"tweet_{tweet_id}",
+                        "author": author_username or "未知作者",
+                        "author_name": author_name or (f"@{author_username}" if author_username else "推特用户"),
+                        "author_avatar": author_avatar,
+                        "tweet_url": clean_url,
+                        "tweet_text": tweet_text,
+                        "likes": metrics.get("likes", 0),
+                        "replies": metrics.get("replies", 0),
+                        "views": metrics.get("views", 0),
+                        "retweets": metrics.get("retweets", 0),
+                        "images": media.get("images", []),
+                        "videos": media.get("videos", []),
+                        "created_at": time_text,
+                        "raw_time": raw_time,
+                        "target_username": author_username or "custom",
+                        "saved_at": datetime.now().strftime("%Y-%m-%d %H:%M")
+                    }
+                except Exception as e:
+                    self.log(f"抓取单篇推文异常: {e}", "warning")
+    
+            # 1. 若机器人主服务正在运行且上下文存在，新建独立标签页复用认证上下文
+            if self.is_running and hasattr(self, "_active_context") and self._active_context:
+                try:
+                    temp_page = self._active_context.new_page()
+                    try:
+                        _do_scrape_tweet(temp_page)
+                    finally:
+                        temp_page.close()
+                except Exception as e:
+                    self.log(f"复用运行上下文抓取单篇失败: {e}", "warning")
+    
+            # 2. 否则独立启动 Playwright 执行抓取
+            if not scraped_item:
+                try:
+                    with sync_playwright() as p:
+                        browser = None
+                        launch_args = ["--disable-blink-features=AutomationControlled", "--no-sandbox"]
+                        for ch in [getattr(config, "BROWSER_CHANNEL", "chrome"), "chrome", "msedge"]:
+                            try:
+                                browser = p.chromium.launch(channel=ch, headless=True, args=launch_args)
+                                break
+                            except Exception:
+                                continue
+                        if not browser:
+                            browser = p.chromium.launch(headless=True, args=launch_args)
+    
+                        context = browser.new_context(
+                            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+                            viewport={"width": 1280, "height": 800}
+                        )
+    
+                        auth_token = getattr(config, "TWITTER_AUTH_TOKEN", "").strip()
+                        ct0 = getattr(config, "TWITTER_CT0", "").strip()
+                        cookies = []
+                        if auth_token:
+                            cookies.append({"name": "auth_token", "value": auth_token, "domain": ".x.com", "path": "/", "secure": True, "httpOnly": True})
+                        if ct0:
+                            cookies.append({"name": "ct0", "value": ct0, "domain": ".x.com", "path": "/", "secure": False, "httpOnly": False})
+                        if cookies:
+                            context.add_cookies(cookies)
+    
+                        page = context.new_page()
+                        try:
+                            _do_scrape_tweet(page)
+                        finally:
+                            browser.close()
+                except Exception as e:
+                    self.log(f"独立抓取单篇推文异常: {e}", "error")
+    
+            if scraped_item:
+                self.save_imitation_tweets([scraped_item])
+                self.log(f"🎉 成功录入推文素材！(作者: @{scraped_item['author']})", "success")
+                return scraped_item
+            return None
+    
     def get_imitation_drafts(self) -> list:
         """获取已保存的仿写草稿库"""
         drafts_file = getattr(config, "IMITATION_DRAFTS_FILE", "imitation_drafts.json")
