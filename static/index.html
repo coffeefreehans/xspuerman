@@ -442,52 +442,6 @@
 
       <!-- Tab: 仿写管理 (Imitation Management) -->
       <div v-show="activeTab === 'imitation'" class="space-y-5">
-        <!-- 顶部添加仿写博主与快速录入卡片 -->
-        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 shadow-sm space-y-4">
-          <div class="border-b border-[#1f293d] pb-3 flex flex-wrap justify-between items-center gap-3">
-            <div>
-              <h3 class="text-sm font-bold text-white flex items-center gap-2">
-                <span>🎨</span> 爆款推文仿写管理工作台
-                <span class="px-2 py-0.5 rounded-full text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                  图文视频全面支持 · 实时数据 · AI 改写重构
-                </span>
-              </h3>
-              <p class="text-xs text-slate-400 mt-1">添加行业对标大 V 或爆款推文，系统深度解析帖子文字、图片、视频与互动数据，一键调用 AI 启发式改写为原创高赞推文</p>
-            </div>
-
-            <div class="flex items-center gap-2">
-              <button @click="showImportTweetModal = true" class="bg-[#182030] hover:bg-[#202b40] text-sky-400 border border-sky-500/30 text-xs px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 shadow-sm">
-                <span>📥</span> 快速录入单篇推文
-              </button>
-              <button @click="fetchImitationTweets" class="bg-[#182030] hover:bg-[#202b40] text-slate-300 border border-[#2a3752] text-xs px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 shadow-sm">
-                <span>🔄</span> 刷新推文库
-              </button>
-            </div>
-          </div>
-
-          <!-- 添加仿写博主输入条 -->
-          <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
-            <div class="md:col-span-6">
-              <label class="text-[11px] text-slate-400 block mb-1">仿写目标用户地址 / 推文地址</label>
-              <input type="text" v-model="newImitationInput" @keyup.enter="addImitationTarget"
-                     placeholder="输入博主链接 (如 https://x.com/elonmusk) 或账号名 (@sama)"
-                     class="w-full bg-[#182030] border border-[#2a3752] rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-amber-500">
-            </div>
-            <div class="md:col-span-4">
-              <label class="text-[11px] text-slate-400 block mb-1">分类赛道标签</label>
-              <input type="text" v-model="newImitationCategory" @keyup.enter="addImitationTarget"
-                     placeholder="例如: 科技数码 / 商业增长 / 人工智能"
-                     class="w-full bg-[#182030] border border-[#2a3752] rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-amber-500">
-            </div>
-            <div class="md:col-span-2 flex items-end">
-              <button @click="addImitationTarget" :disabled="!newImitationInput.trim()"
-                      class="w-full bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 disabled:opacity-50 text-slate-950 font-bold text-xs py-2 px-3 rounded-xl transition shadow flex items-center justify-center gap-1.5">
-                <span>➕</span> 添加博主
-              </button>
-            </div>
-          </div>
-        </div>
-
         <!-- 仿写爆款信息流控制栏 (全量聚合流 · 无需下拉或横向挤占) -->
         <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-4 space-y-3">
           <!-- 实时抓取进度指示横幅 -->
@@ -500,8 +454,8 @@
           </div>
 
           <div class="flex flex-wrap items-center justify-between gap-3">
-            <!-- 左侧：全量信息流统计与一键抓取全部 -->
-            <div class="flex items-center gap-3">
+            <!-- 左侧：全量信息流统计与操作按钮组 -->
+            <div class="flex items-center gap-2.5">
               <span class="text-xs font-bold text-white flex items-center gap-1.5">
                 <span>🔥</span> 爆款推文素材库
                 <span class="text-xs text-amber-400 font-mono">({{ filteredImitationTweets.length }} 篇)</span>
@@ -512,6 +466,16 @@
                 <span v-if="scrapingStatus.is_scraping" class="animate-spin">⏳</span>
                 <span v-else>🔄</span>
                 <span>{{ scrapingStatus.is_scraping ? '正在抓取中...' : '一键抓取全部博主最新' }}</span>
+              </button>
+
+              <button @click="showImportTweetModal = true"
+                      class="bg-[#182030] hover:bg-[#202b40] text-sky-400 border border-sky-500/30 text-xs px-3 py-1.5 rounded-xl transition flex items-center gap-1.5 shadow-sm">
+                <span>📥</span> 录入推文
+              </button>
+
+              <button @click="fetchImitationTweets"
+                      class="bg-[#182030] hover:bg-[#202b40] text-slate-300 border border-[#2a3752] text-xs px-2.5 py-1.5 rounded-xl transition flex items-center gap-1 shadow-sm" title="刷新推文库">
+                <span>🔄</span>
               </button>
             </div>
 
