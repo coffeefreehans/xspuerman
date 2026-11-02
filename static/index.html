@@ -407,7 +407,7 @@
             <span v-else>✨ 立即生成 AI 评论</span>
           </button>
 
-          <button type="button" @click="activeTab = 'settings'; activeSettingCategory = 'persona'"
+          <button type="button" @click="activeTab = 'settings'; activeSettingCategory = 'ai'"
                   class="bg-[#182030] hover:bg-[#202b40] text-amber-300 border border-amber-500/30 text-xs px-3.5 py-2 rounded-lg transition flex items-center gap-1.5 shadow-sm">
             <span>⚙️ 前往【参数设置 -> 活人人设】修改全天挂机默认风格</span>
             <span>👉</span>
@@ -986,7 +986,7 @@
             <span class="flex items-center gap-1.5 text-white font-bold">
               <span>⚙️</span> 配置目录
             </span>
-            <span class="text-[10px] text-sky-400 font-mono">8 个分类</span>
+            <span class="text-[10px] text-sky-400 font-mono">7 个分类</span>
           </div>
 
           <!-- 分类导航按钮列表 -->
@@ -1042,22 +1042,7 @@
               <p class="text-xs text-slate-400 mt-0.5">配置用于智能分析推文并生成高网感神评的大模型服务</p>
             </div>
 
-            <!-- 🎭 活人感风格直达跳转横幅 -->
-            <div class="p-3 bg-gradient-to-r from-amber-500/15 via-rose-500/10 to-transparent border border-amber-500/30 rounded-xl flex flex-wrap items-center justify-between gap-3">
-              <div class="flex items-center gap-2.5">
-                <span class="text-xl">🎭</span>
-                <div>
-                  <div class="text-xs font-bold text-amber-300">需要调整真人说话风格？彻底杜绝机器假人味</div>
-                  <div class="text-[11px] text-slate-300 mt-0.5">内置 5 大高网感活人预设：毒舌吐槽、打工共鸣、冲浪乐子、清醒洞察、随性老友</div>
-                </div>
-              </div>
-              <button type="button" @click="activeSettingCategory = 'persona'"
-                      class="bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-bold text-xs px-3.5 py-1.5 rounded-lg transition shadow flex items-center gap-1">
-                <span>前往【活人人设与神评风格】</span>
-                <span>👉</span>
-              </button>
-            </div>
-            
+
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label class="text-xs text-slate-400 block mb-1">LLM 协议类型</label>
@@ -1101,19 +1086,19 @@
               <div v-if="llmTestResult" class="p-3 rounded-xl border text-xs transition animate-fade-in"
                    :class="llmTestResult.success ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-rose-500/10 border-rose-500/30 text-rose-300'">
                 <div class="flex items-center justify-between font-semibold mb-1">
-                  <span>{{ llmTestResult.success ? '✅ AI 模型连接测试通过' : '❌ AI 模型连接测试失败' }}</span>
-                  <span v-if="llmTestResult.latency_ms" class="font-mono text-[11px] text-slate-400">响应耗时: {{ llmTestResult.latency_ms }} ms</span>
+                  <span>{ llmTestResult.success ? '✅ AI 模型连接测试通过' : '❌ AI 模型连接测试失败' }</span>
+                  <span v-if="llmTestResult.latency_ms" class="font-mono text-[11px] text-slate-400">响应耗时: { llmTestResult.latency_ms } ms</span>
                 </div>
                 <div class="text-[11px] break-all leading-relaxed">
-                  <span v-if="llmTestResult.success">{{ llmTestResult.message }}</span>
-                  <span v-else class="text-rose-300">{{ llmTestResult.error }}</span>
+                  <span v-if="llmTestResult.success">{ llmTestResult.message }</span>
+                  <span v-else class="text-rose-300">{ llmTestResult.error }</span>
                 </div>
               </div>
             </div>
-          </div>
 
-          <!-- 🎭 活人人设与推特神评风格面板 -->
-          <div v-show="activeSettingCategory === 'persona'" class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-5">
+            <!-- 子模块 2: 🎭 活人人设与推特神评风格 (去 AI 化 · 情绪共鸣) -->
+            <div class="border-t border-[#1f293d] pt-5 mt-2 space-y-5">
+
             <div class="border-b border-[#1f293d] pb-3 flex items-center justify-between">
               <div>
                 <h3 class="text-sm font-bold text-white flex items-center gap-2">
@@ -1292,8 +1277,10 @@
                 </div>
               </div>
             </div>
+            </div>
           </div>
 
+          <!-- 🎭 活人人设与推特神评风格面板 -->
           <!-- 2. ⚡ 发评频率与运行模式面板 -->
           <div v-show="activeSettingCategory === 'strategy'" class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-4">
             <div class="border-b border-[#1f293d] pb-3">
@@ -2153,8 +2140,7 @@
 
         const activeSettingCategory = ref('ai');
         const settingCategories = [
-          { id: 'ai', name: 'AI 模型接口', icon: '🤖', badge: 'LLM API' },
-          { id: 'persona', name: '活人人设与神评风格', icon: '🎭', badge: '活人感' },
+          { id: 'ai', name: 'AI 模型与活人人设', icon: '🤖', badge: '模型/风格' },
           { id: 'strategy', name: '发评频率与模式', icon: '⚡', badge: '模式' },
           { id: 'filter', name: '热帖与大V过滤', icon: '🔥', badge: '过滤' },
           { id: 'growth', name: '二阶跟帖与防坑', icon: '🚀', badge: '加权' },
