@@ -568,9 +568,25 @@
                   {{ tweet.tweet_text }}
                 </div>
 
-                <!-- 多媒体区域 (图片 / 视频) -->
-                <!-- 1. 图片展示 -->
-                <div v-if="tweet.images && tweet.images.length > 0" class="mb-3">
+                <!-- 多媒体区域 (视频 / 图片互斥优先展示，避免视频封面与静态图双重堆叠渲染) -->
+                <!-- 1. 视频展示 -->
+                <div v-if="tweet.videos && tweet.videos.length > 0" class="mb-3">
+                  <div v-for="(vid, vIdx) in tweet.videos" :key="vIdx"
+                       class="rounded-xl overflow-hidden border border-[#2a3752] bg-black relative group/vid">
+                    <video v-if="vid.src && !vid.src.startsWith('blob:')" :src="vid.src" :poster="vid.poster" controls class="w-full max-h-56 bg-black"></video>
+                    <div v-else class="relative max-h-56 cursor-pointer flex items-center justify-center"
+                         @click="tweet.tweet_url ? window.open(tweet.tweet_url, '_blank') : openMediaPreview(vid.poster || vid.src, 'image')">
+                      <img :src="vid.poster || vid.src" class="w-full h-full object-cover opacity-90 hover:opacity-100 transition">
+                      <div class="absolute inset-0 flex items-center justify-center bg-black/30 group-hover/vid:bg-black/10 transition">
+                        <span class="w-12 h-12 rounded-full bg-sky-500/90 text-white flex items-center justify-center text-xl shadow-lg hover:scale-110 transition">▶</span>
+                      </div>
+                      <span class="absolute bottom-2 right-2 px-2 py-0.5 rounded text-[10px] bg-black/70 text-slate-200 border border-white/10">原帖视频 ↗</span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 2. 图片展示 (若无视频时展示图片) -->
+                <div v-else-if="tweet.images && tweet.images.length > 0" class="mb-3">
                   <!-- 单图 -->
                   <div v-if="tweet.images.length === 1" class="rounded-xl overflow-hidden border border-[#2a3752] bg-black/40 max-h-56 flex items-center justify-center cursor-pointer"
                        @click="openMediaPreview(tweet.images[0], 'image')">
@@ -582,21 +598,6 @@
                          class="h-24 bg-black/40 overflow-hidden cursor-pointer"
                          @click="openMediaPreview(img, 'image')">
                       <img :src="img" class="w-full h-full object-cover hover:scale-105 transition duration-300">
-                    </div>
-                  </div>
-                </div>
-
-                <!-- 2. 视频展示 -->
-                <div v-if="tweet.videos && tweet.videos.length > 0" class="mb-3">
-                  <div v-for="(vid, vIdx) in tweet.videos" :key="vIdx"
-                       class="rounded-xl overflow-hidden border border-[#2a3752] bg-black relative group/vid">
-                    <video v-if="vid.src" :src="vid.src" :poster="vid.poster" controls class="w-full max-h-52 bg-black"></video>
-                    <div v-else-if="vid.poster" class="relative max-h-52 cursor-pointer flex items-center justify-center"
-                         @click="openMediaPreview(vid.poster, 'image')">
-                      <img :src="vid.poster" class="w-full h-full object-cover opacity-85">
-                      <div class="absolute inset-0 flex items-center justify-center bg-black/30 group-hover/vid:bg-black/10 transition">
-                        <span class="w-12 h-12 rounded-full bg-sky-500/80 text-white flex items-center justify-center text-xl shadow-lg">▶</span>
-                      </div>
                     </div>
                   </div>
                 </div>
@@ -1764,21 +1765,22 @@
               </div>
             </div>
 
-            <!-- 原推图片/媒体参考 -->
-            <div v-if="currentImitatingTweet.images && currentImitatingTweet.images.length > 0" class="space-y-1">
+            <!-- 原推视频/配图参考 (互斥优先展示) -->
+            <div v-if="currentImitatingTweet.videos && currentImitatingTweet.videos.length > 0" class="space-y-1">
+              <label class="text-[11px] text-slate-400">原帖视频：</label>
+              <div v-for="(vid, idx) in currentImitatingTweet.videos" :key="idx" class="rounded-lg overflow-hidden border border-[#2a3752]">
+                <video v-if="vid.src && !vid.src.startsWith('blob:')" :src="vid.src" :poster="vid.poster" controls class="w-full max-h-36 bg-black"></video>
+                <img v-else-if="vid.poster" :src="vid.poster" class="w-full max-h-36 object-cover cursor-pointer"
+                     @click="currentImitatingTweet.tweet_url ? window.open(currentImitatingTweet.tweet_url, '_blank') : openMediaPreview(vid.poster, 'image')">
+              </div>
+            </div>
+
+            <div v-else-if="currentImitatingTweet.images && currentImitatingTweet.images.length > 0" class="space-y-1">
               <label class="text-[11px] text-slate-400">原帖配图 ({{ currentImitatingTweet.images.length }}张)：</label>
               <div class="grid grid-cols-2 gap-2">
                 <img v-for="(img, idx) in currentImitatingTweet.images" :key="idx"
                      :src="img" class="w-full h-24 object-cover rounded-lg border border-[#2a3752] cursor-pointer"
                      @click="openMediaPreview(img, 'image')">
-              </div>
-            </div>
-
-            <div v-if="currentImitatingTweet.videos && currentImitatingTweet.videos.length > 0" class="space-y-1">
-              <label class="text-[11px] text-slate-400">原帖视频：</label>
-              <div v-for="(vid, idx) in currentImitatingTweet.videos" :key="idx" class="rounded-lg overflow-hidden border border-[#2a3752]">
-                <video v-if="vid.src" :src="vid.src" :poster="vid.poster" controls class="w-full max-h-36 bg-black"></video>
-                <img v-else-if="vid.poster" :src="vid.poster" class="w-full max-h-36 object-cover">
               </div>
             </div>
           </div>

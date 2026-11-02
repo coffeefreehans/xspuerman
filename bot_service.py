@@ -325,19 +325,7 @@ class BotService:
             "has_media": False
         }
         try:
-            # 1. 提取图片 (排除头像和小表情符号)
-            img_loc = tweet.locator("div[data-testid='tweetPhoto'] img, img[src*='media'], img[src*='ext_tw_video_thumb']")
-            count = min(img_loc.count(), 6)
-            for i in range(count):
-                img = img_loc.nth(i)
-                src = img.get_attribute("src") or ""
-                if src and "profile_images" not in src and "emoji" not in src and "twemoji" not in src:
-                    # 提升清晰度至 medium 或 large
-                    clean_src = re.sub(r'name=[a-zA-Z0-9_]+', 'name=medium', src)
-                    if clean_src not in media["images"]:
-                        media["images"].append(clean_src)
-
-            # 2. 提取视频/动图
+            # 1. 提取视频/动图 (优先提取视频结构)
             video_loc = tweet.locator("video")
             for i in range(video_loc.count()):
                 v = video_loc.nth(i)
@@ -357,6 +345,28 @@ class BotService:
                         "src": "",
                         "poster": poster_url
                     })
+
+            # 2. 提取图片 (仅在没有视频时提取图片，或严格排除视频封面/缩略图，杜绝同一视频被重复当成图片展示)
+            img_loc = tweet.locator("div[data-testid='tweetPhoto'] img, img[src*='media']")
+            count = min(img_loc.count(), 6)
+            video_posters = {v.get("poster") for v in media["videos"] if v.get("poster")}
+            for i in range(count):
+                img = img_loc.nth(i)
+                src = img.get_attribute("src") or ""
+                if src and "profile_images" not in src and "emoji" not in src and "twemoji" not in src:
+                    clean_src = re.sub(r'name=[a-zA-Z0-9_]+', 'name=medium', src)
+                    # 严格排除视频海报或缩略图
+                    if clean_src in video_posters or "video_thumb" in clean_src or "amplify_video_thumb" in clean_src:
+                        continue
+                    if clean_src not in media["images"]:
+                        media["images"].append(clean_src)
+
+            # 若本推文已有视频，强制清除任何漏网的缩略图图片
+            if media["videos"]:
+                media["images"] = [
+                    im for im in media["images"]
+                    if im not in video_posters and "video_thumb" not in im and "amplify_video_thumb" not in im
+                ]
 
             media["has_media"] = bool(media["images"] or media["videos"])
         except Exception:
