@@ -340,8 +340,14 @@
                 <td class="py-3 px-4">
                   <span class="px-2 py-0.5 rounded bg-[#1e2738] text-slate-300">{{ t.category }}</span>
                 </td>
-                <td class="py-3 px-4 text-right">
-                  <button @click="deleteTarget(t)" class="text-rose-400 hover:text-rose-300 font-medium">移除</button>
+                <td class="py-3 px-4 text-right space-x-3">
+                  <button v-if="(t.action_type || 'both') !== 'comment'"
+                          @click="fetchTargetTweets(t.username)"
+                          :disabled="scrapingStatus.is_scraping && scrapingStatus.current_user === t.username"
+                          class="text-sky-400 hover:text-sky-300 font-medium text-xs">
+                    {{ (scrapingStatus.is_scraping && scrapingStatus.current_user === t.username) ? '⏳ 抓取中...' : '⚡ 抓取仿写' }}
+                  </button>
+                  <button @click="deleteTarget(t)" class="text-rose-400 hover:text-rose-300 font-medium text-xs">移除</button>
                 </td>
               </tr>
             </tbody>
@@ -407,9 +413,9 @@
             <span v-else>✨ 立即生成 AI 评论</span>
           </button>
 
-          <button type="button" @click="activeTab = 'settings'; activeSettingCategory = 'ai'"
+          <button type="button" @click="activeTab = 'settings'; activeSettingCategory = 'strategy'"
                   class="bg-[#182030] hover:bg-[#202b40] text-amber-300 border border-amber-500/30 text-xs px-3.5 py-2 rounded-lg transition flex items-center gap-1.5 shadow-sm">
-            <span>⚙️ 前往【参数设置 -> 活人人设】修改全天挂机默认风格</span>
+            <span>⚙️ 前往【参数设置 -> 发评模式与活人人设】修改全天挂机默认风格</span>
             <span>👉</span>
           </button>
         </div>
@@ -484,6 +490,15 @@
 
         <!-- 仿写爆款信息流控制栏 (全量聚合流 · 无需下拉或横向挤占) -->
         <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-4 space-y-3">
+          <!-- 实时抓取进度指示横幅 -->
+          <div v-if="scrapingStatus.is_scraping" class="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-xs text-amber-300 flex items-center justify-between animate-pulse">
+            <div class="flex items-center gap-2">
+              <span class="animate-spin text-sm">⏳</span>
+              <span>{{ scrapingStatus.message || '正在从 Twitter 采集最新推文素材与多媒体数据，完成后将自动刷新...' }}</span>
+            </div>
+            <span class="font-mono text-[11px] text-amber-400">实时采集中...</span>
+          </div>
+
           <div class="flex flex-wrap items-center justify-between gap-3">
             <!-- 左侧：全量信息流统计与一键抓取全部 -->
             <div class="flex items-center gap-3">
@@ -492,11 +507,11 @@
                 <span class="text-xs text-amber-400 font-mono">({{ filteredImitationTweets.length }} 篇)</span>
               </span>
 
-              <button @click="fetchAllImitationTweets" :disabled="isFetchingAll"
+              <button @click="fetchAllImitationTweets" :disabled="scrapingStatus.is_scraping"
                       class="bg-gradient-to-r from-amber-500/20 to-amber-600/20 hover:from-amber-500/30 hover:to-amber-600/30 text-amber-300 border border-amber-500/40 text-xs px-3 py-1.5 rounded-xl transition flex items-center gap-1.5 font-medium shadow-sm">
-                <span v-if="isFetchingAll" class="animate-spin">⏳</span>
+                <span v-if="scrapingStatus.is_scraping" class="animate-spin">⏳</span>
                 <span v-else>🔄</span>
-                <span>{{ isFetchingAll ? '正在抓取全部中...' : '一键抓取全部博主最新' }}</span>
+                <span>{{ scrapingStatus.is_scraping ? '正在抓取中...' : '一键抓取全部博主最新' }}</span>
               </button>
             </div>
 
@@ -1042,7 +1057,6 @@
               <p class="text-xs text-slate-400 mt-0.5">配置用于智能分析推文并生成高网感神评的大模型服务</p>
             </div>
 
-
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label class="text-xs text-slate-400 block mb-1">LLM 协议类型</label>
@@ -1086,34 +1100,39 @@
               <div v-if="llmTestResult" class="p-3 rounded-xl border text-xs transition animate-fade-in"
                    :class="llmTestResult.success ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-rose-500/10 border-rose-500/30 text-rose-300'">
                 <div class="flex items-center justify-between font-semibold mb-1">
-                  <span>{ llmTestResult.success ? '✅ AI 模型连接测试通过' : '❌ AI 模型连接测试失败' }</span>
-                  <span v-if="llmTestResult.latency_ms" class="font-mono text-[11px] text-slate-400">响应耗时: { llmTestResult.latency_ms } ms</span>
+                  <span>{{ llmTestResult.success ? '✅ AI 模型连接测试通过' : '❌ AI 模型连接测试失败' }}</span>
+                  <span v-if="llmTestResult.latency_ms" class="font-mono text-[11px] text-slate-400">响应耗时: {{ llmTestResult.latency_ms }} ms</span>
                 </div>
                 <div class="text-[11px] break-all leading-relaxed">
-                  <span v-if="llmTestResult.success">{ llmTestResult.message }</span>
-                  <span v-else class="text-rose-300">{ llmTestResult.error }</span>
+                  <span v-if="llmTestResult.success">{{ llmTestResult.message }}</span>
+                  <span v-else class="text-rose-300">{{ llmTestResult.error }}</span>
                 </div>
               </div>
             </div>
+          </div>
 
-            <!-- 子模块 2: 🎭 活人人设与推特神评风格 (去 AI 化 · 情绪共鸣) -->
-            <div class="border-t border-[#1f293d] pt-5 mt-2 space-y-5">
-
-            <div class="border-b border-[#1f293d] pb-3 flex items-center justify-between">
-              <div>
-                <h3 class="text-sm font-bold text-white flex items-center gap-2">
-                  <span>🎭</span> 活人人设与推特神评风格 (Human Vibe & Persona)
-                  <span class="px-2 py-0.5 rounded-full text-[10px] bg-rose-500/20 text-rose-300 border border-rose-500/30">
-                    彻底告别 AI 假人味 · 极致生活化情绪
-                  </span>
-                </h3>
-                <p class="text-xs text-slate-400 mt-0.5">选择高网感真人冲浪口吻，注入真实情绪共鸣与具体细节吐槽，告别对仗排比与专家说教腔</p>
-              </div>
+          <!-- 2. ⚡ 发评模式与活人人设面板 (Limits, Strategy & Human Persona) -->
+          <div v-show="activeSettingCategory === 'strategy'" class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-6">
+            <div class="border-b border-[#1f293d] pb-3">
+              <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                <span>⚡</span> 发评模式与活人人设 (Strategy, Limits & Human Vibe)
+                <span class="px-2 py-0.5 rounded-full text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                  运行策略 · 真人人设 · 防风控限额
+                </span>
+              </h3>
+              <p class="text-xs text-slate-400 mt-0.5">设定发评触发模式、每日任务配额、真人冲浪说话风格与情绪调性，彻底告别机械假人感</p>
             </div>
 
-            <!-- 一键活人风格预设卡片组 -->
-            <div class="space-y-2">
-              <label class="text-xs font-semibold text-slate-200 block">⚡ 核心活人风格预设 (点击一键应用)：</label>
+            <!-- 子模块 1: 🎭 活人人设与推特神评风格 (去 AI 化 · 真实情绪) -->
+            <div class="space-y-3.5">
+              <div class="flex items-center justify-between">
+                <label class="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+                  <span>🎭</span> 核心活人风格预设 (点击一键应用)：
+                </label>
+                <span class="text-[11px] text-slate-400">彻底告别机械排比对仗与行业分析师说教腔</span>
+              </div>
+
+              <!-- 6 张活人风格卡片 -->
               <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 <!-- 1. 毒舌吐槽嘴替 -->
                 <button type="button" @click="settings.comment_style = 'human_spicy'; autoSaveSettings()"
@@ -1223,115 +1242,103 @@
                   </div>
                 </button>
               </div>
-            </div>
 
-            <!-- 人设微调与字数设置 -->
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
-              <div class="md:col-span-2">
-                <label class="text-xs text-slate-300 block mb-1">
-                  <span>🎯 账号人群画像与赛道定位</span>
-                  <span class="text-slate-500 text-[10px] ml-1">(定义账号主理人的身份与赛道范围，AI 会以此自动过滤女性美妆/广告推文)</span>
-                </label>
-                <textarea v-model="settings.account_persona" rows="2" @change="autoSaveSettings"
-                          placeholder="例如：中文互联网资深冲浪活人博主，接地气、有网梗、幽默辛辣、反内卷，聚焦科技、数码、商业、职场现实与生活趣闻..."
-                          class="w-full bg-[#182030] border border-[#2a3752] rounded-xl p-3 text-xs text-white focus:outline-none focus:border-amber-500"></textarea>
-              </div>
-
-              <div>
-                <label class="text-xs text-slate-300 block mb-1">
-                  <span>✍️ 自定义补充微调提示词 (选填)</span>
-                  <span class="text-slate-500 text-[10px] ml-1">(如特定口癖、行业背景)</span>
-                </label>
-                <input type="text" v-model="settings.comment_style_prompt" @change="autoSaveSettings"
-                       placeholder="例如：多用互联网大厂黑话调侃、语气更厌世自嘲一些"
-                       class="w-full bg-[#182030] border border-[#2a3752] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500">
-              </div>
-
-              <div>
-                <label class="text-xs text-slate-300 block mb-1">
-                  <span>📏 单条神评字数上限 (推荐 30~45 字)</span>
-                  <span class="text-slate-500 text-[10px] ml-1">(保证真人短句完整不留半截)</span>
-                </label>
-                <input type="number" v-model.number="settings.max_comment_length" min="15" max="80" @change="autoSaveSettings"
-                       class="w-full bg-[#182030] border border-[#2a3752] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500">
-              </div>
-            </div>
-
-            <!-- 去 AI 味硬核法则说明卡片 -->
-            <div class="bg-[#182030]/60 border border-[#232d42] rounded-xl p-3.5 space-y-2">
-              <div class="text-xs font-bold text-rose-400 flex items-center gap-1.5">
-                <span>🛡️</span> 去 AI 假人味硬核铁律 (系统底层已强制注入)：
-              </div>
-              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] text-slate-400">
-                <div class="bg-[#111622] p-2.5 rounded-lg border border-[#1f293d]">
-                  <b class="text-slate-200 block mb-0.5">❌ 严禁对仗排比打油诗</b>
-                  杜绝“A不失业，改行做B”、“A坏了，B还在C”等典型 AI 机械对仗句式。
+              <!-- 人设微调与赛道定位 -->
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
+                <div class="md:col-span-2">
+                  <label class="text-xs text-slate-300 block mb-1">
+                    <span>🎯 账号人群画像与赛道定位</span>
+                    <span class="text-slate-500 text-[10px] ml-1">(定义账号主理人的身份与赛道范围，AI 会以此自动过滤女性美妆/广告推文)</span>
+                  </label>
+                  <textarea v-model="settings.account_persona" rows="2" @change="autoSaveSettings"
+                            placeholder="例如：中文互联网资深冲浪活人博主，接地气、有网梗、幽默辛辣、反内卷，聚焦科技、数码、商业、职场现实与生活趣闻..."
+                            class="w-full bg-[#182030] border border-[#2a3752] rounded-xl p-3 text-xs text-white focus:outline-none focus:border-amber-500"></textarea>
                 </div>
-                <div class="bg-[#111622] p-2.5 rounded-lg border border-[#1f293d]">
-                  <b class="text-slate-200 block mb-0.5">❌ 严禁空洞套话与总结</b>
-                  杜绝“不得不说”、“属实是”、“可以说非常”、“太棒了学到了”，严禁宏大叙事。
-                </div>
-                <div class="bg-[#111622] p-2.5 rounded-lg border border-[#1f293d]">
-                  <b class="text-slate-200 block mb-0.5">✅ 抓具体细节与情绪共鸣</b>
-                  抓推文最荒谬或扎心的细节切入，带自然口语与精准 Emoji，随手敲出真人口气。
-                </div>
-              </div>
-            </div>
-            </div>
-          </div>
 
-          <!-- 🎭 活人人设与推特神评风格面板 -->
-          <!-- 2. ⚡ 发评频率与运行模式面板 -->
-          <div v-show="activeSettingCategory === 'strategy'" class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-4">
-            <div class="border-b border-[#1f293d] pb-3">
-              <h3 class="text-sm font-bold text-white flex items-center gap-2">
-                <span>⚡</span> 发评频率与运行模式 (Limits & Strategy)
-              </h3>
-              <p class="text-xs text-slate-400 mt-0.5">设定推文发现模式、每日任务上限与防风控随机休眠间隔</p>
-            </div>
-
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label class="text-xs text-slate-400 block mb-1">推文抓取与评论策略模式</label>
-                <select v-model="settings.comment_mode"
-                        class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
-                  <option value="mixed">⚡ 监控博主优先 + 个人主页时间线日常回复 (默认推荐)</option>
-                  <option value="foryou">🔥 仅个人主页时间线 (Home Timeline)</option>
-                  <option value="targets">🎯 仅监控指定博主 (Targets)</option>
-                </select>
-                <span class="text-[10px] text-slate-500 block mt-1">
-                  💡 如需只打特定大 V，请选择“仅监控指定博主”并去【目标博主】页面添加大 V 账号。
-                </span>
-              </div>
-
-              <div>
-                <label class="text-xs text-slate-400 block mb-1">每日评论上限 (条)</label>
-                <input type="number" v-model.number="settings.daily_limit"
-                       class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
-                <span class="text-[10px] text-slate-500 block mt-1">达到上限后当日自动停止发评，次日自动重置。</span>
-              </div>
-
-              <div>
-                <label class="text-xs text-slate-400 block mb-1">单条回复字数上限 (字)</label>
-                <input type="number" v-model.number="settings.max_comment_length" placeholder="25"
-                       class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
-                <span class="text-[10px] text-slate-500 block mt-1">建议 15 ~ 35 字，大模型将以此严格精炼神评并保证语句完整闭合。</span>
-              </div>
-
-              <div class="grid grid-cols-2 gap-2">
                 <div>
-                  <label class="text-xs text-slate-400 block mb-1">最小休眠间隔 (秒)</label>
-                  <input type="number" v-model.number="settings.min_delay"
-                         class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
+                  <label class="text-xs text-slate-300 block mb-1">
+                    <span>✍️ 自定义补充微调提示词 (选填)</span>
+                    <span class="text-slate-500 text-[10px] ml-1">(如特定口癖、行业背景)</span>
+                  </label>
+                  <input type="text" v-model="settings.comment_style_prompt" @change="autoSaveSettings"
+                         placeholder="例如：多用互联网大厂黑话调侃、语气更厌世自嘲一些"
+                         class="w-full bg-[#182030] border border-[#2a3752] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500">
                 </div>
+
                 <div>
-                  <label class="text-xs text-slate-400 block mb-1">最大休眠间隔 (秒)</label>
-                  <input type="number" v-model.number="settings.max_delay"
-                         class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
+                  <label class="text-xs text-slate-300 block mb-1">
+                    <span>📏 单条神评字数上限 (推荐 30~45 字)</span>
+                    <span class="text-slate-500 text-[10px] ml-1">(保证真人短句完整不留半截)</span>
+                  </label>
+                  <input type="number" v-model.number="settings.max_comment_length" min="15" max="80" @change="autoSaveSettings"
+                         class="w-full bg-[#182030] border border-[#2a3752] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500">
                 </div>
-                <span class="col-span-full text-[10px] text-slate-500">
-                  每次发评后随机休眠该区间内的秒数，彻底模拟真人行为，防止触发 Twitter 动作风控。
-                </span>
+              </div>
+
+              <!-- 去 AI 味硬核法则说明卡片 -->
+              <div class="bg-[#182030]/60 border border-[#232d42] rounded-xl p-3.5 space-y-2">
+                <div class="text-xs font-bold text-rose-400 flex items-center gap-1.5">
+                  <span>🛡️</span> 去 AI 假人味硬核铁律 (系统底层已强制注入)：
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] text-slate-400">
+                  <div class="bg-[#111622] p-2.5 rounded-lg border border-[#1f293d]">
+                    <b class="text-slate-200 block mb-0.5">❌ 严禁对仗排比打油诗</b>
+                    杜绝“A不失业，改行做B”、“A坏了，B还在C”等典型 AI 机械对仗句式。
+                  </div>
+                  <div class="bg-[#111622] p-2.5 rounded-lg border border-[#1f293d]">
+                    <b class="text-slate-200 block mb-0.5">❌ 严禁空洞套话与总结</b>
+                    杜绝“不得不说”、“属实是”、“可以说非常”、“太棒了学到了”，严禁宏大叙事。
+                  </div>
+                  <div class="bg-[#111622] p-2.5 rounded-lg border border-[#1f293d]">
+                    <b class="text-slate-200 block mb-0.5">✅ 抓具体细节与情绪共鸣</b>
+                    抓推文最荒谬或扎心的细节切入，带自然口语与精准 Emoji，随手敲出真人口气。
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 子模块 2: ⚡ 发评频率与运行模式 (Limits & Strategy) -->
+            <div class="border-t border-[#1f293d] pt-5 space-y-4">
+              <label class="text-xs font-semibold text-slate-200 block">
+                <span>⚡</span> 发评触发场景、每日上限与防风控休眠：
+              </label>
+
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label class="text-xs text-slate-400 block mb-1">推文抓取与评论策略模式</label>
+                  <select v-model="settings.comment_mode"
+                          class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
+                    <option value="mixed">⚡ 监控博主优先 + 个人主页时间线日常回复 (默认推荐)</option>
+                    <option value="foryou">🔥 仅个人主页时间线 (Home Timeline)</option>
+                    <option value="targets">🎯 仅监控指定博主 (Targets)</option>
+                  </select>
+                  <span class="text-[10px] text-slate-500 block mt-1">
+                    💡 如需只打特定大 V，请选择“仅监控指定博主”并去【目标博主】页面添加大 V 账号。
+                  </span>
+                </div>
+
+                <div>
+                  <label class="text-xs text-slate-400 block mb-1">每日评论上限 (条)</label>
+                  <input type="number" v-model.number="settings.daily_limit"
+                         class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
+                  <span class="text-[10px] text-slate-500 block mt-1">达到上限后当日自动停止发评，次日自动重置。</span>
+                </div>
+
+                <div class="col-span-full grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <label class="text-xs text-slate-400 block mb-1">最小休眠间隔 (秒)</label>
+                    <input type="number" v-model.number="settings.min_delay"
+                           class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
+                  </div>
+                  <div>
+                    <label class="text-xs text-slate-400 block mb-1">最大休眠间隔 (秒)</label>
+                    <input type="number" v-model.number="settings.max_delay"
+                           class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
+                  </div>
+                  <span class="col-span-full text-[10px] text-slate-500">
+                    每次发评后随机休眠该区间内的秒数，彻底模拟真人行为，防止触发 Twitter 动作风控。
+                  </span>
+                </div>
               </div>
             </div>
           </div>
@@ -2140,8 +2147,8 @@
 
         const activeSettingCategory = ref('ai');
         const settingCategories = [
-          { id: 'ai', name: 'AI 模型与活人人设', icon: '🤖', badge: '模型/风格' },
-          { id: 'strategy', name: '发评频率与模式', icon: '⚡', badge: '模式' },
+          { id: 'ai', name: 'AI 模型接口', icon: '🤖', badge: 'LLM API' },
+          { id: 'strategy', name: '发评模式与活人人设', icon: '⚡', badge: '模式/人设' },
           { id: 'filter', name: '热帖与大V过滤', icon: '🔥', badge: '过滤' },
           { id: 'growth', name: '二阶跟帖与防坑', icon: '🚀', badge: '加权' },
           { id: 'rest', name: '拟人休眠作息', icon: '💤', badge: '时段' },
@@ -2450,20 +2457,64 @@
           }
         };
 
+        const scrapingStatus = ref({
+          is_scraping: false,
+          status: 'idle',
+          message: '',
+          count: 0,
+          current_user: ''
+        });
+        let scrapePollTimer = null;
+
+        const pollScrapeStatus = () => {
+          if (scrapePollTimer) clearInterval(scrapePollTimer);
+          scrapePollTimer = setInterval(async () => {
+            try {
+              const res = await fetch('/api/imitation/tweets/scrape-status');
+              if (res.ok) {
+                const data = await res.json();
+                scrapingStatus.value = data;
+                if (!data.is_scraping) {
+                  clearInterval(scrapePollTimer);
+                  scrapePollTimer = null;
+                  isFetchingAll.value = false;
+                  await fetchImitationTweets();
+                  await fetchTargets();
+                  if (data.status === 'success') {
+                    alert(`🎉 ${data.message}`);
+                  } else if (data.status === 'empty' || data.status === 'error') {
+                    alert(`⚠️ ${data.message}`);
+                  }
+                }
+              }
+            } catch (e) {
+              console.error('轮询抓取状态异常:', e);
+            }
+          }, 1500);
+        };
+
         const fetchTargetTweets = async (username) => {
+          if (!username) return;
           try {
             const res = await fetch('/api/imitation/tweets/fetch', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ username: username })
             });
+            const data = await res.json();
             if (res.ok) {
-              alert(`已在后台启动抓取 @${username} 的最新推文 (含正文、多媒体与互动数据)，完成后将自动刷新！`);
-              setTimeout(fetchImitationTweets, 4000);
-              setTimeout(fetchImitationTweets, 8000);
+              scrapingStatus.value = {
+                is_scraping: true,
+                status: 'scraping',
+                message: `正在从 Twitter 抓取 @${username} 最新推文素材与多媒体...`,
+                current_user: username
+              };
+              pollScrapeStatus();
+            } else {
+              alert(data.detail || '启动抓取失败');
             }
           } catch (e) {
-            alert('抓取失败: ' + e);
+            alert('抓取请求异常: ' + e);
           }
         };
 
@@ -2492,18 +2543,22 @@
           isFetchingAll.value = true;
           try {
             const res = await fetch('/api/imitation/tweets/fetch-all', { method: 'POST' });
+            const data = await res.json();
             if (res.ok) {
-              alert('已启动一键批量抓取全部博主最新推文素材！后台完成后信息流将自动刷新。');
-              setTimeout(fetchImitationTweets, 4000);
-              setTimeout(fetchImitationTweets, 8000);
+              scrapingStatus.value = {
+                is_scraping: true,
+                status: 'scraping',
+                message: data.message || '正在批量抓取全部博主最新推文素材...',
+                current_user: 'all'
+              };
+              pollScrapeStatus();
             } else {
-              const data = await res.json();
-              alert(data.detail || '抓取失败');
+              alert(data.detail || '启动批量抓取失败');
+              isFetchingAll.value = false;
             }
           } catch (e) {
             alert('批量抓取异常: ' + e);
-          } finally {
-            setTimeout(() => { isFetchingAll.value = false; }, 3000);
+            isFetchingAll.value = false;
           }
         };
 
@@ -3355,6 +3410,7 @@
           deleteImitationTweet,
           getAuthorTweetCount,
           filteredImitationTweets,
+          scrapingStatus,
           isFetchingAll,
           mediaFilter,
           fetchAllImitationTweets,

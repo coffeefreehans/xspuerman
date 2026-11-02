@@ -11,6 +11,7 @@ import time
 import re
 import queue
 import asyncio
+import threading
 import subprocess
 from datetime import datetime
 from typing import Dict, Any, Optional
@@ -977,6 +978,20 @@ def api_get_imitation_tweets(author: str = "", sort_by: str = "likes", keyword: 
     return bot_service.get_imitation_tweets(author=author, sort_by=sort_by, keyword=keyword)
 
 
+# 仿写推文后台抓取任务实时状态追踪
+_scrape_tasks: Dict[str, Any] = {
+    "is_scraping": False,
+    "current_user": "",
+    "status": "idle",
+    "message": "",
+    "count": 0,
+    "last_updated": 0
+}
+
+@app.get("/api/imitation/tweets/scrape-status")
+def api_get_imitation_scrape_status():
+    return _scrape_tasks
+
 @app.post("/api/imitation/tweets/fetch-all")
 def api_fetch_all_imitation_tweets():
     targets = []
@@ -996,19 +1011,38 @@ def api_fetch_all_imitation_tweets():
     if not imitate_users:
         raise HTTPException(status_code=400, detail="当前暂无已添加的仿写博主")
 
+    _scrape_tasks["is_scraping"] = True
+    _scrape_tasks["current_user"] = "all"
+    _scrape_tasks["status"] = "scraping"
+    _scrape_tasks["message"] = f"正在批量抓取全部 {len(imitate_users)} 位博主的最新推文素材..."
+    _scrape_tasks["last_updated"] = time.time()
+
     def _bg_fetch_all():
-        bot_service.log(f"🎨 正在批量抓取全部 {len(imitate_users)} 位博主的最新推文素材...", "info")
         total_fetched = 0
-        for u in imitate_users:
-            if bot_service.stop_requested:
-                break
-            try:
-                cnt = bot_service.fetch_imitation_tweets_from_user(u, max_count=5)
-                total_fetched += cnt
-                time.sleep(2)
-            except Exception as e:
-                bot_service.log(f"抓取 @{u} 异常: {e}", "warning")
-        bot_service.log(f"🎉 全部仿写博主推文抓取完毕，共录入更新 {total_fetched} 篇推文！", "success")
+        try:
+            bot_service.log(f"🎨 正在批量抓取全部 {len(imitate_users)} 位博主的最新推文素材...", "info")
+            for u in imitate_users:
+                if bot_service.stop_requested:
+                    break
+                _scrape_tasks["message"] = f"正在抓取 @{u} 最新推文素材..."
+                _scrape_tasks["current_user"] = u
+                try:
+                    cnt = bot_service.fetch_imitation_tweets_from_user(u, max_count=5)
+                    total_fetched += cnt
+                    time.sleep(2)
+                except Exception as e:
+                    bot_service.log(f"抓取 @{u} 异常: {e}", "warning")
+            _scrape_tasks["is_scraping"] = False
+            _scrape_tasks["count"] = total_fetched
+            _scrape_tasks["status"] = "success" if total_fetched > 0 else "empty"
+            _scrape_tasks["message"] = f"全部博主抓取完毕，共录入 {total_fetched} 篇推文素材！" if total_fetched > 0 else "抓取完成，但未能提取到新推文"
+            bot_service.log(f"🎉 全部仿写博主推文抓取完毕，共录入更新 {total_fetched} 篇推文！", "success")
+        except Exception as err:
+            _scrape_tasks["is_scraping"] = False
+            _scrape_tasks["status"] = "error"
+            _scrape_tasks["message"] = f"批量抓取异常: {err}"
+        finally:
+            _scrape_tasks["last_updated"] = time.time()
 
     t = threading.Thread(target=_bg_fetch_all, daemon=True)
     t.start()
@@ -1020,9 +1054,25 @@ def api_fetch_imitation_tweets(req: FetchTargetTweetsRequest):
     if not username:
         raise HTTPException(status_code=400, detail="用户名不能为空")
 
-    # 启动后台异步线程执行抓取，避免阻塞 HTTP 请求
+    _scrape_tasks["is_scraping"] = True
+    _scrape_tasks["current_user"] = username
+    _scrape_tasks["status"] = "scraping"
+    _scrape_tasks["message"] = f"正在从 Twitter 抓取 @{username} 最新推文与多媒体素材..."
+    _scrape_tasks["last_updated"] = time.time()
+
     def _bg_fetch():
-        bot_service.fetch_imitation_tweets_from_user(username, max_count=req.max_count or 8)
+        try:
+            cnt = bot_service.fetch_imitation_tweets_from_user(username, max_count=req.max_count or 8)
+            _scrape_tasks["is_scraping"] = False
+            _scrape_tasks["count"] = cnt
+            _scrape_tasks["status"] = "success" if cnt > 0 else "empty"
+            _scrape_tasks["message"] = f"成功抓取 @{username} 的 {cnt} 篇推文！" if cnt > 0 else f"未能提取到 @{username} 的推文，可能页面被限制或账号无公开推文"
+        except Exception as e:
+            _scrape_tasks["is_scraping"] = False
+            _scrape_tasks["status"] = "error"
+            _scrape_tasks["message"] = f"抓取异常: {e}"
+        finally:
+            _scrape_tasks["last_updated"] = time.time()
 
     t = threading.Thread(target=_bg_fetch, daemon=True)
     t.start()

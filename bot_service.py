@@ -1507,6 +1507,7 @@ class BotService:
 
                 page = browser_context.pages[0] if browser_context.pages else browser_context.new_page()
                 self._active_page = page
+                self._active_context = browser_context
 
                 while not self.stop_requested:
                     # 检查是否处于设定的休息时间段 (支持多时段暂停不发评)
@@ -1620,6 +1621,8 @@ class BotService:
                             time.sleep(1)
 
                 browser_context.close()
+                self._active_context = None
+                self._active_page = None
 
         except Exception as e:
             self.log(f"工作线程异常退出: {e}", "error")
@@ -1896,12 +1899,18 @@ class BotService:
             try:
                 page.goto(target_url, timeout=35000)
                 page.wait_for_load_state("domcontentloaded")
-                time.sleep(3)
-
-                # 滚屏加载更多推文与媒体
+                # 等待推文 article 元素渲染
                 try:
-                    page.mouse.wheel(0, 1000)
-                    time.sleep(1.5)
+                    page.wait_for_selector("article", timeout=12000)
+                except Exception:
+                    pass
+                time.sleep(2)
+
+                # 模拟真人滚屏加载更多推文与媒体
+                try:
+                    for _ in range(3):
+                        page.mouse.wheel(0, 800)
+                        time.sleep(1)
                 except Exception:
                     pass
 
@@ -1978,14 +1987,15 @@ class BotService:
             try:
                 with sync_playwright() as p:
                     browser = None
+                    launch_args = ["--disable-blink-features=AutomationControlled", "--no-sandbox"]
                     for ch in [getattr(config, "BROWSER_CHANNEL", "chrome"), "chrome", "msedge"]:
                         try:
-                            browser = p.chromium.launch(channel=ch, headless=True)
+                            browser = p.chromium.launch(channel=ch, headless=True, args=launch_args)
                             break
                         except Exception:
                             continue
                     if not browser:
-                        browser = p.chromium.launch(headless=True)
+                        browser = p.chromium.launch(headless=True, args=launch_args)
 
                     context = browser.new_context(
                         user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
