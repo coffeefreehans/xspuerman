@@ -763,7 +763,7 @@
             <h4 class="text-xs font-bold text-white flex items-center gap-2">
               <span>🎉</span> 改写生成结果（共 {{ rewriteResults.length }} 个版本供选择）：
             </h4>
-            <span class="text-[11px] text-slate-400">已匹配 Twitter 算法高权重完读与评论互动机制</span>
+            <span class="text-[11px] text-amber-300/90 font-medium flex items-center gap-1"><span>⚡</span> 已深度对齐 X (Twitter) 官方推荐算法：黄金Hook提升完读率 · SimClusters赛道聚类 · 杜绝外链与纯抄降权</span>
           </div>
 
           <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -776,14 +776,25 @@
                   <span class="text-xs font-bold text-white flex items-center gap-1.5">
                     {{ ver.style_name }}
                   </span>
-                  <span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#182030] text-purple-300 border border-purple-500/30">
-                    {{ ver.char_count || ver.content.length }} 字
-                  </span>
+                  <div class="flex items-center gap-1.5">
+                    <span v-if="ver.funnel_stage" class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-medium">
+                      {{ ver.funnel_stage }}
+                    </span>
+                    <span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#182030] text-purple-300 border border-purple-500/30">
+                      {{ ver.char_count || ver.content.length }} 字
+                    </span>
+                  </div>
                 </div>
 
-                <!-- Hook 说明 -->
-                <div v-if="ver.hook" class="p-2 bg-purple-950/20 rounded-lg border border-purple-500/20 text-[11px] text-purple-300 leading-snug">
-                  <b>🎯 核心抓手：</b>{{ ver.hook }}
+                <!-- Hook 说明与算法优势 -->
+                <div v-if="ver.hook || ver.algo_advantage" class="p-2.5 bg-purple-950/20 rounded-xl border border-purple-500/20 text-[11px] space-y-1">
+                  <div v-if="ver.hook" class="text-purple-300 leading-snug">
+                    <b class="text-purple-200">🎯 核心抓手：</b>{{ ver.hook }}
+                  </div>
+                  <div v-if="ver.algo_advantage" class="text-amber-300/90 leading-snug flex items-center gap-1.5 pt-0.5">
+                    <span class="text-[9px] font-mono px-1 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 shrink-0">算法优势</span>
+                    <span class="truncate">{{ ver.algo_advantage }}</span>
+                  </div>
                 </div>
 
                 <!-- 推文正文 (支持换行与排版) -->
@@ -1369,6 +1380,38 @@
                         </span>
                         <span class="text-[10px] opacity-75">只评≥30赞成熟爆款，稳妥蹭大流量</span>
                       </button>
+                    </div>
+                  </div>
+
+                  <!-- 💡 X 官方开源推荐算法核心参数参考指标卡 -->
+                  <div class="grid grid-cols-2 md:grid-cols-4 gap-2.5 bg-[#121927] border border-[#232f48] p-3 rounded-xl text-xs">
+                    <div class="flex items-center gap-2">
+                      <span class="text-base">📅</span>
+                      <div>
+                        <div class="font-bold text-slate-200">3 ~ 6 篇/天</div>
+                        <div class="text-[10px] text-slate-400">算法最优日发帖量，杜绝刷屏</div>
+                      </div>
+                    </div>
+                    <div class="flex items-center gap-2">
+                      <span class="text-base">⏱️</span>
+                      <div>
+                        <div class="font-bold text-slate-200">3h+ 发推间隔</div>
+                        <div class="text-[10px] text-slate-400">避免同账号自身推文内耗竞争</div>
+                      </div>
+                    </div>
+                    <div class="flex items-center gap-2">
+                      <span class="text-base">💬</span>
+                      <div>
+                        <div class="font-bold text-amber-400">作者回复 +75分</div>
+                        <div class="text-[10px] text-slate-400">算法最高权重，神评诱导互动</div>
+                      </div>
+                    </div>
+                    <div class="flex items-center gap-2">
+                      <span class="text-base">🛡️</span>
+                      <div>
+                        <div class="font-bold text-rose-400">正文严禁外链</div>
+                        <div class="text-[10px] text-slate-400">正文挂外链砍90%量，放首评</div>
+                      </div>
                     </div>
                   </div>
 
