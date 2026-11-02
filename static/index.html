@@ -351,9 +351,46 @@
 
       <!-- Tab 3: AI 评论 -->
       <div v-show="activeTab === 'sandbox'" class="bg-[#111622] border border-[#1f293d] rounded-2xl p-6 space-y-4">
-        <div>
-          <h3 class="text-sm font-bold text-white mb-1">💬 推文与 AI 即兴短评生成</h3>
-          <p class="text-xs text-slate-400">输入或粘贴推文内容，查看大模型根据原推生成的“ ≤ {{ settings.max_comment_length || 25 }} 个字 + 高网感”评论效果。</p>
+        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[#1f293d] pb-3">
+          <div>
+            <h3 class="text-sm font-bold text-white mb-0.5 flex items-center gap-2">
+              <span>💬</span> 真实活人神评测试沙盒
+              <span class="px-2 py-0.5 rounded-full text-[10px] bg-rose-500/20 text-rose-300 border border-rose-500/30">
+                无假人感 · 真实情绪接梗
+              </span>
+            </h3>
+            <p class="text-xs text-slate-400">输入或粘贴任意推文，实时测试不同活人风格的即兴吐槽与高赞神评表现。</p>
+          </div>
+
+          <!-- 快速风格切换胶囊 -->
+          <div class="flex items-center gap-1.5 bg-[#182030] p-1 rounded-xl border border-[#2a3752] text-xs">
+            <span class="text-[11px] text-slate-400 pl-1 pr-1 font-medium">风格:</span>
+            <button @click="testStyle = 'human_spicy'; runTestGenerate()"
+                    :class="testStyle === 'human_spicy' ? 'bg-amber-500/20 text-amber-300 font-bold border border-amber-500/40 shadow-sm' : 'text-slate-400 hover:text-white'"
+                    class="px-2.5 py-1 rounded-lg transition text-xs">
+              🎭 毒舌吐槽
+            </button>
+            <button @click="testStyle = 'human_worker'; runTestGenerate()"
+                    :class="testStyle === 'human_worker' ? 'bg-sky-500/20 text-sky-300 font-bold border border-sky-500/40 shadow-sm' : 'text-slate-400 hover:text-white'"
+                    class="px-2.5 py-1 rounded-lg transition text-xs">
+              💼 打工共鸣
+            </button>
+            <button @click="testStyle = 'human_meme'; runTestGenerate()"
+                    :class="testStyle === 'human_meme' ? 'bg-purple-500/20 text-purple-300 font-bold border border-purple-500/40 shadow-sm' : 'text-slate-400 hover:text-white'"
+                    class="px-2.5 py-1 rounded-lg transition text-xs">
+              🤣 冲浪乐子
+            </button>
+            <button @click="testStyle = 'human_insight'; runTestGenerate()"
+                    :class="testStyle === 'human_insight' ? 'bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/40 shadow-sm' : 'text-slate-400 hover:text-white'"
+                    class="px-2.5 py-1 rounded-lg transition text-xs">
+              🧐 清醒洞察
+            </button>
+            <button @click="testStyle = 'human_daily'; runTestGenerate()"
+                    :class="testStyle === 'human_daily' ? 'bg-teal-500/20 text-teal-300 font-bold border border-teal-500/40 shadow-sm' : 'text-slate-400 hover:text-white'"
+                    class="px-2.5 py-1 rounded-lg transition text-xs">
+              ☕ 随性老友
+            </button>
+          </div>
         </div>
 
         <div>
@@ -374,10 +411,13 @@
             <span>🚫 提示：该推文命中屏蔽词【{{ testResult.blocked_keyword }}】，在实际自动挂机运行时将被自动跳过，绝不发评！</span>
           </div>
           <div class="flex items-center justify-between">
-            <span class="text-xs text-sky-400 font-semibold">AI 生成结果：</span>
+            <span class="text-xs text-sky-400 font-semibold flex items-center gap-1.5">
+              <span>AI 生成结果：</span>
+              <span v-if="testResult.style_name" class="text-amber-400 font-normal">({{ testResult.style_name }})</span>
+            </span>
             <span class="text-xs px-2 py-0.5 rounded-full"
                   :class="testResult.is_valid ? 'bg-emerald-500/20 text-emerald-400' : 'bg-amber-500/20 text-amber-300'">
-              字数：{{ testResult.length }} / {{ testResult.max_length || settings.max_comment_length || 25 }} 字 ({{ testResult.is_valid ? '篇幅适宜 · 语意闭合' : '字数超标' }})
+              字数：{{ testResult.length }} / {{ testResult.max_length || settings.max_comment_length || 35 }} 字 ({{ testResult.is_valid ? '篇幅适宜 · 语意闭合' : '字数超标' }})
             </span>
           </div>
           <div class="text-base font-bold text-white tracking-wide">
@@ -938,7 +978,7 @@
             <span class="flex items-center gap-1.5 text-white font-bold">
               <span>⚙️</span> 配置目录
             </span>
-            <span class="text-[10px] text-sky-400 font-mono">7 个分类</span>
+            <span class="text-[10px] text-sky-400 font-mono">8 个分类</span>
           </div>
 
           <!-- 分类导航按钮列表 -->
@@ -1043,6 +1083,188 @@
                 <div class="text-[11px] break-all leading-relaxed">
                   <span v-if="llmTestResult.success">{{ llmTestResult.message }}</span>
                   <span v-else class="text-rose-300">{{ llmTestResult.error }}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 🎭 活人人设与推特神评风格面板 -->
+          <div v-show="activeSettingCategory === 'persona'" class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-5">
+            <div class="border-b border-[#1f293d] pb-3 flex items-center justify-between">
+              <div>
+                <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                  <span>🎭</span> 活人人设与推特神评风格 (Human Vibe & Persona)
+                  <span class="px-2 py-0.5 rounded-full text-[10px] bg-rose-500/20 text-rose-300 border border-rose-500/30">
+                    彻底告别 AI 假人味 · 极致生活化情绪
+                  </span>
+                </h3>
+                <p class="text-xs text-slate-400 mt-0.5">选择高网感真人冲浪口吻，注入真实情绪共鸣与具体细节吐槽，告别对仗排比与专家说教腔</p>
+              </div>
+            </div>
+
+            <!-- 一键活人风格预设卡片组 -->
+            <div class="space-y-2">
+              <label class="text-xs font-semibold text-slate-200 block">⚡ 核心活人风格预设 (点击一键应用)：</label>
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                <!-- 1. 毒舌吐槽嘴替 -->
+                <button type="button" @click="settings.comment_style = 'human_spicy'; autoSaveSettings()"
+                        :class="settings.comment_style === 'human_spicy' ? 'bg-amber-500/20 border-amber-500/60 text-white shadow-sm ring-1 ring-amber-500/50' : 'bg-[#182030] border-[#2a3752] text-slate-400 hover:text-slate-200'"
+                        class="p-3 rounded-xl border text-left transition flex flex-col justify-between gap-1.5 group">
+                  <div>
+                    <div class="font-bold text-xs text-amber-400 flex items-center justify-between">
+                      <span>🎭 毒舌吐槽嘴替 (推荐)</span>
+                      <span v-if="settings.comment_style === 'human_spicy'" class="text-[10px] bg-amber-500/30 text-amber-300 px-1.5 py-0.2 rounded font-mono">当前生效</span>
+                    </div>
+                    <div class="text-[11px] text-slate-300 mt-1 leading-snug">
+                      反讽犀利、辛辣幽默、嘴毒心善、精准戳破虚伪与荒谬，像一个说话又损又清醒的毒舌损友。
+                    </div>
+                  </div>
+                  <div class="text-[10px] font-mono text-slate-500 pt-1.5 border-t border-slate-800">
+                    常用: "不是哥们"、"建议查查不像演的"、"算盘珠子崩脸上了"
+                  </div>
+                </button>
+
+                <!-- 2. 真实打工人共鸣 -->
+                <button type="button" @click="settings.comment_style = 'human_worker'; autoSaveSettings()"
+                        :class="settings.comment_style === 'human_worker' ? 'bg-sky-500/20 border-sky-500/60 text-white shadow-sm ring-1 ring-sky-500/50' : 'bg-[#182030] border-[#2a3752] text-slate-400 hover:text-slate-200'"
+                        class="p-3 rounded-xl border text-left transition flex flex-col justify-between gap-1.5 group">
+                  <div>
+                    <div class="font-bold text-xs text-sky-400 flex items-center justify-between">
+                      <span>💼 真实打工人共鸣</span>
+                      <span v-if="settings.comment_style === 'human_worker'" class="text-[10px] bg-sky-500/30 text-sky-300 px-1.5 py-0.2 rounded font-mono">当前生效</span>
+                    </div>
+                    <div class="text-[11px] text-slate-300 mt-1 leading-snug">
+                      真实扎心、打工人视角、自嘲自黑、生活共鸣感拉满、反内卷。
+                    </div>
+                  </div>
+                  <div class="text-[10px] font-mono text-slate-500 pt-1.5 border-t border-slate-800">
+                    常用: "破防了"、"谁懂啊😭"、"开局暴击"、"资本家看了落泪"
+                  </div>
+                </button>
+
+                <!-- 3. 抽象冲浪乐子人 -->
+                <button type="button" @click="settings.comment_style = 'human_meme'; autoSaveSettings()"
+                        :class="settings.comment_style === 'human_meme' ? 'bg-purple-500/20 border-purple-500/60 text-white shadow-sm ring-1 ring-purple-500/50' : 'bg-[#182030] border-[#2a3752] text-slate-400 hover:text-slate-200'"
+                        class="p-3 rounded-xl border text-left transition flex flex-col justify-between gap-1.5 group">
+                  <div>
+                    <div class="font-bold text-xs text-purple-400 flex items-center justify-between">
+                      <span>🤣 抽象冲浪乐子人</span>
+                      <span v-if="settings.comment_style === 'human_meme'" class="text-[10px] bg-purple-500/30 text-purple-300 px-1.5 py-0.2 rounded font-mono">当前生效</span>
+                    </div>
+                    <div class="text-[11px] text-slate-300 mt-1 leading-snug">
+                      抽象幽默、网梗丰富、欢脱解构、大笑乐子人、会玩有梗。
+                    </div>
+                  </div>
+                  <div class="text-[10px] font-mono text-slate-500 pt-1.5 border-t border-slate-800">
+                    常用: "尊嘟假嘟"、"大受震撼"、"哈哈哈哈哈"、"蚌埠住了"
+                  </div>
+                </button>
+
+                <!-- 4. 刁钻清醒洞察 -->
+                <button type="button" @click="settings.comment_style = 'human_insight'; autoSaveSettings()"
+                        :class="settings.comment_style === 'human_insight' ? 'bg-emerald-500/20 border-emerald-500/60 text-white shadow-sm ring-1 ring-emerald-500/50' : 'bg-[#182030] border-[#2a3752] text-slate-400 hover:text-slate-200'"
+                        class="p-3 rounded-xl border text-left transition flex flex-col justify-between gap-1.5 group">
+                  <div>
+                    <div class="font-bold text-xs text-emerald-400 flex items-center justify-between">
+                      <span>🧐 刁钻清醒洞察</span>
+                      <span v-if="settings.comment_style === 'human_insight'" class="text-[10px] bg-emerald-500/30 text-emerald-300 px-1.5 py-0.2 rounded font-mono">当前生效</span>
+                    </div>
+                    <div class="text-[11px] text-slate-300 mt-1 leading-snug">
+                      反常识思维、发现推文里别人没注意到的刁钻细节、灵魂反问、一语中的。
+                    </div>
+                  </div>
+                  <div class="text-[10px] font-mono text-slate-500 pt-1.5 border-t border-slate-800">
+                    常用: "反过来想一下"、"盲点被你发现了"、"仔细想想"
+                  </div>
+                </button>
+
+                <!-- 5. 随性生活老友 -->
+                <button type="button" @click="settings.comment_style = 'human_daily'; autoSaveSettings()"
+                        :class="settings.comment_style === 'human_daily' ? 'bg-teal-500/20 border-teal-500/60 text-white shadow-sm ring-1 ring-teal-500/50' : 'bg-[#182030] border-[#2a3752] text-slate-400 hover:text-slate-200'"
+                        class="p-3 rounded-xl border text-left transition flex flex-col justify-between gap-1.5 group">
+                  <div>
+                    <div class="font-bold text-xs text-teal-400 flex items-center justify-between">
+                      <span>☕ 随性生活老友</span>
+                      <span v-if="settings.comment_style === 'human_daily'" class="text-[10px] bg-teal-500/30 text-teal-300 px-1.5 py-0.2 rounded font-mono">当前生效</span>
+                    </div>
+                    <div class="text-[11px] text-slate-300 mt-1 leading-snug">
+                      平易近人、就像刷推时随手跟博主打招呼的朋友，自然亲切、完全不端架子。
+                    </div>
+                  </div>
+                  <div class="text-[10px] font-mono text-slate-500 pt-1.5 border-t border-slate-800">
+                    常用: "我昨天也遇到过"、"太真实了"、"真别说"、"蹲后续"
+                  </div>
+                </button>
+
+                <!-- 6. 自定义活人人设 -->
+                <button type="button" @click="settings.comment_style = 'custom'; autoSaveSettings()"
+                        :class="settings.comment_style === 'custom' ? 'bg-indigo-500/20 border-indigo-500/60 text-white shadow-sm ring-1 ring-indigo-500/50' : 'bg-[#182030] border-[#2a3752] text-slate-400 hover:text-slate-200'"
+                        class="p-3 rounded-xl border text-left transition flex flex-col justify-between gap-1.5 group">
+                  <div>
+                    <div class="font-bold text-xs text-indigo-400 flex items-center justify-between">
+                      <span>✍️ 完全自定义人设</span>
+                      <span v-if="settings.comment_style === 'custom'" class="text-[10px] bg-indigo-500/30 text-indigo-300 px-1.5 py-0.2 rounded font-mono">当前生效</span>
+                    </div>
+                    <div class="text-[11px] text-slate-300 mt-1 leading-snug">
+                      在下方输入框自由填写任意人设口吻与特殊调教指令。
+                    </div>
+                  </div>
+                  <div class="text-[10px] font-mono text-slate-500 pt-1.5 border-t border-slate-800">
+                    自由指定专属语气、口癖与特殊回复规则
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            <!-- 人设微调与字数设置 -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
+              <div class="md:col-span-2">
+                <label class="text-xs text-slate-300 block mb-1">
+                  <span>🎯 账号人群画像与赛道定位</span>
+                  <span class="text-slate-500 text-[10px] ml-1">(定义账号主理人的身份与赛道范围，AI 会以此自动过滤女性美妆/广告推文)</span>
+                </label>
+                <textarea v-model="settings.account_persona" rows="2" @change="autoSaveSettings"
+                          placeholder="例如：中文互联网资深冲浪活人博主，接地气、有网梗、幽默辛辣、反内卷，聚焦科技、数码、商业、职场现实与生活趣闻..."
+                          class="w-full bg-[#182030] border border-[#2a3752] rounded-xl p-3 text-xs text-white focus:outline-none focus:border-amber-500"></textarea>
+              </div>
+
+              <div>
+                <label class="text-xs text-slate-300 block mb-1">
+                  <span>✍️ 自定义补充微调提示词 (选填)</span>
+                  <span class="text-slate-500 text-[10px] ml-1">(如特定口癖、行业背景)</span>
+                </label>
+                <input type="text" v-model="settings.comment_style_prompt" @change="autoSaveSettings"
+                       placeholder="例如：多用互联网大厂黑话调侃、语气更厌世自嘲一些"
+                       class="w-full bg-[#182030] border border-[#2a3752] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500">
+              </div>
+
+              <div>
+                <label class="text-xs text-slate-300 block mb-1">
+                  <span>📏 单条神评字数上限 (推荐 30~45 字)</span>
+                  <span class="text-slate-500 text-[10px] ml-1">(保证真人短句完整不留半截)</span>
+                </label>
+                <input type="number" v-model.number="settings.max_comment_length" min="15" max="80" @change="autoSaveSettings"
+                       class="w-full bg-[#182030] border border-[#2a3752] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500">
+              </div>
+            </div>
+
+            <!-- 去 AI 味硬核法则说明卡片 -->
+            <div class="bg-[#182030]/60 border border-[#232d42] rounded-xl p-3.5 space-y-2">
+              <div class="text-xs font-bold text-rose-400 flex items-center gap-1.5">
+                <span>🛡️</span> 去 AI 假人味硬核铁律 (系统底层已强制注入)：
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] text-slate-400">
+                <div class="bg-[#111622] p-2.5 rounded-lg border border-[#1f293d]">
+                  <b class="text-slate-200 block mb-0.5">❌ 严禁对仗排比打油诗</b>
+                  杜绝“A不失业，改行做B”、“A坏了，B还在C”等典型 AI 机械对仗句式。
+                </div>
+                <div class="bg-[#111622] p-2.5 rounded-lg border border-[#1f293d]">
+                  <b class="text-slate-200 block mb-0.5">❌ 严禁空洞套话与总结</b>
+                  杜绝“不得不说”、“属实是”、“可以说非常”、“太棒了学到了”，严禁宏大叙事。
+                </div>
+                <div class="bg-[#111622] p-2.5 rounded-lg border border-[#1f293d]">
+                  <b class="text-slate-200 block mb-0.5">✅ 抓具体细节与情绪共鸣</b>
+                  抓推文最荒谬或扎心的细节切入，带自然口语与精准 Emoji，随手敲出真人口气。
                 </div>
               </div>
             </div>
@@ -1908,6 +2130,7 @@
         const activeSettingCategory = ref('ai');
         const settingCategories = [
           { id: 'ai', name: 'AI 模型接口', icon: '🤖', badge: 'LLM API' },
+          { id: 'persona', name: '活人人设与神评风格', icon: '🎭', badge: '活人感' },
           { id: 'strategy', name: '发评频率与模式', icon: '⚡', badge: '模式' },
           { id: 'filter', name: '热帖与大V过滤', icon: '🔥', badge: '过滤' },
           { id: 'growth', name: '二阶跟帖与防坑', icon: '🚀', badge: '加权' },
@@ -2471,7 +2694,9 @@
           only_verified_users: false,
           target_language: 'zh',
           filter_cosmetics: true,
-          account_persona: '中文泛互联网综合账号，聚焦科技数码、互联网商业、社会现实梗、生活趣闻、硬核幽默神评。严禁参与女性美妆护肤、化妆品推销及异国外语内容。',
+          comment_style: 'human_spicy',
+          comment_style_prompt: '',
+          account_persona: '中文互联网资深冲浪活人博主，接地气、有网梗、幽默辛辣、反内卷，聚焦科技、数码、商业、职场现实与生活趣闻。严禁参与女性美妆护肤、化妆品推销及异国外语广告。',
           enable_second_reply: true,
           max_second_replies_per_tweet: 1,
           daily_second_reply_limit: 20,
@@ -2717,13 +2942,16 @@
           fetchStatus();
         };
 
+        const testStyle = ref('human_spicy');
+
         const runTestGenerate = async () => {
+          if (!testInput.value.trim()) return;
           testing.value = true;
           try {
             const res = await fetch('/api/test-generate', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ tweet_text: testInput.value })
+              body: JSON.stringify({ tweet_text: testInput.value, style: testStyle.value })
             });
             testResult.value = await res.json();
           } catch (e) {
@@ -3035,6 +3263,7 @@
           testInput,
           testResult,
           testing,
+          testStyle,
           blockedKeywords,
           newKeywordInput,
           addKeyword,

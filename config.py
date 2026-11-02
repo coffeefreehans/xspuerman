@@ -123,7 +123,7 @@ LLM_MODEL = os.getenv("LLM_MODEL", "deepseek-chat")
 
 # Automation & Safety Settings
 DAILY_LIMIT = int(os.getenv("DAILY_LIMIT", "200"))
-MAX_COMMENT_LENGTH = int(os.getenv("MAX_COMMENT_LENGTH", "25"))
+MAX_COMMENT_LENGTH = int(os.getenv("MAX_COMMENT_LENGTH", "35"))
 MIN_DELAY_SECONDS = int(os.getenv("MIN_DELAY_SECONDS", "240"))
 MAX_DELAY_SECONDS = int(os.getenv("MAX_DELAY_SECONDS", "420"))
 
@@ -140,12 +140,14 @@ MAX_TWEET_AGE_MINUTES = int(os.getenv("MAX_TWEET_AGE_MINUTES", "240")) # 推文�
 ENABLE_FRESH_FILTER = os.getenv("ENABLE_FRESH_FILTER", "false").lower() == "true" # 兼容保留
 ONLY_VERIFIED_USERS = os.getenv("ONLY_VERIFIED_USERS", "false").lower() == "true"
 
-# 人群画像与赛道过滤设置
+# 人群画像与活人评论人设风格
 TARGET_LANGUAGE = os.getenv("TARGET_LANGUAGE", "zh")  # zh (仅中文), all (不限)
 FILTER_COSMETICS = os.getenv("FILTER_COSMETICS", "true").lower() == "true"
+COMMENT_STYLE = os.getenv("COMMENT_STYLE", "human_spicy")  # human_spicy(毒舌吐槽), human_worker(打工人共鸣), human_meme(冲浪乐子人), human_insight(清醒洞察), human_daily(随性老友), custom(自定义)
+COMMENT_STYLE_PROMPT = os.getenv("COMMENT_STYLE_PROMPT", "")
 ACCOUNT_PERSONA = os.getenv(
     "ACCOUNT_PERSONA",
-    "中文泛互联网综合账号，聚焦科技数码、互联网商业、社会现实梗、生活趣闻、硬核幽默神评。严禁参与女性美妆护肤、化妆品推销及异国外语内容。"
+    "中文互联网资深冲浪活人博主，接地气、有网梗、幽默辛辣、反内卷，聚焦科技、数码、商业、职场现实与生活趣闻。严禁参与女性美妆护肤、化妆品推销及异国外语广告。"
 )
 
 

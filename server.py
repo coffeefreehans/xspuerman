@@ -44,6 +44,7 @@ class TargetModel(BaseModel):
 
 class TestGenerateRequest(BaseModel):
     tweet_text: str
+    style: str = "" 
 
 class CookieLoginRequest(BaseModel):
     cookie_str: str
@@ -94,7 +95,9 @@ class ConfigUpdateRequest(BaseModel):
     enable_health_check: bool = True
     target_language: str = "zh"
     filter_cosmetics: bool = True
-    account_persona: str = "中文泛互联网综合账号，聚焦科技数码、互联网商业、社会现实梗、生活趣闻、硬核幽默神评。严禁参与女性美妆护肤、化妆品推销及异国外语内容。" 
+    comment_style: str = "human_spicy"
+    comment_style_prompt: str = ""
+    account_persona: str = "中文互联网资深冲浪活人博主，接地气、有网梗、幽默辛辣、反内卷，聚焦科技、数码、商业、职场现实与生活趣闻。严禁参与女性美妆护肤、化妆品推销及异国外语广告。" 
 
 def parse_twitter_cookies(text: str) -> dict:
     text = text.strip()
@@ -607,15 +610,19 @@ def trigger_health_check():
 def test_generate(req: TestGenerateRequest):
     if not req.tweet_text.strip():
         raise HTTPException(status_code=400, detail="推文内容不能为空")
-    max_len = getattr(config, "MAX_COMMENT_LENGTH", 25)
+    max_len = getattr(config, "MAX_COMMENT_LENGTH", 35)
     hit_kw = bot_service.find_blocked_keyword(req.tweet_text)
-    reply = llm_client.generate_reply(req.tweet_text, max_chars=max_len)
+    style = req.style if req.style else getattr(config, "COMMENT_STYLE", "human_spicy")
+    reply = llm_client.generate_reply(req.tweet_text, max_chars=max_len, style_override=style)
+    style_info = getattr(llm_client, "HUMAN_COMMENT_STYLES", {}).get(style, {})
     return {
         "reply": reply,
         "length": len(reply),
         "is_valid": len(reply) <= max_len,
         "max_length": max_len,
-        "blocked_keyword": hit_kw
+        "blocked_keyword": hit_kw,
+        "style": style,
+        "style_name": style_info.get("name", "活人神评")
     }
 
 class TweetRewriteRequest(BaseModel):
@@ -682,7 +689,10 @@ def get_config():
         "enable_health_check": getattr(config, "ENABLE_HEALTH_CHECK", True),
         "target_language": getattr(config, "TARGET_LANGUAGE", "zh"),
         "filter_cosmetics": getattr(config, "FILTER_COSMETICS", True),
-        "account_persona": getattr(config, "ACCOUNT_PERSONA", "中文泛互联网综合账号，聚焦科技数码、互联网商业、社会现实梗、生活趣闻、硬核幽默神评。严禁参与女性美妆护肤、化妆品推销及异国外语内容。")
+        "comment_style": getattr(config, "COMMENT_STYLE", "human_spicy"),
+        "comment_style_prompt": getattr(config, "COMMENT_STYLE_PROMPT", ""),
+        "comment_styles": getattr(llm_client, "HUMAN_COMMENT_STYLES", {}),
+        "account_persona": getattr(config, "ACCOUNT_PERSONA", "中文互联网资深冲浪活人博主，接地气、有网梗、幽默辛辣、反内卷，聚焦科技、数码、商业、职场现实与生活趣闻。严禁参与女性美妆护肤、化妆品推销及异国外语广告。")
     }
 
 @app.post("/api/config")
@@ -724,6 +734,8 @@ DAILY_SECOND_REPLY_LIMIT={req.daily_second_reply_limit}
 ENABLE_HEALTH_CHECK={str(req.enable_health_check).lower()}
 TARGET_LANGUAGE={req.target_language}
 FILTER_COSMETICS={str(req.filter_cosmetics).lower()}
+COMMENT_STYLE={req.comment_style}
+COMMENT_STYLE_PROMPT={req.comment_style_prompt}
 ACCOUNT_PERSONA={req.account_persona}
 USE_CDP={str(req.use_cdp).lower()}
 CDP_URL={req.cdp_url}
@@ -762,6 +774,8 @@ CLOSE_TO_TRAY={str(req.close_to_tray).lower()}
     config.ENABLE_HEALTH_CHECK = req.enable_health_check
     config.TARGET_LANGUAGE = req.target_language
     config.FILTER_COSMETICS = req.filter_cosmetics
+    config.COMMENT_STYLE = req.comment_style
+    config.COMMENT_STYLE_PROMPT = req.comment_style_prompt
     config.ACCOUNT_PERSONA = req.account_persona
     config.USE_CDP = req.use_cdp
     config.CDP_URL = req.cdp_url

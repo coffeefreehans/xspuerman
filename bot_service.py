@@ -1265,7 +1265,7 @@ class BotService:
                         continue
 
                     self.log(f"发现网友回复，准备进行第 {curr_count + 1}/{max_followup} 次二阶接梗: \"{target_text[:35]}...\"", "info")
-                    reply_prompt = f"有推特网友对我刚才的神评回复了内容：“{target_text[:70]}”。请针对性输出一句简短、幽默、高网感的互动接梗（不超过25字，严禁建政）："
+                    reply_prompt = f"有推特网友对我刚才的推特神评回复了内容：“{target_text[:70]}”。请作为真实活人博主输出一句简短、接地气、有梗的真人互动接梗（不超过35字，严禁建政）："
                     followup_comment = llm_client.generate_reply(reply_prompt)
 
                     if followup_comment:

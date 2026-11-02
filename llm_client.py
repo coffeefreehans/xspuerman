@@ -28,7 +28,7 @@ def clean_comment(text: str, max_chars: int = None) -> str:
     if not text:
         return ""
     if max_chars is None:
-        max_chars = getattr(config, "MAX_COMMENT_LENGTH", 25)
+        max_chars = getattr(config, "MAX_COMMENT_LENGTH", 35)
 
     # 1. 彻底过滤思考模型（如 DeepSeek-R1 等）可能带有的 <think>...</think> 思考内容
     text = re.sub(r"<think>[\s\S]*?</think>", "", text, flags=re.DOTALL)
@@ -70,10 +70,79 @@ def is_english(text: str) -> bool:
     total_alpha = sum(1 for c in text if c.isalpha())
     return (ascii_chars / total_alpha) > 0.6 if total_alpha > 0 else True
 
-def call_gemini(tweet_text: str, max_chars: int = None) -> str:
-    """调用 Google Gemini 官方 API 生成简短神评"""
+HUMAN_COMMENT_STYLES = {
+    "human_spicy": {
+        "name": "🎭 毒舌吐槽嘴替 (推荐)",
+        "tag": "毒舌吐槽",
+        "desc": "反讽犀利、辛辣幽默、嘴毒心善、精准戳破虚伪与荒谬，像一个说话又损又清醒的毒舌损友。口吻常用“不是哥们”、“建议查查不像演的”、“算盘珠子都崩我脸上了”、“这波把……玩明白了”。"
+    },
+    "human_worker": {
+        "name": "💼 真实打工人共鸣",
+        "tag": "打工人共鸣",
+        "desc": "真实扎心、打工人视角、自嘲自黑、生活共鸣感拉满、反内卷。口吻常用“破防了”、“谁懂啊😭”、“开局暴击”、“灵魂还在床上”、“资本家看了都落泪”。"
+    },
+    "human_meme": {
+        "name": "🤣 抽象冲浪乐子人",
+        "tag": "冲浪乐子人",
+        "desc": "抽象幽默、网梗丰富、欢脱解构、大笑乐子人、会玩有梗。口吻常用“尊嘟假嘟”、“大受震撼”、“哈哈哈哈哈”、“真别说”、“蚌埠住了”。"
+    },
+    "human_insight": {
+        "name": "🧐 刁钻清醒洞察",
+        "tag": "清醒洞察",
+        "desc": "反常识思维、发现推文里别人没注意到的刁钻细节、灵魂反问、一语中的。口吻常用“反过来想一下”、“盲点被你发现了”、“真正的赢家其实是”、“仔细想想”。"
+    },
+    "human_daily": {
+        "name": "☕ 随性生活老友",
+        "tag": "随性老友",
+        "desc": "平易近人、就像刷推时随手跟博主打招呼的朋友，自然亲切、完全不端架子。口吻常用“我昨天也遇到过”、“太真实了”、“真别说”、“蹲一个后续”。"
+    },
+    "custom": {
+        "name": "✍️ 自定义活人人设",
+        "tag": "自定义",
+        "desc": "完全遵循自定义提示词的人设与口吻进行即兴发挥。"
+    }
+}
+
+
+def build_human_system_prompt(max_chars: int = 35, style_override: str = None) -> str:
+    style_key = style_override or getattr(config, "COMMENT_STYLE", "human_spicy")
+    style_info = HUMAN_COMMENT_STYLES.get(style_key, HUMAN_COMMENT_STYLES["human_spicy"])
+    persona = getattr(config, "ACCOUNT_PERSONA", "").strip() or "中文互联网资深冲浪活人博主，接地气、有梗、幽默辛辣、反内卷，聚焦科技、数码、商业、职场现实与生活趣闻"
+    custom_prompt = getattr(config, "COMMENT_STYLE_PROMPT", "").strip()
+
+    custom_section = f"\n【额外个性化微调指令】：{custom_prompt}" if custom_prompt else ""
+
+    return (
+        f"你是一个真实活跃在推特(X)上的中文互联网冲浪活人博主。你的评论必须具备强烈的【真实活人感】与【自然情绪】，绝不能有一丝一毫的机器味、AI感、文案味或行业通稿公关味。\n\n"
+        f"【我的账号人群画像与赛道定位】：{persona}\n"
+        f"【当前评论风格与说话口吻】：{style_info['name']}\n"
+        f"【风格指导】：{style_info['desc']}{custom_section}\n\n"
+        "【第一步：赛道与话题属性审查（坚决不碰建政，严格契合画像）】：\n"
+        "1. 如果该推文属于任何形式的【建政、政治辩论、时政争议、体制批判、高层人事、党政公报、阵营对立谩骂、涉华/涉外政治敏感争论】：\n"
+        "   👉 必须绝对拒绝参与评论，直接回复单词：SKIP_POLITICS，严禁输出任何评论、解释或反驳！\n"
+        "2. 如果该推文属于【女性美妆护肤、化妆品推销、女性穿搭包包、日韩外语异国广告营销、带货刷量】，或与本账号画像定位严重不符：\n"
+        "   👉 必须绝对拒绝发评，直接回复单词：SKIP_NICHE，严禁无脑参与！\n\n"
+        "【第二步：真实活人即兴高赞神评法则】：\n"
+        "1. 【像真人随手敲的】：口语化、接地气、有真实情绪（吐槽、扎心、自嘲、反讽、共鸣、会心一笑），严禁像专家说教或行业分析师总结。\n"
+        "2. 【抓具体细节与痛点切入】：绝不空洞复述推文！抓住推文里最扎心、最荒谬或最具共鸣的一个具体细节或反常识逻辑接梗。\n"
+        "3. 【句式自然，带活人口吻】：允许自然使用生活化口语助词，可自然搭配 1 个符合语境情绪的常用 Emoji（如 😂、💀、👀、🤣、😭、🙏），绝不过度堆砌。\n"
+        "4. 【死命令 · 严禁 AI 味假人套话】：\n"
+        "   - 严禁对仗工整的对联/打油诗排比句式（如“A不失业，改行做B”这类典型的 AI 机械结构）！\n"
+        "   - 严禁假人死板套话：“不得不说”、“属实是”、“可以说非常”、“太棒了”、“学到了”、“非常有启发”。\n"
+        "   - 严禁宏大叙事与总结升华。\n\n"
+        "【核心输出要求】：\n"
+        "1. 若话题涉及建政/政治：只回复 SKIP_POLITICS。\n"
+        "2. 若话题属于女性美妆/外语广告/不相关赛道：只回复 SKIP_NICHE。\n"
+        f"3. 若为正常话题短评：控制在 12 ~ {max_chars} 个字以内，必须是一句自然完整收尾的话，语义闭合，不留半截。\n"
+        "4. 底线红线：绝不输出反华或诋毁中国的内容。\n"
+        "5. 纯净输出：只输出评论纯文本本身，严禁带任何双引号、前后缀或标签说明。"
+    )
+
+
+def call_gemini(tweet_text: str, max_chars: int = None, style_override: str = None) -> str:
+    """调用 Google Gemini 官方 API 生成具备强烈真实活人感的高网感神评"""
     if max_chars is None:
-        max_chars = getattr(config, "MAX_COMMENT_LENGTH", 25)
+        max_chars = getattr(config, "MAX_COMMENT_LENGTH", 35)
     model_name = config.LLM_MODEL if config.LLM_MODEL else "gemini-1.5-flash"
     if not model_name.startswith("models/"):
         model_path = f"models/{model_name}"
@@ -81,20 +150,8 @@ def call_gemini(tweet_text: str, max_chars: int = None) -> str:
         model_path = model_name
     url = f"https://generativelanguage.googleapis.com/v1beta/{model_path}:generateContent?key={config.LLM_API_KEY}"
     headers = {"Content-Type": "application/json"}
-    prompt = (
-        "你是一个推特(X)高网感运营专家。你的首要任务是严格把关推文的话题领域：\n\n"
-        "【第一步：话题属性研判（坚决不碰建政）】：\n"
-        "请首先审查目标推文的话题。如果该推文属于任何形式的【建政、政治辩论、时政争议、体制批判、高层人事、党政公报、阵营对立谩骂、涉华/涉外政治敏感争论】：\n"
-        "👉 必须绝对拒绝参与评论，直接回复单词：SKIP_POLITICS，严禁输出任何评论、解释或反驳！\n\n"
-        "【第二步：非政治泛娱乐推文即兴神评】：\n"
-        "只有当确认推文属于【科技、数码、AI、商业经济、生活趣闻、职场、搞笑、情感、设计、美食、萌宠】等健康的非政治泛话题时，才为它即兴输出一条幽默、犀利、有网感的短评。\n\n"
-        "【核心要求】：\n"
-        "1. 若话题涉及建政/政治：只回复 SKIP_POLITICS。\n"
-        f"2. 若为正常话题短评：严格控制在 {max_chars} 个字以内，必须是一句完整收尾的话，不留半截。\n"
-        "3. 底线红线：绝不输出反华或诋毁中国的内容。\n"
-        "4. 纯净输出：只输出评论纯文本本身，严禁带任何引号、前后缀或标签说明。\n\n"
-        f"目标推文: {tweet_text}"
-    )
+    system_inst = build_human_system_prompt(max_chars=max_chars, style_override=style_override)
+    prompt = f"{system_inst}\n\n目标推文: {tweet_text}" 
     payload = {
         "contents": [
             {
@@ -222,18 +279,18 @@ def test_llm_connection(provider: str, api_key: str, base_url: str, model: str) 
         except Exception as e:
             return {"success": False, "error": f"测试异常: {e}"}
 
-def generate_reply(tweet_text: str, max_chars: int = None) -> str:
+def generate_reply(tweet_text: str, max_chars: int = None, style_override: str = None) -> str:
     """
     统一生成入口：
-    调用大模型进行针对性语义分析与短评生成。
-    支持普通模型与思考模型 (DeepSeek-R1, o1, etc.)，自动分配充足 tokens 避免思考截断。
+    调用大模型生成具备极强【真实活人感】的高赞推评。
+    融合真实人设、场景情绪共鸣与去 AI 化规则，彻底杜绝对联排比与假人死板套话。
     【死命令】：若模型响应超时、接口报错或无有效生成内容，直接返回空字符串，绝不进行任何模板套话兜底！
     """
     global _last_error
     _last_error = ""
 
     if max_chars is None:
-        max_chars = getattr(config, "MAX_COMMENT_LENGTH", 25)
+        max_chars = getattr(config, "MAX_COMMENT_LENGTH", 35)
 
     has_custom_key = config.LLM_API_KEY and config.LLM_API_KEY != "your_api_key_here" and not config.LLM_API_KEY.startswith("sk-xxxx")
 
@@ -245,32 +302,14 @@ def generate_reply(tweet_text: str, max_chars: int = None) -> str:
     try:
         raw_content = ""
         if config.LLM_PROVIDER == "gemini":
-            raw_content = call_gemini(tweet_text, max_chars=max_chars)
+            raw_content = call_gemini(tweet_text, max_chars=max_chars, style_override=style_override)
         else:
             url = f"{config.LLM_BASE_URL.rstrip('/')}/chat/completions"
             headers = {
                 "Content-Type": "application/json",
                 "Authorization": f"Bearer {config.LLM_API_KEY}"
             }
-            persona = getattr(config, "ACCOUNT_PERSONA", "").strip() or "中文泛互联网综合账号，聚焦科技数码、互联网商业、社会现实梗、生活趣闻、硬核幽默神评"
-            system_prompt = (
-                f"你是一个推特(X)高网感运营专家。你代表一个具有明确人群画像与调性的账号：\n"
-                f"【我的账号人群画像与赛道定位】：{persona}\n\n"
-                "你的首要任务是严格审查推文的话题领域与赛道匹配度：\n\n"
-                "【第一步：赛道与话题属性审查（坚决不碰建政，严格契合画像）】：\n"
-                "1. 如果该推文属于任何形式的【建政、政治辩论、时政争议、体制批判、高层人事、党政公报、阵营对立谩骂、涉华/涉外政治敏感争论】：\n"
-                "   👉 必须绝对拒绝参与评论，直接回复单词：SKIP_POLITICS，严禁输出任何评论、解释或反驳！\n"
-                "2. 如果该推文属于【女性美妆护肤、化妆品推销、女性穿搭包包、日韩外语异国广告营销、带货刷量】，或与本账号画像定位严重不符：\n"
-                "   👉 必须绝对拒绝发评，直接回复单词：SKIP_NICHE，严禁无脑参与！\n\n"
-                "【第二步：契合画像的即兴高赞神评】：\n"
-                "只有当确认推文属于与账号画像契合的健康话题时，才为它即兴输出一条幽默、犀利、有网感、符合本账号调性的神评。\n\n"
-                "【核心要求】：\n"
-                "1. 若话题涉及建政/政治：只回复 SKIP_POLITICS。\n"
-                "2. 若话题属于女性美妆/外语广告/不相关赛道：只回复 SKIP_NICHE。\n"
-                f"3. 若为正常话题短评：严格控制在 {max_chars} 个字以内，必须是一句完整收尾的话，不留半截。\n"
-                "4. 底线红线：绝不输出反华或诋毁中国的内容。\n"
-                "5. 纯净输出：只输出评论纯文本本身，严禁带任何引号、前后缀或标签说明。"
-            )
+            system_prompt = build_human_system_prompt(max_chars=max_chars, style_override=style_override)
             # 彻底取消任何人为的 max_tokens 限制！由模型在提示词引导下自然结束，彻底杜绝任何思考模型因 token 上限被中断
             payload = {
                 "model": config.LLM_MODEL,
@@ -278,7 +317,7 @@ def generate_reply(tweet_text: str, max_chars: int = None) -> str:
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": tweet_text}
                 ],
-                "temperature": 0.8
+                "temperature": 0.85
             }
             resp = requests.post(url, headers=headers, json=payload, timeout=30)
             if resp.status_code != 200:
