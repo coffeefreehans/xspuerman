@@ -1005,8 +1005,9 @@ def api_fetch_all_imitation_tweets():
     imitate_users = [
         t.get("username", "").strip().lstrip("@")
         for t in targets
-        if t.get("action_type", "both") in ["imitate", "both"] and t.get("username")
+        if (t.get("action_type") or "both") in ["imitate", "both"] and t.get("username")
     ]
+    imitate_users = list(dict.fromkeys(filter(None, imitate_users)))
 
     if not imitate_users:
         raise HTTPException(status_code=400, detail="当前暂无已添加的仿写博主")

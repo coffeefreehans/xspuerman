@@ -2501,7 +2501,13 @@
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ username: username })
             });
-            const data = await res.json();
+            let data = {};
+            try {
+              data = await res.json();
+            } catch (_) {
+              const text = await res.text().catch(() => '');
+              data = { detail: text || `HTTP ${res.status}` };
+            }
             if (res.ok) {
               scrapingStatus.value = {
                 is_scraping: true,
@@ -2511,7 +2517,7 @@
               };
               pollScrapeStatus();
             } else {
-              alert(data.detail || '启动抓取失败');
+              alert(data.detail || data.message || '启动抓取失败');
             }
           } catch (e) {
             alert('抓取请求异常: ' + e);
@@ -2543,7 +2549,13 @@
           isFetchingAll.value = true;
           try {
             const res = await fetch('/api/imitation/tweets/fetch-all', { method: 'POST' });
-            const data = await res.json();
+            let data = {};
+            try {
+              data = await res.json();
+            } catch (_) {
+              const text = await res.text().catch(() => '');
+              data = { detail: text || `HTTP ${res.status}` };
+            }
             if (res.ok) {
               scrapingStatus.value = {
                 is_scraping: true,
@@ -2553,7 +2565,7 @@
               };
               pollScrapeStatus();
             } else {
-              alert(data.detail || '启动批量抓取失败');
+              alert(data.detail || data.message || '启动批量抓取失败');
               isFetchingAll.value = false;
             }
           } catch (e) {
