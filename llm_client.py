@@ -24,7 +24,7 @@ def _set_last_error(msg: str):
     _last_error = msg
 
 def clean_comment(text: str, max_chars: int = None) -> str:
-    """清理和规范化评论文本，保证句子完整闭合，绝对严禁截断成半句话或残字"""
+    """清理和规范化评论文本，严格遵守字数上限，保证句子完整闭合，绝对不截断半句话"""
     if not text:
         return ""
     if max_chars is None:
@@ -41,46 +41,31 @@ def clean_comment(text: str, max_chars: int = None) -> str:
     cleaned = re.sub(r"^\d+[\.\、\s]+", "", cleaned)
     cleaned = cleaned.strip()
 
-    # 清理句末遗留的未闭合逗号/顿号/分号，避免末尾挂逗号
+    # 4. 清理句末遗留的未闭合逗号/顿号/分号
     cleaned = re.sub(r"[，,；;、\s]+$", "。", cleaned)
     cleaned = re.sub(r"^[，,；;、\s]+", "", cleaned)
 
-    # 如果小于等于安全上限，直接返回完整句子
+    # 5. 如果小于等于最大允许字数，直接返回完整句子（严格遵守用户设定的字数上限）
     if len(cleaned) <= max_chars:
         return cleaned
 
-    # 4. 【核心容差保护】：如果超标在合理容差范围内（8字以内），且是一句自然完整的短句，
-    #    绝不因差 1-3 个字而暴力切片残害成半句话（如绝不把“承包了健身房”硬切成“承包了健”！）
-    tolerance = 8
-    if len(cleaned) <= max_chars + tolerance:
-        return cleaned
-
-    # 5. 如果确实超出容差范围，优先在前半句的自然标点处做完整断句（寻找逗号、分号、破折号）
+    # 6. 如果超出了用户设定的字数：优先寻找在 max_chars 以内的自然分句标点（逗号、句号、感叹号、问号）
     puncts = ["，", "。", "！", "？", "!", "?", "；", ";", "~", "…", "——"]
     best_cut = -1
-    for i in range(max_chars, 5, -1):
-        if i < len(cleaned) and cleaned[i-1] in puncts:
+    for i in range(max_chars, 4, -1):
+        if i <= len(cleaned) and cleaned[i-1] in puncts:
             best_cut = i
             break
 
     if best_cut > 0:
         truncated = cleaned[:best_cut].strip()
-        # 将结尾逗号或分号闭合为句号，使语义完整
-        truncated = re.sub(r"[，；,;~…]+$", "。", truncated)
-        return truncated
+        truncated = re.sub(r"[，；,;~…、]+$", "。", truncated)
+        if len(truncated) <= max_chars:
+            return truncated
 
-    # 6. 若在 max_chars 前未找到标点，向后微调探索最近的句末标点（超标不超过 10 字）
-    for i in range(max_chars, min(len(cleaned), max_chars + 10)):
-        if cleaned[i] in puncts:
-            return cleaned[:i+1].strip()
-
-    # 7. 终极保护：如果全句没有合适断句标点，但整句仍在 35 字以内（推特黄金短评长度），直接放行完整句子！
-    #    完全遵循推特真人短评逻辑，宁可略长两三个字，也绝不发切断的半截残字！
-    if len(cleaned) <= 35:
-        return cleaned
-
-    # 8. 如果真是一大段又臭又长的文字（>35字）且无法优雅截断，直接判定为生成不合规（返回空），
-    #    触发系统的“不兜底换下一个”机制，誓死杜绝将半句话发送到 Twitter！
+    # 7. 严格铁律：如果超出 max_chars 且无法在标点处自然闭合完整断句，
+    #    绝对禁止在词语中间暴力切片（誓死杜绝切出“偷偷承包了健”这种残句）！
+    #    直接判定为字数超标不合格（返回空字符串 ""），触发系统不兜底规则，换下一篇推文！
     return ""
 def is_english(text: str) -> bool:
     """粗略判断推文是否主要为英文"""
@@ -158,7 +143,9 @@ def build_human_system_prompt(max_chars: int = 35, style_override: str = None) -
         "【核心输出要求】：\n"
         "1. 若话题涉及建政/政治：只回复 SKIP_POLITICS。\n"
         "2. 若话题属于女性美妆/外语广告/不相关赛道：只回复 SKIP_NICHE。\n"
-        f"3. 若为正常话题短评：极简短评，字数尽量控制在 15 ~ {max(max_chars, 25)} 字左右，必须是一句自然完整收尾的话，语义完整闭合！绝对禁止输出半句话，绝对禁止句尾断在词语中间！\n"
+        f"3. 【字数铁律 · 严格死命令】：用户已严格设定短评字数上限为：严格不得超过 {max_chars} 个字！\n"
+        f"   - 你输出的评论总字数（含标点与Emoji）必须严格控制在 5 ~ {max_chars} 个字以内！\n"
+        f"   - 必须是一句自然完整闭合的超短句子，句末自然收尾！绝对禁止超过 {max_chars} 个字！绝对禁止输出半句话！\n"
         "4. 底线红线：绝不输出反华或诋毁中国的内容。\n"
         "5. 纯净输出：只输出评论纯文本本身，严禁带任何双引号、前后缀或标签说明。"
     )
@@ -408,8 +395,25 @@ def generate_reply(tweet_text: str, max_chars: int = None, style_override: str =
             return ""
 
         cleaned = clean_comment(raw_content, max_chars=max_chars)
+        # 若初次生成字数超过用户设定的上限，自动单次极速浓缩（严格限制在 max_chars 以内，杜绝丢字或半截残句）
+        if not cleaned and len(raw_content) > max_chars:
+            try:
+                compress_prompt = f"请将下面这句话浓缩为严格在 {max_chars} 个字以内的极简完整神评（必须完整闭合，字数绝对不能超过 {max_chars} 个字，严禁说半截话，严禁断在词语中间）：\n{raw_content}"
+                if config.LLM_PROVIDER != "gemini":
+                    c_resp = requests.post(url, headers=headers, json={
+                        "model": config.LLM_MODEL,
+                        "messages": [{"role": "user", "content": compress_prompt}],
+                        "temperature": 0.5
+                    }, timeout=12)
+                    if c_resp.status_code == 200:
+                        c_text = c_resp.json()["choices"][0]["message"].get("content", "")
+                        cleaned = clean_comment(c_text, max_chars=max_chars)
+            except Exception:
+                pass
+
         if not cleaned:
-            _set_last_error("模型生成结果为空或清洗后无文本")
+            _set_last_error(f"生成的评论超出设定的 {max_chars} 字上限且无法完整断句，已严格拦截并自动换下一个")
+            print(f"[字数严格拦截] {_last_error}")
             return ""
 
         # 后置校验：如果生成的评论包含政治敏感或建政词汇，坚决拦截不发
