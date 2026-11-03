@@ -24,7 +24,7 @@ def _set_last_error(msg: str):
     _last_error = msg
 
 def clean_comment(text: str, max_chars: int = None) -> str:
-    """清理和规范化评论文本，保证句子完整闭合，严禁截断成半句话"""
+    """清理和规范化评论文本，保证句子完整闭合，绝对严禁截断成半句话或残字"""
     if not text:
         return ""
     if max_chars is None:
@@ -33,37 +33,55 @@ def clean_comment(text: str, max_chars: int = None) -> str:
     # 1. 彻底过滤思考模型（如 DeepSeek-R1 等）可能带有的 <think>...</think> 思考内容
     text = re.sub(r"<think>[\s\S]*?</think>", "", text, flags=re.DOTALL)
 
-    # 2. 去除外部包裹的引号、括号和无用符号
+    # 2. 去除外部包裹的双引号、单引号、括号和无用符号
     cleaned = text.strip().strip('"\'“”‘’`*#（）()【】[]')
 
     # 3. 去除开头的“回复:”、“AI评论:”、编号等
     cleaned = re.sub(r"^(回复|评论|推评|神评|短评)[:：\s]+", "", cleaned)
-    cleaned = re.sub(r"^\d+[\.、\s]+", "", cleaned)
+    cleaned = re.sub(r"^\d+[\.\、\s]+", "", cleaned)
     cleaned = cleaned.strip()
+
+    # 清理句末遗留的未闭合逗号/顿号/分号，避免末尾挂逗号
+    cleaned = re.sub(r"[，,；;、\s]+$", "。", cleaned)
+    cleaned = re.sub(r"^[，,；;、\s]+", "", cleaned)
 
     # 如果小于等于安全上限，直接返回完整句子
     if len(cleaned) <= max_chars:
         return cleaned
 
-    # 如果超长，优先在逗号、句号、感叹号、问号处做自然截断，保留前半句完整语义
-    puncts = ["，", "。", "！", "？", "!", "?", "；", ";"]
+    # 4. 【核心容差保护】：如果超标在合理容差范围内（8字以内），且是一句自然完整的短句，
+    #    绝不因差 1-3 个字而暴力切片残害成半句话（如绝不把“承包了健身房”硬切成“承包了健”！）
+    tolerance = 8
+    if len(cleaned) <= max_chars + tolerance:
+        return cleaned
+
+    # 5. 如果确实超出容差范围，优先在前半句的自然标点处做完整断句（寻找逗号、分号、破折号）
+    puncts = ["，", "。", "！", "？", "!", "?", "；", ";", "~", "…", "——"]
     best_cut = -1
-    for i in range(min(len(cleaned), max_chars), 6, -1):
-        if cleaned[i-1] in puncts:
+    for i in range(max_chars, 5, -1):
+        if i < len(cleaned) and cleaned[i-1] in puncts:
             best_cut = i
             break
-    
+
     if best_cut > 0:
         truncated = cleaned[:best_cut].strip()
-        # 将结尾的逗号或分号转为句号，使语义完整闭合
-        truncated = re.sub(r"[，；,;]+$", "。", truncated)
+        # 将结尾逗号或分号闭合为句号，使语义完整
+        truncated = re.sub(r"[，；,;~…]+$", "。", truncated)
         return truncated
 
-    # 若未找到标点且长度超标，截取前 max_chars 个字，并检查末尾是否为未闭合的虚词
-    truncated = cleaned[:max_chars].strip()
-    truncated = re.sub(r"[和与及或但而的的在由对于把被保]$", "", truncated)
-    return truncated
+    # 6. 若在 max_chars 前未找到标点，向后微调探索最近的句末标点（超标不超过 10 字）
+    for i in range(max_chars, min(len(cleaned), max_chars + 10)):
+        if cleaned[i] in puncts:
+            return cleaned[:i+1].strip()
 
+    # 7. 终极保护：如果全句没有合适断句标点，但整句仍在 35 字以内（推特黄金短评长度），直接放行完整句子！
+    #    完全遵循推特真人短评逻辑，宁可略长两三个字，也绝不发切断的半截残字！
+    if len(cleaned) <= 35:
+        return cleaned
+
+    # 8. 如果真是一大段又臭又长的文字（>35字）且无法优雅截断，直接判定为生成不合规（返回空），
+    #    触发系统的“不兜底换下一个”机制，誓死杜绝将半句话发送到 Twitter！
+    return ""
 def is_english(text: str) -> bool:
     """粗略判断推文是否主要为英文"""
     ascii_chars = sum(1 for c in text if ord(c) < 128 and c.isalpha())
@@ -140,7 +158,7 @@ def build_human_system_prompt(max_chars: int = 35, style_override: str = None) -
         "【核心输出要求】：\n"
         "1. 若话题涉及建政/政治：只回复 SKIP_POLITICS。\n"
         "2. 若话题属于女性美妆/外语广告/不相关赛道：只回复 SKIP_NICHE。\n"
-        f"3. 若为正常话题短评：控制在 12 ~ {max_chars} 个字以内，必须是一句自然完整收尾的话，语义闭合，不留半截。\n"
+        f"3. 若为正常话题短评：极简短评，字数尽量控制在 15 ~ {max(max_chars, 25)} 字左右，必须是一句自然完整收尾的话，语义完整闭合！绝对禁止输出半句话，绝对禁止句尾断在词语中间！\n"
         "4. 底线红线：绝不输出反华或诋毁中国的内容。\n"
         "5. 纯净输出：只输出评论纯文本本身，严禁带任何双引号、前后缀或标签说明。"
     )

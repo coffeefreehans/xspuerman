@@ -939,7 +939,7 @@
                     <span v-else>@{{ h.author }}</span>
                   </td>
                   <td class="py-3.5 px-4 text-slate-300 break-words leading-relaxed align-top">{{ h.tweet_text }}</td>
-                  <td class="py-3.5 px-4 font-semibold text-emerald-400 break-words leading-relaxed align-top">"{{ h.reply_text }}"</td>
+                  <td class="py-3.5 px-4 font-semibold text-emerald-400 break-words leading-relaxed align-top">{{ h.reply_text }}</td>
                   <td class="py-3.5 px-3 text-center font-mono font-bold align-top" :class="h.likes > 0 ? 'text-amber-400' : 'text-slate-500'">
                     {{ h.likes || 0 }}
                   </td>
