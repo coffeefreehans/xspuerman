@@ -51,8 +51,10 @@ class BotService:
         self.logs = deque(maxlen=300)
         self.log_subscribers = []
         self.lock = threading.Lock()
+        self._browser_needs_restart = False
         self._in_rest_logged = False
         self._active_page = None
+        self._active_context = None
         self._last_auto_health_check = 0
         self.recent_hot_posts = []
         self._consecutive_home_empty_rounds = 0
@@ -594,7 +596,11 @@ class BotService:
             self.log(f"页面超时或未找到回复框: {tweet_url}", "warning")
             return False
         except Exception as e:
-            self.log(f"发送异常: {e}", "error")
+            if self._is_browser_closed_error(e):
+                self._browser_needs_restart = True
+                self.log(f"⚠️ 浏览器连接断开: {e}，即将自动自愈重启", "warning")
+            else:
+                self.log(f"发送异常: {e}", "error")
             return False
 
     def scan_target(self, page, target: dict) -> int:
@@ -674,6 +680,10 @@ class BotService:
                         time.sleep(1)
                     return 1
             except Exception as e:
+                if self._is_browser_closed_error(e):
+                    self._browser_needs_restart = True
+                    self.log(f"⚠️ 浏览器连接断开: {e}，即将自动自愈重启", "warning")
+                    return -2
                 self.log(f"处理指定推文异常: {e}", "error")
             return 0
 
@@ -814,6 +824,10 @@ class BotService:
                     return 1
 
         except Exception as e:
+            if self._is_browser_closed_error(e):
+                self._browser_needs_restart = True
+                self.log(f"⚠️ 浏览器连接断开: {e}，即将自动自愈重启", "warning")
+                return -2
             self.log(f"扫描 @{username} 异常: {e}", "error")
 
         return 0
@@ -1020,6 +1034,10 @@ class BotService:
                 self.log(f"💡 诊断提示：本轮时间线上有 {skipped_due_to_age} 条推文发布时间超过 {max_age} 分钟（Twitter 首页常展示数小时前的旧推荐）。若想提升发评频率，建议在设置中适度放宽抢沙发时限（如 30~60 分钟），或在【🎯 监控账号管理】中添加大 V 使用定向抢首发模式。", "info")
 
         except Exception as e:
+            if self._is_browser_closed_error(e):
+                self._browser_needs_restart = True
+                self.log(f"⚠️ 浏览器连接断开: {e}，即将自动自愈重启", "warning")
+                return -2
             self.log(f"扫描主页时间线异常: {e}", "error")
 
         self._consecutive_home_empty_rounds += 1
@@ -1090,7 +1108,9 @@ class BotService:
                 else:
                     res["visibility"] = "normal"
         except Exception as e:
-            pass
+            if self._is_browser_closed_error(e):
+                self._browser_needs_restart = True
+                self.log(f"⚠️ 浏览器连接断开: {e}，即将自动自愈重启", "warning")
 
         return res
 
@@ -1301,12 +1321,22 @@ class BotService:
                 except Exception as ce:
                     continue
         except Exception as e:
-            self.log(f"二阶跟帖巡检异常: {e}", "warning")
+            if self._is_browser_closed_error(e):
+                self._browser_needs_restart = True
+                self.log(f"⚠️ 浏览器连接断开: {e}，即将自动自愈重启", "warning")
+            else:
+                self.log(f"二阶跟帖巡检异常: {e}", "warning")
 
     def _run_standalone_action(self, action_name: str, action_func):
         """支持在工作线程运行中复用 page，或者在停止时启动独立临时浏览器执行"""
         def _exec():
-            if self.is_running and hasattr(self, "_active_page") and self._active_page:
+            if (
+                self.is_running
+                and threading.current_thread() == getattr(self, "thread", None)
+                and hasattr(self, "_active_page")
+                and self._active_page
+                and self._is_browser_healthy(getattr(self, "_active_context", None), self._active_page)
+            ):
                 try:
                     action_func(self._active_page)
                 except Exception as e:
@@ -1414,6 +1444,154 @@ class BotService:
             "hot_posts": self.get_recent_hot_posts()
         }
 
+    def _is_browser_closed_error(self, err) -> bool:
+        """识别是否属于浏览器被用户关闭、页面崩溃或 Playwright 通道断开异常"""
+        if not err:
+            return False
+        err_msg = str(err).lower()
+        keywords = [
+            "target page, context or browser has been closed",
+            "has been closed",
+            "target closed",
+            "connection closed",
+            "browser has been closed",
+            "session closed",
+            "connection reset",
+            "broken pipe"
+        ]
+        return any(k in err_msg for k in keywords)
+
+    def _is_browser_healthy(self, browser_context, page) -> bool:
+        """检查当前浏览器上下文与页面是否真实存活且可正常交互"""
+        if not browser_context or not page:
+            return False
+        try:
+            if hasattr(page, "is_closed") and page.is_closed():
+                return False
+            res = page.evaluate("() => document.readyState")
+            return bool(res)
+        except Exception:
+            return False
+
+    def _launch_browser_session(self, p, old_context=None):
+        """启动或重新启动全新的浏览器与页面会话，自动完成 CDP/独立环境启动与 Cookie 注入"""
+        if old_context:
+            try:
+                old_context.close()
+            except Exception:
+                pass
+        self._active_page = None
+        self._active_context = None
+        self._clean_lingering_locks()
+        time.sleep(1)
+
+        real_ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
+        browser_context = None
+
+        # 选项 1：直接接管已打开的真实 Chrome (通过 9222 调试端口，无需新建浏览器)
+        if getattr(config, "USE_CDP", False):
+            try:
+                cdp_url = getattr(config, "CDP_URL", "http://127.0.0.1:9222")
+                self.log(f"正在接管本地已运行 Chrome ({cdp_url})...", "info")
+                cdp_browser = p.chromium.connect_over_cdp(cdp_url)
+                browser_context = cdp_browser.contexts[0] if cdp_browser.contexts else cdp_browser.new_context()
+                self.log("成功接管当前运行中的 Chrome，无需新建浏览器！", "success")
+            except Exception as cdp_err:
+                self.log(f"接管本地 Chrome 失败: {cdp_err}，正在使用独立环境", "warning")
+
+        # 选项 2：独立启动环境
+        if browser_context is None:
+            for attempt in range(3):
+                try:
+                    browser_context = p.chromium.launch_persistent_context(
+                        user_data_dir=config.PROFILE_DIR,
+                        channel=config.BROWSER_CHANNEL,
+                        headless=config.HEADLESS,
+                        user_agent=real_ua,
+                        viewport={"width": 1280, "height": 800},
+                        args=[
+                            "--disable-blink-features=AutomationControlled",
+                            "--no-sandbox"
+                        ]
+                    )
+                    break
+                except Exception as err:
+                    if "ProcessSingleton" in str(err) and attempt < 2:
+                        self.log(f"检测到浏览器文件被占用，等待释放并重试 ({attempt+1}/3)...", "warning")
+                        self._clean_lingering_locks()
+                        time.sleep(2.5)
+                    else:
+                        raise err
+
+        # 自动注入已保存的 Twitter Cookie 授权令牌 (auth_token)，彻底告别新建浏览器登录
+        auth_token = getattr(config, "TWITTER_AUTH_TOKEN", "").strip()
+        if auth_token:
+            cookies_to_add = [
+                {
+                    "name": "auth_token",
+                    "value": auth_token,
+                    "domain": ".x.com",
+                    "path": "/",
+                    "httpOnly": True,
+                    "secure": True,
+                    "sameSite": "None"
+                },
+                {
+                    "name": "auth_token",
+                    "value": auth_token,
+                    "domain": ".twitter.com",
+                    "path": "/",
+                    "httpOnly": True,
+                    "secure": True,
+                    "sameSite": "None"
+                }
+            ]
+            ct0_val = getattr(config, "TWITTER_CT0", "").strip()
+            if ct0_val:
+                cookies_to_add.extend([
+                    {"name": "ct0", "value": ct0_val, "domain": ".x.com", "path": "/", "secure": True},
+                    {"name": "ct0", "value": ct0_val, "domain": ".twitter.com", "path": "/", "secure": True}
+                ])
+            try:
+                browser_context.add_cookies(cookies_to_add)
+                self.log("已自动应用 Twitter Cookie 授权凭据 (auth_token)，实现免登录自动化", "info")
+            except Exception as ck_err:
+                self.log(f"注入 Cookie 失败: {ck_err}", "warning")
+
+        page = browser_context.pages[0] if browser_context.pages else browser_context.new_page()
+        self._active_page = page
+        self._active_context = browser_context
+        return browser_context, page
+
+    def _ensure_active_page(self, p, browser_context, current_page):
+        """确保获得有效存活的 page 与 browser_context，支持轻量级新建 Tab 或重量级重启浏览器会话"""
+        if self._is_browser_healthy(browser_context, current_page):
+            return browser_context, current_page
+
+        # 尝试轻量级复活：如果 browser_context 仍存活，尝试获取现有未关闭的 tab 或新建 page
+        if browser_context:
+            try:
+                open_pages = [pg for pg in browser_context.pages if not pg.is_closed()]
+                if open_pages:
+                    candidate = open_pages[-1]
+                    if self._is_browser_healthy(browser_context, candidate):
+                        self._active_page = candidate
+                        self.log("🔄 检测到当前页面已失效，已自动切换至活跃标签页", "info")
+                        return browser_context, candidate
+                new_pg = browser_context.new_page()
+                if self._is_browser_healthy(browser_context, new_pg):
+                    self._active_page = new_pg
+                    self.log("🔄 检测到标签页已关闭，已自动在当前浏览器中重新拉起新页面", "info")
+                    return browser_context, new_pg
+            except Exception:
+                pass
+
+        # 重量级复活：重新拉起整个浏览器进程
+        self.log("🔄 检测到浏览器已退出或断开连接，正在自动自愈并重新拉起全新浏览器会话...", "warning")
+        browser_context, new_pg = self._launch_browser_session(p, browser_context)
+        self.log("🎉 浏览器与页面自愈恢复成功，继续执行自动化运营任务！", "success")
+        return browser_context, new_pg
+
     def _clean_lingering_locks(self):
         """清理残留的 Chrome 锁文件与僵尸进程，防止 ProcessSingleton 冲突"""
         try:
@@ -1440,214 +1618,163 @@ class BotService:
         self._clean_lingering_locks()
         time.sleep(1)
 
-        real_ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
+        while not self.stop_requested:
+            try:
+                with sync_playwright() as p:
+                    browser_context, page = self._launch_browser_session(p)
+                    self._browser_needs_restart = False
 
-        try:
-            with sync_playwright() as p:
-                browser_context = None
+                    while not self.stop_requested:
+                        # 每一轮循环开始前，严格校验浏览器与页面健康状态，若被用户关闭或崩溃断开，自动自愈！
+                        if getattr(self, "_browser_needs_restart", False) or not self._is_browser_healthy(browser_context, page):
+                            self._browser_needs_restart = False
+                            browser_context, page = self._ensure_active_page(p, browser_context, page)
 
-                # 选项 1：直接接管已打开的真实 Chrome (通过 9222 调试端口，无需新建浏览器)
-                if getattr(config, "USE_CDP", False):
-                    try:
-                        cdp_url = getattr(config, "CDP_URL", "http://127.0.0.1:9222")
-                        self.log(f"正在接管本地已运行 Chrome ({cdp_url})...", "info")
-                        cdp_browser = p.chromium.connect_over_cdp(cdp_url)
-                        browser_context = cdp_browser.contexts[0] if cdp_browser.contexts else cdp_browser.new_context()
-                        self.log("成功接管当前运行中的 Chrome，无需新建浏览器！", "success")
-                    except Exception as cdp_err:
-                        self.log(f"接管本地 Chrome 失败: {cdp_err}，正在使用独立环境", "warning")
+                        # 检查是否处于设定的休息时间段 (支持多时段暂停不发评)
+                        active_rest = self.get_active_rest_period()
+                        if active_rest:
+                            period_name = active_rest.get('name') or '休息时段'
+                            time_range = f"{active_rest.get('start')} ~ {active_rest.get('end')}"
+                            self.current_action = f"休眠休息中 ({period_name} {time_range})"
+                            if not getattr(self, "_in_rest_logged", False):
+                                self.log(f"🌙 进入休息时段【{period_name} ({time_range})】，期间暂停发评，模拟真实作息防风控...", "info")
+                                self._in_rest_logged = True
 
-                # 选项 2：独立启动环境
-                if browser_context is None:
-                    # 重试最多 3 次启动浏览器上下文，避免锁文件未完全释放
-                    for attempt in range(3):
-                        try:
-                            browser_context = p.chromium.launch_persistent_context(
-                                user_data_dir=config.PROFILE_DIR,
-                                channel=config.BROWSER_CHANNEL,
-                                headless=config.HEADLESS,
-                                user_agent=real_ua,
-                                viewport={"width": 1280, "height": 800},
-                                args=[
-                                    "--disable-blink-features=AutomationControlled",
-                                    "--no-sandbox"
-                                ]
-                            )
-                            break
-                        except Exception as err:
-                            if "ProcessSingleton" in str(err) and attempt < 2:
-                                self.log(f"检测到浏览器文件被占用，等待释放并重试 ({attempt+1}/3)...", "warning")
-                                self._clean_lingering_locks()
-                                time.sleep(2.5)
-                            else:
-                                raise err
+                            for _ in range(6):
+                                if self.stop_requested:
+                                    break
+                                time.sleep(5)
+                            continue
+                        else:
+                            if getattr(self, "_in_rest_logged", False):
+                                self.log("☀️ 休息时段已结束，自动恢复自动化扫描与发评！", "success")
+                                self._in_rest_logged = False
 
-                # 自动注入已保存的 Twitter Cookie 授权令牌 (auth_token)，彻底告别新建浏览器登录
-                auth_token = getattr(config, "TWITTER_AUTH_TOKEN", "").strip()
-                if auth_token:
-                    cookies_to_add = [
-                        {
-                            "name": "auth_token",
-                            "value": auth_token,
-                            "domain": ".x.com",
-                            "path": "/",
-                            "httpOnly": True,
-                            "secure": True,
-                            "sameSite": "None"
-                        },
-                        {
-                            "name": "auth_token",
-                            "value": auth_token,
-                            "domain": ".twitter.com",
-                            "path": "/",
-                            "httpOnly": True,
-                            "secure": True,
-                            "sameSite": "None"
-                        }
-                    ]
-                    ct0_val = getattr(config, "TWITTER_CT0", "").strip()
-                    if ct0_val:
-                        cookies_to_add.extend([
-                            {"name": "ct0", "value": ct0_val, "domain": ".x.com", "path": "/", "secure": True},
-                            {"name": "ct0", "value": ct0_val, "domain": ".twitter.com", "path": "/", "secure": True}
-                        ])
-                    try:
-                        browser_context.add_cookies(cookies_to_add)
-                        self.log("已自动应用 Twitter Cookie 授权凭据 (auth_token)，实现免登录自动化", "info")
-                    except Exception as ck_err:
-                        self.log(f"注入 Cookie 失败: {ck_err}", "warning")
-
-                page = browser_context.pages[0] if browser_context.pages else browser_context.new_page()
-                self._active_page = page
-                self._active_context = browser_context
-
-                while not self.stop_requested:
-                    # 检查是否处于设定的休息时间段 (支持多时段暂停不发评)
-                    active_rest = self.get_active_rest_period()
-                    if active_rest:
-                        period_name = active_rest.get('name') or '休息时段'
-                        time_range = f"{active_rest.get('start')} ~ {active_rest.get('end')}"
-                        self.current_action = f"休眠休息中 ({period_name} {time_range})"
-                        if not getattr(self, "_in_rest_logged", False):
-                            self.log(f"⏰ 进入休息时段【{period_name} ({time_range})】，期间暂停发评，模拟真实作息防封...", "info")
-                            self._in_rest_logged = True
-
-                        for _ in range(6):
-                            if self.stop_requested:
-                                break
-                            time.sleep(5)
-                        continue
-                    else:
-                        if getattr(self, "_in_rest_logged", False):
-                            self.log("⏰ 休息时段已结束，自动恢复自动化扫描与发评！", "success")
-                            self._in_rest_logged = False
-
-                    today_count = self.get_today_count()
-                    if today_count >= config.DAILY_LIMIT:
-                        self.current_action = "今日配额已满，等待次日"
-                        self.log(f"今日评论已满 {config.DAILY_LIMIT} 条，暂停扫描", "info")
-                        for _ in range(3600):
-                            if self.stop_requested:
-                                break
-                            time.sleep(1)
-                        continue
-
-                    mode = getattr(config, "COMMENT_MODE", "mixed")
-                    replied_in_round = 0
-
-                    if mode == "foryou":
-                        # 模式 1: 仅主页推荐流
-                        res = self.scan_home_feed(page)
-                        if res == 1:
-                            replied_in_round += 1
-                    elif mode == "targets":
-                        # 模式 2: 仅监控列表博主
-                        targets = []
-                        if os.path.exists(config.TARGETS_FILE):
-                            with open(config.TARGETS_FILE, "r", encoding="utf-8") as f:
-                                targets = json.load(f)
-
-                        if not targets:
-                            self.log("监控清单为空，请在设置中添加目标账号", "warning")
-                            time.sleep(10)
+                        today_count = self.get_today_count()
+                        if today_count >= config.DAILY_LIMIT:
+                            self.current_action = "今日配额已满，等待次日"
+                            self.log(f"今日评论已满 {config.DAILY_LIMIT} 条，暂停扫描", "info")
+                            for _ in range(3600):
+                                if self.stop_requested:
+                                    break
+                                time.sleep(1)
                             continue
 
-                        shuffled_targets = list(targets)
-                        random.shuffle(shuffled_targets)
+                        mode = getattr(config, "COMMENT_MODE", "mixed")
+                        replied_in_round = 0
 
-                        for t in shuffled_targets:
-                            if self.stop_requested:
-                                break
-                            res = self.scan_target(page, t)
-                            if res == -1:
-                                break
-                            if res == 1:
-                                replied_in_round += 1
-                    else:
-                        # 模式 3 (默认): 监控博主优先 + 日常主页时间线回复 (mixed)
-                        targets = []
-                        if os.path.exists(config.TARGETS_FILE):
-                            with open(config.TARGETS_FILE, "r", encoding="utf-8") as f:
-                                targets = json.load(f)
-
-                        # 1. 优先扫描监控目标账号 (targets.json)，若有新推文优先抢沙发神评
-                        for t in targets:
-                            if self.stop_requested:
-                                break
-                            res = self.scan_target(page, t)
-                            if res == -1:
-                                break
-                            if res == 1:
-                                replied_in_round += 1
-
-                        # 2. 日常回复核心：从自己的主页时间线 (Home Timeline) 抓取推文发评
-                        if not self.stop_requested and self.get_today_count() < config.DAILY_LIMIT:
+                        if mode == "foryou":
+                            # 模式 1: 仅主页推荐流
                             res = self.scan_home_feed(page)
                             if res == 1:
                                 replied_in_round += 1
+                        elif mode == "targets":
+                            # 模式 2: 仅监控列表博主
+                            targets = []
+                            if os.path.exists(config.TARGETS_FILE):
+                                with open(config.TARGETS_FILE, "r", encoding="utf-8") as f:
+                                    targets = json.load(f)
 
-                    # P1 算法加权: 巡检通知中心并二阶跟帖接梗互动
-                    if getattr(config, "ENABLE_SECOND_REPLY", True) and not self.stop_requested:
-                        try:
-                            self.check_notifications_and_followup(page)
-                        except Exception:
-                            pass
+                            if not targets:
+                                self.log("监控清单为空，请在设置中添加目标账号", "warning")
+                                time.sleep(10)
+                                continue
 
-                    # P0 防坑自检: 定期轻量自检（每 45 分钟巡查一次最近已发评论的展示状态）
-                    if getattr(config, "ENABLE_HEALTH_CHECK", True) and not self.stop_requested:
-                        now_t = time.time()
-                        if now_t - getattr(self, "_last_auto_health_check", 0) > 2700:
+                            shuffled_targets = list(targets)
+                            random.shuffle(shuffled_targets)
+
+                            for t in shuffled_targets:
+                                if self.stop_requested or getattr(self, "_browser_needs_restart", False):
+                                    break
+                                res = self.scan_target(page, t)
+                                if res == -2 or getattr(self, "_browser_needs_restart", False):
+                                    break
+                                if res == -1:
+                                    break
+                                if res == 1:
+                                    replied_in_round += 1
+                        else:
+                            # 模式 3 (默认): 监控博主优先 + 日常主页时间线回复 (mixed)
+                            targets = []
+                            if os.path.exists(config.TARGETS_FILE):
+                                with open(config.TARGETS_FILE, "r", encoding="utf-8") as f:
+                                    targets = json.load(f)
+
+                            # 1. 优先扫描监控目标账号 (targets.json)，若有新推文优先抢沙发神评
+                            for t in targets:
+                                if self.stop_requested or getattr(self, "_browser_needs_restart", False):
+                                    break
+                                res = self.scan_target(page, t)
+                                if res == -2 or getattr(self, "_browser_needs_restart", False):
+                                    break
+                                if res == -1:
+                                    break
+                                if res == 1:
+                                    replied_in_round += 1
+
+                            # 2. 日常回复核心：从自己的主页时间线 (Home Timeline) 抓取推文发评
+                            if not self.stop_requested and not getattr(self, "_browser_needs_restart", False) and self.get_today_count() < config.DAILY_LIMIT:
+                                res = self.scan_home_feed(page)
+                                if res == 1:
+                                    replied_in_round += 1
+
+                        # 若触发了浏览器重启标志，跳过后续动作并立即进入下一轮自愈
+                        if getattr(self, "_browser_needs_restart", False):
+                            time.sleep(1)
+                            continue
+
+                        # P1 算法加权: 巡检通知中心并二阶跟帖接梗互动
+                        if getattr(config, "ENABLE_SECOND_REPLY", True) and not self.stop_requested:
                             try:
-                                self.run_health_check(page, limit=2)
+                                self.check_notifications_and_followup(page)
                             except Exception:
                                 pass
-                            self._last_auto_health_check = now_t
 
-                    if not self.stop_requested and replied_in_round == 0:
-                        idle_wait = random.randint(120, 200)
-                        self.current_action = f"本轮扫描完毕，等待 {idle_wait}s 刷新"
-                        self.log(f"本轮未发现可评论的新推文，等待 {idle_wait} 秒后重新轮询...", "info")
-                        for _ in range(idle_wait):
-                            if self.stop_requested:
-                                break
+                        # P0 防坑自检: 定期轻量自检（每 45 分钟巡查一次最近已发评论的展示状态）
+                        if getattr(config, "ENABLE_HEALTH_CHECK", True) and not self.stop_requested:
+                            now_t = time.time()
+                            if now_t - getattr(self, "_last_auto_health_check", 0) > 2700:
+                                try:
+                                    self.run_health_check(page, limit=2)
+                                except Exception:
+                                    pass
+                                self._last_auto_health_check = now_t
+
+                        if getattr(self, "_browser_needs_restart", False):
                             time.sleep(1)
+                            continue
 
-                browser_context.close()
-                self._active_context = None
-                self._active_page = None
+                        if not self.stop_requested and replied_in_round == 0:
+                            idle_wait = random.randint(120, 200)
+                            self.current_action = f"本轮未扫描到合适推文，等待 {idle_wait}s 刷新"
+                            self.log(f"本轮未发现可评论的新推文，等待 {idle_wait} 秒后重新轮询...", "info")
+                            for _ in range(idle_wait):
+                                if self.stop_requested or getattr(self, "_browser_needs_restart", False):
+                                    break
+                                time.sleep(1)
 
-        except Exception as e:
-            self.log(f"工作线程异常退出: {e}", "error")
-        finally:
-            self._active_page = None
-            self.is_running = False
-            self.current_action = "已停止"
-            self.log("Twitter AI 自动运营工作线程已停止", "warning")
+                    try:
+                        if browser_context:
+                            browser_context.close()
+                    except Exception:
+                        pass
+                    self._active_context = None
+                    self._active_page = None
+
+            except Exception as e:
+                if self.stop_requested:
+                    break
+                self.log(f"工作线程底层 Playwright 实例异常: {e}，正在自动重启底层引擎...", "warning")
+                self._clean_lingering_locks()
+                time.sleep(3)
+
+        self._active_page = None
+        self._active_context = None
+        self.is_running = False
+        self.current_action = "已停止"
+        self.log("Twitter AI 自动运营工作线程已停止", "warning")
 
 
-    # -------------------------------------------------------------
-    # 🎨 仿写管理与博主推文抓取系统 (Imitation Management)
-    # -------------------------------------------------------------
     def get_imitation_targets(self) -> list:
         """从统一监控清单 targets.json 中读取包含仿写用途 (imitate 或 both) 的博主"""
         target_file = getattr(config, "TARGETS_FILE", "targets.json")
@@ -1983,8 +2110,13 @@ class BotService:
             except Exception as e:
                 self.log(f"抓取 @{clean_user} 页面异常: {e}", "warning")
 
-        # 1. 若机器人主服务正在运行且上下文存在，新建独立标签页复用认证上下文
-        if self.is_running and hasattr(self, "_active_context") and self._active_context:
+        # 1. 仅当在机器人工作主线程内时才能复用上下文（规避 Playwright 跨线程 greenlet 异常）
+        if (
+            self.is_running
+            and threading.current_thread() == getattr(self, "thread", None)
+            and hasattr(self, "_active_context")
+            and self._active_context
+        ):
             try:
                 temp_page = self._active_context.new_page()
                 try:
@@ -2158,8 +2290,13 @@ class BotService:
                 except Exception as e:
                     self.log(f"抓取单篇推文异常: {e}", "warning")
     
-            # 1. 若机器人主服务正在运行且上下文存在，新建独立标签页复用认证上下文
-            if self.is_running and hasattr(self, "_active_context") and self._active_context:
+            # 1. 仅当在机器人工作主线程内时才能复用上下文（规避 Playwright 跨线程 greenlet 异常）
+            if (
+                self.is_running
+                and threading.current_thread() == getattr(self, "thread", None)
+                and hasattr(self, "_active_context")
+                and self._active_context
+            ):
                 try:
                     temp_page = self._active_context.new_page()
                     try:
