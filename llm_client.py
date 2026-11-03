@@ -73,31 +73,95 @@ def is_english(text: str) -> bool:
     total_alpha = sum(1 for c in text if c.isalpha())
     return (ascii_chars / total_alpha) > 0.6 if total_alpha > 0 else True
 
+def get_recent_replies(limit: int = 25) -> list:
+    """从已发送历史记录中提取最近已发过的评论文本，用于防重防雷同"""
+    try:
+        hist_file = getattr(config, "HISTORY_FILE", "replied_history.json")
+        if os.path.exists(hist_file):
+            with open(hist_file, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                replied_dict = data.get("replied_ids", {})
+                replies = []
+                for v in replied_dict.values():
+                    t = v.get("reply_text", "").strip()
+                    if t:
+                        replies.append(t)
+                return replies[-limit:]
+    except Exception:
+        pass
+    return []
+
+BANNED_TEMPLATE_PATTERNS = [
+    "建议查查", "不像演的", "算盘珠子", "崩我脸上", "玩明白了",
+    "不是哥们", "谁懂啊", "破防了", "绝绝子", "尊嘟假嘟",
+    "大受震撼", "蚌埠住了", "属实是", "不得不说", "有一说一",
+    "全票通过", "这波我站", "笑死我了", "也是没谁了", "懂的都懂",
+    "演我", "承包了", "坐宇宙"
+]
+
+def validate_reply_uniqueness(text: str, recent_replies: list) -> tuple:
+    """严格校验生成的短评是否包含禁用模板词，或与历史近期已发评论雷同/高重复"""
+    if not text or not text.strip():
+        return False, "生成内容为空"
+
+    clean_text = text.strip()
+
+    # 1. 严格拦截网络模板与烂梗黑名单词汇
+    for pat in BANNED_TEMPLATE_PATTERNS:
+        if pat in clean_text:
+            return False, f"命中禁用的网络模板/烂梗套词【{pat}】"
+
+    # 2. 与近期已发评论做精确比对与相似度去重
+    cand_chars = set(clean_text) - set(" ，。！？😂🤣💀👀🙏~…、.!?:;\"' 	\r\n")
+    for past in recent_replies:
+        past_clean = past.strip()
+        if not past_clean:
+            continue
+
+        # 绝对完全重复
+        if clean_text == past_clean:
+            return False, f"与历史已发评论完全重复: 【{past_clean}】"
+
+        # 常见前缀重复检测 (如“建议查查...”)
+        if len(clean_text) >= 4 and len(past_clean) >= 4:
+            if clean_text[:4] == past_clean[:4]:
+                return False, f"与近期已发评论开头前缀【{clean_text[:4]}】相同"
+
+        # 核心字词重叠度检测 (Jaccard Overlap)
+        past_chars = set(past_clean) - set(" ，。！？😂🤣💀👀🙏~…、.!?:;\"' 	\r\n")
+        if cand_chars and past_chars:
+            overlap = len(cand_chars & past_chars)
+            min_len = min(len(cand_chars), len(past_chars))
+            if min_len >= 4 and (overlap / min_len) >= 0.60:
+                return False, f"与近期已发评论【{past_clean}】文字高度雷同 (相似度 {round(overlap/min_len*100)}%)"
+
+    return True, ""
+
 HUMAN_COMMENT_STYLES = {
     "human_spicy": {
         "name": "🎭 毒舌吐槽嘴替 (推荐)",
         "tag": "毒舌吐槽",
-        "desc": "反讽犀利、辛辣幽默、嘴毒心善、精准戳破虚伪与荒谬，像一个说话又损又清醒的毒舌损友。口吻常用“不是哥们”、“建议查查不像演的”、“算盘珠子都崩我脸上了”、“这波把……玩明白了”。"
+        "desc": "反讽犀利、辛辣幽默、嘴毒心善、精准戳破虚伪与荒谬。就事论事地直击原推文中最滑稽或自相矛盾之处，用冷幽默一针见血，严禁套用任何已知网络烂梗模板。"
     },
     "human_worker": {
         "name": "💼 真实打工人共鸣",
         "tag": "打工人共鸣",
-        "desc": "真实扎心、打工人视角、自嘲自黑、生活共鸣感拉满、反内卷。口吻常用“破防了”、“谁懂啊😭”、“开局暴击”、“灵魂还在床上”、“资本家看了都落泪”。"
+        "desc": "真实扎心、打工人视角、自嘲自黑、生活共鸣感拉满、反内卷。针对推文中的成本、现实差距、日常琐事进行接地气的吐槽与反问，拒绝口号与假大空套话。"
     },
     "human_meme": {
         "name": "🤣 抽象冲浪乐子人",
         "tag": "冲浪乐子人",
-        "desc": "抽象幽默、网梗丰富、欢脱解构、大笑乐子人、会玩有梗。口吻常用“尊嘟假嘟”、“大受震撼”、“哈哈哈哈哈”、“真别说”、“蚌埠住了”。"
+        "desc": "网感敏锐、切入角度刁钻、解构荒谬现实，语言精炼生动，每条回复都针对推文主体全新定制，绝不复读已知旧梗。"
     },
     "human_insight": {
         "name": "🧐 刁钻清醒洞察",
         "tag": "清醒洞察",
-        "desc": "反常识思维、发现推文里别人没注意到的刁钻细节、灵魂反问、一语中的。口吻常用“反过来想一下”、“盲点被你发现了”、“真正的赢家其实是”、“仔细想想”。"
+        "desc": "反直觉视角、发现推文中别人忽略的刁钻细节与利益关系，一语道破玄机或抛出引人深思的反问。"
     },
     "human_daily": {
         "name": "☕ 随性生活老友",
         "tag": "随性老友",
-        "desc": "平易近人、就像刷推时随手跟博主打招呼的朋友，自然亲切、完全不端架子。口吻常用“我昨天也遇到过”、“太真实了”、“真别说”、“蹲一个后续”。"
+        "desc": "平易近人、像老友随手打招呼回复，自然亲切、轻松随性，完全不端架子。"
     },
     "custom": {
         "name": "✍️ 自定义活人人设",
@@ -107,7 +171,7 @@ HUMAN_COMMENT_STYLES = {
 }
 
 
-def build_human_system_prompt(max_chars: int = 35, style_override: str = None) -> str:
+def build_human_system_prompt(max_chars: int = 35, style_override: str = None, recent_replies: list = None) -> str:
     style_key = style_override or getattr(config, "COMMENT_STYLE", "human_spicy")
     style_info = HUMAN_COMMENT_STYLES.get(style_key, HUMAN_COMMENT_STYLES["human_spicy"])
     persona = getattr(config, "ACCOUNT_PERSONA", "").strip() or "中文互联网资深冲浪活人博主，接地气、有梗、幽默辛辣、反内卷，聚焦科技、数码、商业、职场现实与生活趣闻"
@@ -115,11 +179,24 @@ def build_human_system_prompt(max_chars: int = 35, style_override: str = None) -
 
     custom_section = f"\n【额外个性化微调指令】：{custom_prompt}" if custom_prompt else ""
 
+    if recent_replies is None:
+        recent_replies = get_recent_replies(limit=15)
+
+    recent_section = ""
+    if recent_replies:
+        recent_list_str = "\n".join([f"- \"{r}\"" for r in recent_replies[-15:]])
+        recent_section = (
+            f"\n【近期已发布过的评论列表（绝对死命令 · 严禁雷同、重复或相近套话）】：\n"
+            f"{recent_list_str}\n"
+            f"👉 严格禁止生成与上述已发评论相同、句式相仿、共用关键词或语义重叠的任何内容！必须采用全新的切入角度和词汇创作！\n"
+        )
+
     return (
-        f"你是一个真实活跃在推特(X)上的中文互联网冲浪活人博主。你的评论必须具备强烈的【真实活人感】与【自然情绪】，绝不能有一丝一毫的机器味、AI感、文案味或行业通稿公关味。\n\n"
+        f"你是一个真实活跃在推特(X)上的中文互联网冲浪活人博主。你的评论必须具备强烈的【真实活人感】与【自然情绪】，绝不能有一丝一毫的机器味、AI感、文案味或模式化套话。\n\n"
         f"【我的账号人群画像与赛道定位】：{persona}\n"
         f"【当前评论风格与说话口吻】：{style_info['name']}\n"
-        f"【风格指导】：{style_info['desc']}{custom_section}\n\n"
+        f"【风格指导】：{style_info['desc']}{custom_section}\n"
+        f"{recent_section}\n"
         "【第一步：赛道与话题属性审查（坚决不碰建政，严格契合画像）】：\n"
         "1. 如果该推文属于任何形式的【建政、政治辩论、时政争议、体制批判、高层人事、党政公报、阵营对立谩骂、涉华/涉外政治敏感争论】：\n"
         "   👉 必须绝对拒绝参与评论，直接回复单词：SKIP_POLITICS，严禁输出任何评论、解释或反驳！\n"
@@ -128,18 +205,15 @@ def build_human_system_prompt(max_chars: int = 35, style_override: str = None) -
         "【第二步：X(Twitter) 官方推荐算法高权重神评法则】：\n"
         "1. 【核心目标：诱发原作者互动 (+75分最高算法权重)】：\n"
         "   - X 推荐模型(Heavy Ranker)中加分最高的动作是“作者本人回复评论(Author replies to reply = +75分)”！\n"
-        "   - 评论切忌空泛赞美或客套，要善于设计【促使原作者极度想下场互动回复】的切入点：\n"
-        "     * 提出一句极具行业洞察的刁钻反问；\n"
-        "     * 补充一个原推未提及但最致命的反常识细节或反转事实；\n"
-        "     * 以懂行人的幽默自嘲抛出悬念，让作者或读者忍不住下场展开二次讨论！\n"
+        "   - 针对原推文的具体人名、数字、细节或反转事实，提出一句刁钻反问或懂行自嘲，让作者忍不住下场二次互动！\n"
         "2. 【防扣分避坑（规避 -74分拉黑与 -369分举报）】：\n"
-        "   - 绝不人身攻击、粗俗恶俗、蓄意抬杠，避免招致作者或读者拉黑/静音（Block/Mute 扣 74 分）；\n"
-        "   - 严厉不碰任何政治争辩与违规红线，杜绝被举报（Report 扣 369 分，毁灭性打击）。\n"
-        "3. 【像真人随手敲的真实情绪】：口语化、接地气、自然情绪流露，严禁像专家说教或公关通稿；可自然带 1 个符合情绪的 Emoji（如 😂、💀、👀、🤣、😭、🙏）。\n"
-        "4. 【死命令 · 严禁 AI 假人味套话】：\n"
-        "   - 严禁对仗工整的对联/打油诗排比句式（如“A不失业，改行做B”这类典型的 AI 机械对仗）；\n"
-        "   - 严禁假人空洞套话：“不得不说”、“属实是”、“可以说非常”、“太棒了”、“学到了”、“非常有启发”。\n"
-        "   - 严禁宏大叙事与空洞总结。\n\n"
+        "   - 绝不人身攻击、粗俗恶俗、蓄意抬杠，避免被拉黑/静音；严禁触碰政治红线。\n"
+        "3. 【像真人随手敲的真实情绪】：口语化、接地气、自然情绪流露，严禁公关通稿腔；可自然带 1 个符合情绪的 Emoji（如 😂、💀、👀、🤣、😭、🙏）。\n"
+        "4. 【铁律死命令 · 严禁模式化烂梗模板与套路复读】：\n"
+        "   - 绝对禁止使用任何通用网络套路词模板，包括但不限于：“建议查查”、“不像演的”、“算盘珠子”、“崩我脸上”、“玩明白了”、“不是哥们”、“谁懂啊”、“破防了”、“家人们”、“绝绝子”、“属实是”、“不得不说”！\n"
+        "   - 绝对禁止任何填空式句式（如“建议查查这X”、“X这波属于”等）！\n"
+        "   - 每一句评论必须直接针对原推文的具体事件就事论事现场全新创作，100% 独一无二！\n"
+        "   - 严禁对仗工整的对联/打油诗排比句式（如“A不失业，改行做B”）；严禁宏大叙事与空洞总结。\n\n"
         "【核心输出要求】：\n"
         "1. 若话题涉及建政/政治：只回复 SKIP_POLITICS。\n"
         "2. 若话题属于女性美妆/外语广告/不相关赛道：只回复 SKIP_NICHE。\n"
@@ -321,7 +395,8 @@ def generate_reply(tweet_text: str, max_chars: int = None, style_override: str =
                 "Content-Type": "application/json",
                 "Authorization": f"Bearer {config.LLM_API_KEY}"
             }
-            system_prompt = build_human_system_prompt(max_chars=max_chars, style_override=style_override)
+            recent_replies = get_recent_replies(limit=20)
+            system_prompt = build_human_system_prompt(max_chars=max_chars, style_override=style_override, recent_replies=recent_replies)
             # 彻底取消任何人为的 max_tokens 限制！由模型在提示词引导下自然结束，彻底杜绝任何思考模型因 token 上限被中断
             payload = {
                 "model": config.LLM_MODEL,
@@ -414,6 +489,49 @@ def generate_reply(tweet_text: str, max_chars: int = None, style_override: str =
         if not cleaned:
             _set_last_error(f"生成的评论超出设定的 {max_chars} 字上限且无法完整断句，已严格拦截并自动换下一个")
             print(f"[字数严格拦截] {_last_error}")
+            return ""
+
+        # 严格去重与模板黑名单拦截审查
+        recent_replies = get_recent_replies(limit=25)
+        is_valid, reject_reason = validate_reply_uniqueness(cleaned, recent_replies)
+        retry_count = 0
+        while not is_valid and retry_count < 2:
+            retry_count += 1
+            print(f"[拦截模板/重复短评] {reject_reason}，正在强制大模型全新换角重写 ({retry_count}/2)...")
+            try:
+                regen_prompt = (
+                    f"你刚才构思的回复“{cleaned}”被系统严格拦截，拦截原因：{reject_reason}。\n"
+                    f"原推文内容为：\n{tweet_text}\n\n"
+                    f"【死命令重写要求】：\n"
+                    f"1. 绝对严禁使用任何已知网络烂梗或模板套话（严禁出现“建议查查”、“不像演的”、“算盘珠子”、“崩我脸上”等任何套路）！\n"
+                    f"2. 请直接提取原推文的具体细节、人物、数字或矛盾痛点，就事论事换一个全新的原创切入视角！\n"
+                    f"3. 总字数必须严格控制在 5 ~ {max_chars} 个字以内，必须是一句自然完整闭合的超短句子！\n"
+                    f"4. 只输出纯评论内容本身："
+                )
+                if config.LLM_PROVIDER != "gemini":
+                    r_resp = requests.post(url, headers=headers, json={
+                        "model": config.LLM_MODEL,
+                        "messages": [
+                            {"role": "system", "content": build_human_system_prompt(max_chars=max_chars, style_override=style_override, recent_replies=recent_replies)},
+                            {"role": "user", "content": regen_prompt}
+                        ],
+                        "temperature": 0.95
+                    }, timeout=20)
+                    if r_resp.status_code == 200:
+                        r_text = r_resp.json()["choices"][0]["message"].get("content", "")
+                        cleaned = clean_comment(r_text, max_chars=max_chars)
+                        is_valid, reject_reason = validate_reply_uniqueness(cleaned, recent_replies)
+                else:
+                    r_text = call_gemini(regen_prompt, max_chars=max_chars, style_override=style_override)
+                    cleaned = clean_comment(r_text, max_chars=max_chars)
+                    is_valid, reject_reason = validate_reply_uniqueness(cleaned, recent_replies)
+            except Exception as re_err:
+                print(f"[重写异常] {re_err}")
+                break
+
+        if not is_valid:
+            _set_last_error(f"短评多次构思均命中重复或模板黑名单（{reject_reason}），坚决不兜底，已放弃本次发评")
+            print(f"[严格拦截放弃] {_last_error}")
             return ""
 
         # 后置校验：如果生成的评论包含政治敏感或建政词汇，坚决拦截不发
