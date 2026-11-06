@@ -1548,6 +1548,23 @@
                   {{ settings.enable_health_check ? '已启用' : '已停用' }}
                 </span>
               </div>
+
+              <!-- 评论时同步为原推文点赞 -->
+              <div class="flex items-start justify-between p-3.5 bg-[#182030]/60 rounded-xl border border-[#232d42]">
+                <div class="space-y-1">
+                  <label class="text-xs text-white font-semibold flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" v-model="settings.auto_like_on_reply" @change="autoSaveSettings" class="rounded bg-[#111622] border-slate-700 text-rose-500 focus:ring-0">
+                    <span>❤️ 评论时同步为原推文点赞 (Auto-Like on Reply)</span>
+                  </label>
+                  <p class="text-[11px] text-slate-400 ml-5 leading-relaxed">
+                    在成功发送评论后，自动为原推文点亮红心赞。向原博主传递善意并提升互动曝光权重，完全模拟真人冲浪发评顺手点赞行为。
+                  </p>
+                </div>
+                <span class="text-xs px-2 py-0.5 rounded-full font-medium"
+                      :class="settings.auto_like_on_reply ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30' : 'bg-slate-800 text-slate-500'">
+                  {{ settings.auto_like_on_reply ? '❤️ 已开启点赞' : '已停用点赞' }}
+                </span>
+              </div>
             </div>
           </div>
 
@@ -2843,6 +2860,7 @@
           max_second_replies_per_tweet: 1,
           daily_second_reply_limit: 20,
           enable_health_check: true,
+          auto_like_on_reply: false,
           headless: false,
           close_to_tray: true
         });

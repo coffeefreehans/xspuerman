@@ -547,6 +547,45 @@ class BotService:
 
         return None
 
+    def like_current_tweet(self, page) -> bool:
+        """在当前推文详情页上，为原推文点赞"""
+        try:
+            time.sleep(random.uniform(0.8, 1.5))
+            # 优先在主推文 article 中定位点赞按钮
+            articles = page.locator("article").all()
+            target_scope = articles[0] if articles else page
+
+            # 先检查是否已经点赞过 (data-testid='unlike')
+            unlike_btn = target_scope.locator("button[data-testid='unlike']").first
+            if unlike_btn.count() > 0 and unlike_btn.is_visible():
+                self.log("原推文此前已处于点赞状态，无需重复点赞", "info")
+                return True
+
+            like_btn = target_scope.locator("button[data-testid='like']").first
+            if like_btn.count() > 0 and like_btn.is_visible():
+                like_btn.scroll_into_view_if_needed(timeout=3000)
+                time.sleep(random.uniform(0.3, 0.8))
+                like_btn.click()
+                time.sleep(1)
+                self.log("❤️ 已同步为原推文点赞！", "success")
+                return True
+
+            # 备用容错：如果主 article 内未直接命中，尝试页面全局第一个未点赞按钮
+            global_like = page.locator("button[data-testid='like']").first
+            if global_like.count() > 0 and global_like.is_visible():
+                global_like.scroll_into_view_if_needed(timeout=3000)
+                time.sleep(random.uniform(0.3, 0.8))
+                global_like.click()
+                time.sleep(1)
+                self.log("❤️ 已同步为原推文点赞（全局定位）！", "success")
+                return True
+
+            self.log("未定位到原推文的点赞按钮或已被点赞", "info")
+            return False
+        except Exception as e:
+            self.log(f"自动点赞原推文失败: {e}", "warning")
+            return False
+
     def reply_to_tweet(self, page, tweet_url: str, reply_text: str) -> bool:
         # 双重保险：发评瞬间再次校验是否刚进入休息时段
         active_rest = self.get_active_rest_period()
@@ -586,6 +625,12 @@ class BotService:
                 submit_btn.click()
                 time.sleep(3)
                 self.log(f"评论已成功发送至推文！", "success")
+
+                if getattr(config, "AUTO_LIKE_ON_REPLY", False):
+                    try:
+                        self.like_current_tweet(page)
+                    except Exception as like_err:
+                        self.log(f"同步点赞异常（不影响评论已发送）: {like_err}", "warning")
 
                 return True
             else:

@@ -95,6 +95,7 @@ class ConfigUpdateRequest(BaseModel):
     max_second_replies_per_tweet: int = 1
     daily_second_reply_limit: int = 20
     enable_health_check: bool = True
+    auto_like_on_reply: bool = False
     target_language: str = "zh"
     filter_cosmetics: bool = True
     comment_style: str = "human_spicy"
@@ -720,6 +721,7 @@ def get_config():
         "max_second_replies_per_tweet": getattr(config, "MAX_SECOND_REPLIES_PER_TWEET", 1),
         "daily_second_reply_limit": getattr(config, "DAILY_SECOND_REPLY_LIMIT", 20),
         "enable_health_check": getattr(config, "ENABLE_HEALTH_CHECK", True),
+        "auto_like_on_reply": getattr(config, "AUTO_LIKE_ON_REPLY", False),
         "target_language": getattr(config, "TARGET_LANGUAGE", "zh"),
         "filter_cosmetics": getattr(config, "FILTER_COSMETICS", True),
         "comment_style": getattr(config, "COMMENT_STYLE", "human_spicy"),
@@ -765,6 +767,7 @@ ENABLE_SECOND_REPLY={str(req.enable_second_reply).lower()}
 MAX_SECOND_REPLIES_PER_TWEET={req.max_second_replies_per_tweet}
 DAILY_SECOND_REPLY_LIMIT={req.daily_second_reply_limit}
 ENABLE_HEALTH_CHECK={str(req.enable_health_check).lower()}
+AUTO_LIKE_ON_REPLY={str(req.auto_like_on_reply).lower()}
 TARGET_LANGUAGE={req.target_language}
 FILTER_COSMETICS={str(req.filter_cosmetics).lower()}
 COMMENT_STYLE={req.comment_style}
@@ -805,6 +808,7 @@ CLOSE_TO_TRAY={str(req.close_to_tray).lower()}
     config.MAX_SECOND_REPLIES_PER_TWEET = req.max_second_replies_per_tweet
     config.DAILY_SECOND_REPLY_LIMIT = req.daily_second_reply_limit
     config.ENABLE_HEALTH_CHECK = req.enable_health_check
+    config.AUTO_LIKE_ON_REPLY = req.auto_like_on_reply
     config.TARGET_LANGUAGE = req.target_language
     config.FILTER_COSMETICS = req.filter_cosmetics
     config.COMMENT_STYLE = req.comment_style
