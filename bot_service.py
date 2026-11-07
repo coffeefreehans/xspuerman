@@ -197,28 +197,80 @@ class BotService:
                 return str(kw).strip()
         return None
 
+    def detect_tweet_languages(self, tweet_text: str) -> set[str]:
+        """
+        识别推文中包含的目标语种集合，支持以下6种：
+        'en' (英文), 'zh' (中文), 'ja' (日文), 'ko' (韩文), 'ru' (俄文), 'es' (西班牙文)
+        """
+        detected = set()
+        text = tweet_text.strip()
+        if not text:
+            return detected
+
+        # 1. 韩文 (Hangul)
+        if re.search(r'[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]', text):
+            detected.add('ko')
+
+        # 2. 日文 (Hiragana / Katakana)
+        has_kana = bool(re.search(r'[\u3040-\u309f\u30a0-\u30ff]', text))
+        if has_kana:
+            detected.add('ja')
+
+        # 3. 俄文 (Cyrillic)
+        if re.search(r'[\u0400-\u04ff]', text):
+            detected.add('ru')
+
+        # 4. 中文 (CJK Ideographs)
+        has_hanzi = bool(re.search(r'[\u4e00-\u9fff]', text))
+        if has_hanzi and not has_kana:
+            detected.add('zh')
+        elif has_hanzi and has_kana:
+            hanzi_count = len(re.findall(r'[\u4e00-\u9fff]', text))
+            kana_count = len(re.findall(r'[\u3040-\u309f\u30a0-\u30ff]', text))
+            if hanzi_count > kana_count * 2:
+                detected.add('zh')
+
+        # 5. 西班牙文 (特有符号与高频虚词)
+        es_special = bool(re.search(r'[ñáéíóúü¡¿]', text, re.IGNORECASE))
+        es_words = bool(re.search(r'\b(el|la|los|las|un|una|unos|unas|en|que|es|por|para|con|del|al|se|su|sus|pero|como|este|esta|estos|estas|fue|son|muy|más|mas)\b', text, re.IGNORECASE))
+        if es_special or es_words:
+            detected.add('es')
+
+        # 6. 英文 (ASCII 字母与常见英文单词)
+        ascii_alphas = sum(1 for c in text if c.isascii() and c.isalpha())
+        total_alphas = sum(1 for c in text if c.isalpha())
+        has_en_words = bool(re.search(r'\b(the|and|is|this|that|with|for|you|are|was|have|from|what|about|not|all|can|will|one|has|just|more|it|they|be|at|by|or|we|an|so|do|if|my)\b', text, re.IGNORECASE))
+        if total_alphas > 0 and (ascii_alphas / total_alphas) > 0.6:
+            if not (es_special and not has_en_words):
+                detected.add('en')
+
+        return detected
+
     def check_persona_and_niche(self, tweet_text: str, author: str = "") -> tuple[bool, str]:
         """
         账号人群画像与赛道严格过滤：
         1. 语言检查：默认仅中文，过滤日文/韩文等外语异国推文；
         2. 赛道过滤：严禁在女性美妆护肤、化妆品、卸妆、医美带货等非目标赛道发评。
         """
-        # A. 语言检查（针对用户被推异国外文推文的痛点）
-        target_lang = getattr(config, "TARGET_LANGUAGE", "zh")  # "zh" | "all"
-        reply_lang = getattr(config, "REPLY_LANGUAGE", "zh").lower()
-        if reply_lang == "en":
-            # 设定为英文回复模式时：推文主要为英文或中文均可，仅过滤日韩等非英中内容
-            japanese_chars = len(re.findall(r'[぀-ゟ゠-ヿ]', tweet_text))
-            korean_chars = len(re.findall(r'[가-힯]', tweet_text))
-            if japanese_chars >= 2 or korean_chars >= 2:
-                return False, "推文包含日韩小语种内容，跳过发评"
-        elif target_lang == "zh":
-            has_chinese = bool(re.search(r'[一-龥]', tweet_text))
-            japanese_chars = len(re.findall(r'[぀-ゟ゠-ヿ]', tweet_text))
-            if japanese_chars >= 2:
-                return False, f"推文包含日文内容({japanese_chars}假名)，不符合【中文人群画像】"
-            if not has_chinese:
-                return False, "推文无中文字符（纯外文），不符合【中文人群画像】"
+        # A. 语言检查（针对目标推文语种过滤，支持多选：en, zh, ja, ko, ru, es 或 all）
+        target_lang_setting = getattr(config, "TARGET_LANGUAGE", "all").strip().lower()
+        if target_lang_setting == "all" or not target_lang_setting:
+            allowed_langs = {"zh", "en", "ja", "ko", "ru", "es"}
+        else:
+            allowed_langs = {x.strip().lower() for x in target_lang_setting.split(",") if x.strip()}
+
+        all_langs = {"zh", "en", "ja", "ko", "ru", "es"}
+        if "all" not in allowed_langs and allowed_langs != all_langs:
+            detected_langs = self.detect_tweet_languages(tweet_text)
+            matched = detected_langs.intersection(allowed_langs)
+            if not matched:
+                lang_names = {
+                    "zh": "中文", "en": "英文", "ja": "日文",
+                    "ko": "韩文", "ru": "俄文", "es": "西班牙文"
+                }
+                detected_desc = "/".join([lang_names.get(l, l) for l in detected_langs]) or "其他小语种"
+                allowed_desc = "、".join([lang_names.get(l, l) for l in allowed_langs])
+                return False, f"推文语种识别为【{detected_desc}】，不在设定的目标推文语种【{allowed_desc}】中"
 
         # B. 女性美妆/护肤品/化妆品赛道过滤（针对用户痛点）
         filter_cosmetics = getattr(config, "FILTER_COSMETICS", True)

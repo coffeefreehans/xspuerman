@@ -1230,6 +1230,36 @@
                             class="w-full bg-[#182030] border border-[#2a3752] rounded-xl p-3 text-xs text-white focus:outline-none focus:border-amber-500"></textarea>
                 </div>
 
+                <!-- 目标推文语种过滤 (可多选) -->
+                <div class="md:col-span-2 space-y-2 p-3.5 bg-[#182030]/80 rounded-xl border border-[#2a3752] shadow-sm">
+                  <div class="flex items-center justify-between">
+                    <label class="text-xs text-white font-semibold flex items-center gap-1.5">
+                      <span>🎯 评论目标推文语种 (Target Tweet Languages)</span>
+                      <span class="text-slate-400 font-normal text-[11px]">（评论的推文需要是什么语言，支持多选）</span>
+                    </label>
+                    <div class="flex items-center gap-2">
+                      <button type="button" @click="selectAllLanguages(true)"
+                              class="text-[10px] text-sky-400 hover:text-sky-300 font-medium transition cursor-pointer">全选 (不限)</button>
+                      <span class="text-slate-600 text-xs">|</span>
+                      <button type="button" @click="selectAllLanguages(false)"
+                              class="text-[10px] text-slate-400 hover:text-slate-300 font-medium transition cursor-pointer">重置单选</button>
+                    </div>
+                  </div>
+
+                  <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2 pt-1">
+                    <label v-for="lang in availableLanguages" :key="lang.id"
+                           :class="isLanguageSelected(lang.id) ? 'bg-sky-500/20 border-sky-500/60 text-white ring-1 ring-sky-500/40 font-semibold' : 'bg-[#111622] border-slate-700/60 text-slate-400 hover:text-slate-200'"
+                           class="flex items-center gap-2 p-2.5 rounded-lg border cursor-pointer transition select-none text-xs">
+                      <input type="checkbox" :checked="isLanguageSelected(lang.id)" @change="toggleLanguage(lang.id)"
+                             class="rounded bg-[#182030] border-slate-600 text-sky-500 focus:ring-0 w-3.5 h-3.5">
+                      <span class="truncate">{{ lang.flag }} {{ lang.name }}</span>
+                    </label>
+                  </div>
+                  <p class="text-[11px] text-slate-400 leading-relaxed pt-0.5">
+                    💡 系统在扫描推特推荐流与目标博主时，将严格仅对属于上述已勾选语种的推文发评，未勾选的语种推文将自动跳过。全部勾选时即为不限语种（all）。
+                  </p>
+                </div>
+
                 <div>
                   <label class="text-xs text-slate-300 block mb-1">
                     <span>🌐 评论回复语言 (Reply Language)</span>
@@ -3297,6 +3327,52 @@
           }
         };
 
+        const availableLanguages = [
+          { id: 'en', name: '英文', flag: '🇺🇸' },
+          { id: 'zh', name: '中文', flag: '🇨🇳' },
+          { id: 'ja', name: '日文', flag: '🇯🇵' },
+          { id: 'ko', name: '韩文', flag: '🇰🇷' },
+          { id: 'ru', name: '俄文', flag: '🇷🇺' },
+          { id: 'es', name: '西班牙文', flag: '🇪🇸' },
+        ];
+
+        const getSelectedLanguages = () => {
+          const val = settings.value.target_language;
+          if (!val || val === 'all') {
+            return ['en', 'zh', 'ja', 'ko', 'ru', 'es'];
+          }
+          if (Array.isArray(val)) return val;
+          return String(val).split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+        };
+
+        const isLanguageSelected = (langId) => {
+          return getSelectedLanguages().includes(langId);
+        };
+
+        const toggleLanguage = (langId) => {
+          let list = getSelectedLanguages();
+          if (list.includes(langId)) {
+            list = list.filter(id => id !== langId);
+          } else {
+            list.push(langId);
+          }
+          if (list.length === 6 || list.length === 0) {
+            settings.value.target_language = 'all';
+          } else {
+            settings.value.target_language = list.join(',');
+          }
+          autoSaveSettings();
+        };
+
+        const selectAllLanguages = (selectAll) => {
+          if (selectAll) {
+            settings.value.target_language = 'all';
+          } else {
+            settings.value.target_language = 'en';
+          }
+          autoSaveSettings();
+        };
+
         const applyViralPreset = (preset) => {
           settings.value.viral_preset = preset;
           if (preset === 'early') {
@@ -3464,6 +3540,11 @@
           testingLLM,
           llmTestResult,
           testLLMConnection,
+          availableLanguages,
+          getSelectedLanguages,
+          isLanguageSelected,
+          toggleLanguage,
+          selectAllLanguages,
           autoSaveSettings,
           applyViralPreset,
           saveSettings,
