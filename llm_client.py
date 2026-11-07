@@ -37,12 +37,16 @@ def clean_comment(text: str, max_chars: int = None) -> str:
     cleaned = text.strip().strip('"\'“”‘’`*#（）()【】[]')
 
     # 3. 去除开头的“回复:”、“AI评论:”、编号等
-    cleaned = re.sub(r"^(回复|评论|推评|神评|短评)[:：\s]+", "", cleaned)
+    cleaned = re.sub(r"^(回复|评论|推评|神评|短评|Reply|Comment)[:：\s]+", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"^\d+[\.\、\s]+", "", cleaned)
     cleaned = cleaned.strip()
 
     # 4. 清理句末遗留的未闭合逗号/顿号/分号
-    cleaned = re.sub(r"[，,；;、\s]+$", "。", cleaned)
+    reply_lang = getattr(config, "REPLY_LANGUAGE", "zh").lower()
+    if reply_lang == "en":
+        cleaned = re.sub(r"[，,；;、\s]+$", "", cleaned)
+    else:
+        cleaned = re.sub(r"[，,；;、\s]+$", "。", cleaned)
     cleaned = re.sub(r"^[，,；;、\s]+", "", cleaned)
 
     # 5. 如果小于等于最大允许字数，直接返回完整句子（严格遵守用户设定的字数上限）
@@ -50,7 +54,7 @@ def clean_comment(text: str, max_chars: int = None) -> str:
         return cleaned
 
     # 6. 如果超出了用户设定的字数：优先寻找在 max_chars 以内的自然分句标点（逗号、句号、感叹号、问号）
-    puncts = ["，", "。", "！", "？", "!", "?", "；", ";", "~", "…", "——"]
+    puncts = ["，", "。", "！", "？", "!", "?", "；", ";", "~", "…", "——", "."]
     best_cut = -1
     for i in range(max_chars, 4, -1):
         if i <= len(cleaned) and cleaned[i-1] in puncts:
@@ -59,9 +63,17 @@ def clean_comment(text: str, max_chars: int = None) -> str:
 
     if best_cut > 0:
         truncated = cleaned[:best_cut].strip()
-        truncated = re.sub(r"[，；,;~…、]+$", "。", truncated)
+        truncated = re.sub(r"[，；,;~…、]+$", "" if reply_lang == "en" else "。", truncated)
         if len(truncated) <= max_chars:
             return truncated
+
+    # 英文特定处理：如果超长且无断句标点，优先在单词空格边界截断为完整词汇短语（绝不切断单词）
+    if reply_lang == "en":
+        for i in range(max_chars, 4, -1):
+            if i <= len(cleaned) and cleaned[i-1] in [" ", ","]:
+                truncated = cleaned[:i-1].rstrip(" ,;.")
+                if len(truncated) <= max_chars and len(truncated) >= 3:
+                    return truncated
 
     # 7. 严格铁律：如果超出 max_chars 且无法在标点处自然闭合完整断句，
     #    绝对禁止在词语中间暴力切片（誓死杜绝切出“偷偷承包了健”这种残句）！
@@ -189,6 +201,30 @@ def build_human_system_prompt(max_chars: int = 35, style_override: str = None, r
             f"\n【近期已发布过的评论列表（绝对死命令 · 严禁雷同、重复或相近套话）】：\n"
             f"{recent_list_str}\n"
             f"👉 严格禁止生成与上述已发评论相同、句式相仿、共用关键词或语义重叠的任何内容！必须采用全新的切入角度和词汇创作！\n"
+        )
+
+    reply_lang = getattr(config, "REPLY_LANGUAGE", "zh").lower()
+    if reply_lang == "en":
+        return (
+            f"You are a real, sharp, culturally fluent human power-user active on Twitter/X. "
+            f"Your comments MUST feel 100% human, spontaneous, and conversational, with ZERO corporate jargon, zero bot vibes, and zero canned cliché templates.\n\n"
+            f"【Persona & Tone】: {persona} (Style: {style_info['name']} - {style_info['desc']}){custom_section}\n"
+            f"{recent_section}\n"
+            "【Rule 1: Topic Guardrails】:\n"
+            "1. If the tweet is about sensitive politics, partisan bickering, government propaganda, or toxic ideological conflicts:\n"
+            "   👉 MUST reply ONLY with the word: SKIP_POLITICS (no explanation, no punctuation).\n"
+            "2. If the tweet is irrelevant spam, cosmetics/skincare promotions, or completely out of niche:\n"
+            "   👉 MUST reply ONLY with the word: SKIP_NICHE.\n\n"
+            "【Rule 2: Twitter Recommendation Algorithm Ranking Hack】:\n"
+            "1. Core goal is to get the ORIGINAL AUTHOR to reply to you (+75 algorithmic score multiplier on Twitter Heavy Ranker)!\n"
+            "2. React to specific facts, numbers, names, or ironies in the tweet. Ask a witty counter-question or drop an astute, relatable observation that begs for a response.\n"
+            "3. Keep it naturally casual (lowercase vibes where natural, abbreviations like lol, tbh, ngl, fr, nah if appropriate, max 1 emoji like 💀, 😂, 👀, 😭).\n"
+            "4. NEVER use generic AI praise like 'Great perspective!', 'Couldn't agree more', 'This is fascinating', 'It's important to note', 'testament to', 'delve into'. Speak like a real internet user.\n\n"
+            "【Rule 3: Output & Length Constraints (CRITICAL)】:\n"
+            f"1. Strict length limit: Your reply MUST be strictly under {max_chars} characters (including spaces, punctuation and emojis)!\n"
+            f"2. Must be a complete, naturally closed short sentence or punchy thought. NEVER leave a half-sentence or cut off mid-word.\n"
+            "3. Output language: English ONLY. Absolutely no Chinese characters.\n"
+            "4. Output format: Pure raw text of the reply only. No quotation marks, no prefixes, no explanations."
         )
 
     return (
@@ -473,7 +509,11 @@ def generate_reply(tweet_text: str, max_chars: int = None, style_override: str =
         # 若初次生成字数超过用户设定的上限，自动单次极速浓缩（严格限制在 max_chars 以内，杜绝丢字或半截残句）
         if not cleaned and len(raw_content) > max_chars:
             try:
-                compress_prompt = f"请将下面这句话浓缩为严格在 {max_chars} 个字以内的极简完整神评（必须完整闭合，字数绝对不能超过 {max_chars} 个字，严禁说半截话，严禁断在词语中间）：\n{raw_content}"
+                reply_lang = getattr(config, "REPLY_LANGUAGE", "zh").lower()
+                if reply_lang == "en":
+                    compress_prompt = f"Please condense the following comment into a complete, punchy sentence strictly under {max_chars} characters (must be complete thought, under {max_chars} chars, no half sentences, English only):\n{raw_content}"
+                else:
+                    compress_prompt = f"请将下面这句话浓缩为严格在 {max_chars} 个字以内的极简完整神评（必须完整闭合，字数绝对不能超过 {max_chars} 个字，严禁说半截话，严禁断在词语中间）：\n{raw_content}"
                 if config.LLM_PROVIDER != "gemini":
                     c_resp = requests.post(url, headers=headers, json={
                         "model": config.LLM_MODEL,

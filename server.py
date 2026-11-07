@@ -97,6 +97,7 @@ class ConfigUpdateRequest(BaseModel):
     enable_health_check: bool = True
     auto_like_on_reply: bool = False
     target_language: str = "zh"
+    reply_language: str = "zh"
     filter_cosmetics: bool = True
     comment_style: str = "human_spicy"
     comment_style_prompt: str = ""
@@ -723,6 +724,7 @@ def get_config():
         "enable_health_check": getattr(config, "ENABLE_HEALTH_CHECK", True),
         "auto_like_on_reply": getattr(config, "AUTO_LIKE_ON_REPLY", False),
         "target_language": getattr(config, "TARGET_LANGUAGE", "zh"),
+        "reply_language": getattr(config, "REPLY_LANGUAGE", "zh"),
         "filter_cosmetics": getattr(config, "FILTER_COSMETICS", True),
         "comment_style": getattr(config, "COMMENT_STYLE", "human_spicy"),
         "comment_style_prompt": getattr(config, "COMMENT_STYLE_PROMPT", ""),
@@ -769,6 +771,7 @@ DAILY_SECOND_REPLY_LIMIT={req.daily_second_reply_limit}
 ENABLE_HEALTH_CHECK={str(req.enable_health_check).lower()}
 AUTO_LIKE_ON_REPLY={str(req.auto_like_on_reply).lower()}
 TARGET_LANGUAGE={req.target_language}
+REPLY_LANGUAGE={req.reply_language}
 FILTER_COSMETICS={str(req.filter_cosmetics).lower()}
 COMMENT_STYLE={req.comment_style}
 COMMENT_STYLE_PROMPT={req.comment_style_prompt}
@@ -810,6 +813,7 @@ CLOSE_TO_TRAY={str(req.close_to_tray).lower()}
     config.ENABLE_HEALTH_CHECK = req.enable_health_check
     config.AUTO_LIKE_ON_REPLY = req.auto_like_on_reply
     config.TARGET_LANGUAGE = req.target_language
+    config.REPLY_LANGUAGE = req.reply_language
     config.FILTER_COSMETICS = req.filter_cosmetics
     config.COMMENT_STYLE = req.comment_style
     config.COMMENT_STYLE_PROMPT = req.comment_style_prompt

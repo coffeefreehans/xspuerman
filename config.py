@@ -142,6 +142,7 @@ ONLY_VERIFIED_USERS = os.getenv("ONLY_VERIFIED_USERS", "false").lower() == "true
 
 # 人群画像与活人评论人设风格
 TARGET_LANGUAGE = os.getenv("TARGET_LANGUAGE", "zh")  # zh (仅中文), all (不限)
+REPLY_LANGUAGE = os.getenv("REPLY_LANGUAGE", "zh")  # zh (中文), en (英文)
 FILTER_COSMETICS = os.getenv("FILTER_COSMETICS", "true").lower() == "true"
 COMMENT_STYLE = os.getenv("COMMENT_STYLE", "human_spicy")  # human_spicy(毒舌吐槽), human_worker(打工人共鸣), human_meme(冲浪乐子人), human_insight(清醒洞察), human_daily(随性老友), custom(自定义)
 COMMENT_STYLE_PROMPT = os.getenv("COMMENT_STYLE_PROMPT", "")

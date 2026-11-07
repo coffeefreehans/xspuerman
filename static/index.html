@@ -1232,12 +1232,14 @@
 
                 <div>
                   <label class="text-xs text-slate-300 block mb-1">
-                    <span>✍️ 自定义补充微调提示词 (选填)</span>
-                    <span class="text-slate-500 text-[10px] ml-1">(如特定口癖、行业背景)</span>
+                    <span>🌐 评论回复语言 (Reply Language)</span>
+                    <span class="text-slate-500 text-[10px] ml-1">(设定 AI 发评使用的语种)</span>
                   </label>
-                  <input type="text" v-model="settings.comment_style_prompt" @change="autoSaveSettings"
-                         placeholder="例如：多用互联网大厂黑话调侃、语气更厌世自嘲一些"
-                         class="w-full bg-[#182030] border border-[#2a3752] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500">
+                  <select v-model="settings.reply_language" @change="autoSaveSettings"
+                          class="w-full bg-[#182030] border border-[#2a3752] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500">
+                    <option value="zh">🇨🇳 中文 (Chinese)</option>
+                    <option value="en">🇺🇸 英文 (English)</option>
+                  </select>
                 </div>
 
                 <div>
@@ -1246,6 +1248,16 @@
                     <span class="text-slate-500 text-[10px] ml-1">(保证真人短句完整不留半截)</span>
                   </label>
                   <input type="number" v-model.number="settings.max_comment_length" min="15" max="80" @change="autoSaveSettings"
+                         class="w-full bg-[#182030] border border-[#2a3752] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500">
+                </div>
+
+                <div class="md:col-span-2">
+                  <label class="text-xs text-slate-300 block mb-1">
+                    <span>✍️ 自定义补充微调提示词 (选填)</span>
+                    <span class="text-slate-500 text-[10px] ml-1">(如特定口癖、行业背景)</span>
+                  </label>
+                  <input type="text" v-model="settings.comment_style_prompt" @change="autoSaveSettings"
+                         placeholder="例如：多用互联网大厂黑话调侃、语气更厌世自嘲一些"
                          class="w-full bg-[#182030] border border-[#2a3752] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500">
                 </div>
               </div>
@@ -2852,6 +2864,7 @@
           min_hot_views: 2000,
           only_verified_users: false,
           target_language: 'zh',
+          reply_language: 'zh',
           filter_cosmetics: true,
           comment_style: 'human_spicy',
           comment_style_prompt: '',

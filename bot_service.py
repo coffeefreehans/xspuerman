@@ -205,7 +205,14 @@ class BotService:
         """
         # A. 语言检查（针对用户被推异国外文推文的痛点）
         target_lang = getattr(config, "TARGET_LANGUAGE", "zh")  # "zh" | "all"
-        if target_lang == "zh":
+        reply_lang = getattr(config, "REPLY_LANGUAGE", "zh").lower()
+        if reply_lang == "en":
+            # 设定为英文回复模式时：推文主要为英文或中文均可，仅过滤日韩等非英中内容
+            japanese_chars = len(re.findall(r'[぀-ゟ゠-ヿ]', tweet_text))
+            korean_chars = len(re.findall(r'[가-힯]', tweet_text))
+            if japanese_chars >= 2 or korean_chars >= 2:
+                return False, "推文包含日韩小语种内容，跳过发评"
+        elif target_lang == "zh":
             has_chinese = bool(re.search(r'[一-龥]', tweet_text))
             japanese_chars = len(re.findall(r'[぀-ゟ゠-ヿ]', tweet_text))
             if japanese_chars >= 2:
