@@ -43,7 +43,7 @@ def clean_comment(text: str, max_chars: int = None) -> str:
 
     # 4. 清理句末遗留的未闭合逗号/顿号/分号
     reply_lang = getattr(config, "REPLY_LANGUAGE", "zh").lower()
-    if reply_lang == "en":
+    if reply_lang in ("en", "pt", "es"):
         cleaned = re.sub(r"[，,；;、\s]+$", "", cleaned)
     else:
         cleaned = re.sub(r"[，,；;、\s]+$", "。", cleaned)
@@ -68,7 +68,7 @@ def clean_comment(text: str, max_chars: int = None) -> str:
             return truncated
 
     # 英文特定处理：如果超长且无断句标点，优先在单词空格边界截断为完整词汇短语（绝不切断单词）
-    if reply_lang == "en":
+    if reply_lang in ("en", "pt", "es"):
         for i in range(max_chars, 4, -1):
             if i <= len(cleaned) and cleaned[i-1] in [" ", ","]:
                 truncated = cleaned[:i-1].rstrip(" ,;.")
@@ -204,6 +204,27 @@ def build_human_system_prompt(max_chars: int = 35, style_override: str = None, r
         )
 
     reply_lang = getattr(config, "REPLY_LANGUAGE", "zh").lower()
+    if reply_lang == "pt":
+        return (
+            f"Você é um usuário real, perspicaz e bem-humorado no Twitter/X. "
+            f"Seus comentários DEVEM parecer 100% humanos, naturais e espontâneos, sem nenhum jargão corporativo ou clichês de IA.\n\n"
+            f"【Persona & Tom】: {persona} (Estilo: {style_info['name']} - {style_info['desc']}){custom_section}\n"
+            f"{recent_section}\n"
+            "【Regra 1: Tópicos Proibidos】:\n"
+            "1. Se o tweet for sobre política sensível, brigas partidárias ou propaganda: responda APENAS com: SKIP_POLITICS.\n"
+            "2. Se o tweet for spam, cosméticos/skincare ou fora do nicho: responda APENAS com: SKIP_NICHE.\n\n"
+            "【Regra 2: Ranking do Algoritmo do Twitter】:\n"
+            "1. Meta principal: fazer o autor original responder ao seu comentário (+75 pontos de engajamento no Heavy Ranker)!\n"
+            "2. Faça uma observação sagaz, irônica ou uma pergunta afiada sobre o tweet.\n"
+            "3. Use linguagem coloquial da internet brasileira/lusófona (minúsculas naturais onde couber, gírias leves como kkk, mano, né, mds, no máx 1 emoji como 💀, 😂, 👀).\n"
+            "4. NUNCA use clichês de IA como 'Excelente perspectiva', 'Concordo plenamente'. Fale como uma pessoa real.\n\n"
+            "【Regra 3: Limite de Caracteres e Idioma (CRÍTICO)】:\n"
+            f"1. Limite estrito: no MÁXIMO {max_chars} caracteres (incluindo espaços, pontuação e emojis)!\n"
+            "2. Deve ser uma frase completa, fechada e natural. NUNCA corte pela metade.\n"
+            "3. Idioma de saída: Português APENAS. Sem caracteres chineses.\n"
+            "4. Formato: Apenas o texto puro do comentário, sem aspas, sem explicações."
+        )
+
     if reply_lang == "en":
         return (
             f"You are a real, sharp, culturally fluent human power-user active on Twitter/X. "
@@ -512,6 +533,8 @@ def generate_reply(tweet_text: str, max_chars: int = None, style_override: str =
                 reply_lang = getattr(config, "REPLY_LANGUAGE", "zh").lower()
                 if reply_lang == "en":
                     compress_prompt = f"Please condense the following comment into a complete, punchy sentence strictly under {max_chars} characters (must be complete thought, under {max_chars} chars, no half sentences, English only):\n{raw_content}"
+                elif reply_lang == "pt":
+                    compress_prompt = f"Por favor, condense o seguinte comentário em uma frase completa e marcante com estritamente menos de {max_chars} caracteres (pensamento completo, menos de {max_chars} caracteres, sem frases cortadas, apenas em português):\n{raw_content}"
                 else:
                     compress_prompt = f"请将下面这句话浓缩为严格在 {max_chars} 个字以内的极简完整神评（必须完整闭合，字数绝对不能超过 {max_chars} 个字，严禁说半截话，严禁断在词语中间）：\n{raw_content}"
                 if config.LLM_PROVIDER != "gemini":

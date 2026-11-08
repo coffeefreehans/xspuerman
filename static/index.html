@@ -1368,7 +1368,7 @@
                   </div>
                 </div>
 
-                <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2 pt-1">
+                <div class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2 pt-1">
                   <label v-for="lang in availableLanguages" :key="lang.id"
                          :class="isLanguageSelected(lang.id) ? 'bg-sky-500/20 border-sky-500/60 text-white ring-1 ring-sky-500/40 font-semibold' : 'bg-[#111622] border-slate-700/60 text-slate-400 hover:text-slate-200'"
                          class="flex items-center gap-2 p-2.5 rounded-lg border cursor-pointer transition select-none text-xs">
@@ -1393,6 +1393,9 @@
                           class="w-full bg-[#182030] border border-[#2a3752] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500">
                     <option value="zh">🇨🇳 中文 (Chinese)</option>
                     <option value="en">🇺🇸 英文 (English)</option>
+                    <option value="pt">🇵🇹 葡萄牙文 (Portuguese)</option>
+                    <option value="es">🇪🇸 西班牙文 (Spanish)</option>
+                    <option value="ja">🇯🇵 日文 (Japanese)</option>
                   </select>
                 </div>
 
@@ -3513,12 +3516,13 @@
           { id: 'ko', name: '韩文', flag: '🇰🇷' },
           { id: 'ru', name: '俄文', flag: '🇷🇺' },
           { id: 'es', name: '西班牙文', flag: '🇪🇸' },
+          { id: 'pt', name: '葡萄牙文', flag: '🇵🇹' },
         ];
 
         const getSelectedLanguages = () => {
           const val = settings.value.target_language;
           if (!val || val === 'all') {
-            return ['en', 'zh', 'ja', 'ko', 'ru', 'es'];
+            return ['en', 'zh', 'ja', 'ko', 'ru', 'es', 'pt'];
           }
           if (Array.isArray(val)) return val;
           return String(val).split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
@@ -3535,7 +3539,7 @@
           } else {
             list.push(langId);
           }
-          if (list.length === 6 || list.length === 0) {
+          if (list.length === availableLanguages.length || list.length === 0) {
             settings.value.target_language = 'all';
           } else {
             settings.value.target_language = list.join(',');

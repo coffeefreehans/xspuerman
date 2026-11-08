@@ -200,7 +200,7 @@ class BotService:
     def detect_tweet_languages(self, tweet_text: str, dom_lang: str = "", translated_from: str = "") -> set[str]:
         """
         识别推文中包含的目标语种集合，支持以下6种：
-        'en' (英文), 'zh' (中文), 'ja' (日文), 'ko' (韩文), 'ru' (俄文), 'es' (西班牙文)
+        'en' (英文), 'zh' (中文), 'ja' (日文), 'ko' (韩文), 'ru' (俄文), 'es' (西班牙文), 'pt' (葡萄牙文)
         结合 Twitter DOM 原生属性 (lang="en/zh/ja...") 与智能文本多维度特征识别
         """
         detected = set()
@@ -224,6 +224,8 @@ class BotService:
                 detected.add("ru")
             elif dom_lang.startswith("es"):
                 detected.add("es")
+            elif dom_lang.startswith("pt"):
+                detected.add("pt")
 
         text = tweet_text.strip()
         if not text:
@@ -259,6 +261,12 @@ class BotService:
         if es_special or es_words:
             detected.add('es')
 
+        # 5.5 葡萄牙文 (特有鼻音元音、ç与常见葡语高频词)
+        pt_special = bool(re.search(r'[ãõçêô]', text, re.IGNORECASE))
+        pt_words = bool(re.search(r'\b(você|voce|não|nao|para|com|por|uma|um|mais|muito|tudo|isso|este|esta|esse|essa|pelo|pela|dos|das|que|está|são|sao|quem|onde|quando|também|tambem)\b', text, re.IGNORECASE))
+        if pt_special or pt_words:
+            detected.add('pt')
+
         # 6. 英文 (ASCII 字母与常见英文单词)
         ascii_alphas = sum(1 for c in text if c.isascii() and c.isalpha())
         total_alphas = sum(1 for c in text if c.isalpha())
@@ -278,18 +286,18 @@ class BotService:
         # A. 语言检查（针对目标推文语种过滤，支持多选：en, zh, ja, ko, ru, es 或 all）
         target_lang_setting = getattr(config, "TARGET_LANGUAGE", "all").strip().lower()
         if target_lang_setting == "all" or not target_lang_setting:
-            allowed_langs = {"zh", "en", "ja", "ko", "ru", "es"}
+            allowed_langs = {"zh", "en", "ja", "ko", "ru", "es", "pt"}
         else:
             allowed_langs = {x.strip().lower() for x in target_lang_setting.split(",") if x.strip()}
 
-        all_langs = {"zh", "en", "ja", "ko", "ru", "es"}
+        all_langs = {"zh", "en", "ja", "ko", "ru", "es", "pt"}
         if "all" not in allowed_langs and allowed_langs != all_langs:
             detected_langs = self.detect_tweet_languages(tweet_text, dom_lang=dom_lang, translated_from=translated_from)
             matched = detected_langs.intersection(allowed_langs)
             if not matched:
                 lang_names = {
                     "zh": "中文", "en": "英文", "ja": "日文",
-                    "ko": "韩文", "ru": "俄文", "es": "西班牙文"
+                    "ko": "韩文", "ru": "俄文", "es": "西班牙文", "pt": "葡萄牙文"
                 }
                 detected_desc = "/".join([lang_names.get(l, l) for l in detected_langs]) or "其他小语种"
                 allowed_desc = "、".join([lang_names.get(l, l) for l in allowed_langs])
@@ -888,6 +896,8 @@ class BotService:
                     orig_lang_name = m_trans.group(1).strip()
                     if any(k in orig_lang_name for k in ["英", "English"]):
                         translated_from = "en"
+                    elif any(k in orig_lang_name for k in ["葡", "Portuguese"]):
+                        translated_from = "pt"
                     elif any(k in orig_lang_name for k in ["西", "Spanish"]):
                         translated_from = "es"
                     elif any(k in orig_lang_name for k in ["日", "Japanese"]):
