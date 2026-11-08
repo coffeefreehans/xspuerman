@@ -197,7 +197,7 @@ class BotService:
                 return str(kw).strip()
         return None
 
-    def detect_tweet_languages(self, tweet_text: str, dom_lang: str = "") -> set[str]:
+    def detect_tweet_languages(self, tweet_text: str, dom_lang: str = "", translated_from: str = "") -> set[str]:
         """
         识别推文中包含的目标语种集合，支持以下6种：
         'en' (英文), 'zh' (中文), 'ja' (日文), 'ko' (韩文), 'ru' (俄文), 'es' (西班牙文)
@@ -205,12 +205,16 @@ class BotService:
         """
         detected = set()
 
-        # 0. 优先参考 Twitter 原生 DOM lang 属性 (Twitter 服务端原厂官方语种，最权威)
+        # 0. 优先参考 Twitter 原生机翻来源 (如“翻译自 英语” -> 真实原语言是 en)
+        if translated_from:
+            detected.add(translated_from.strip().lower())
+
+        # 优先参考 Twitter 原生 DOM lang 属性 (Twitter 服务端原厂官方语种，最权威)
         dom_lang = (dom_lang or "").strip().lower()
         if dom_lang:
             if dom_lang.startswith("en"):
                 detected.add("en")
-            elif dom_lang.startswith("zh"):
+            elif dom_lang.startswith("zh") and not translated_from:
                 detected.add("zh")
             elif dom_lang.startswith("ja"):
                 detected.add("ja")
@@ -265,7 +269,7 @@ class BotService:
 
         return detected
 
-    def check_persona_and_niche(self, tweet_text: str, author: str = "", dom_lang: str = "") -> tuple[bool, str]:
+    def check_persona_and_niche(self, tweet_text: str, author: str = "", dom_lang: str = "", translated_from: str = "") -> tuple[bool, str]:
         """
         账号人群画像与赛道严格过滤：
         1. 语言检查：默认仅中文，过滤日文/韩文等外语异国推文；
@@ -280,7 +284,7 @@ class BotService:
 
         all_langs = {"zh", "en", "ja", "ko", "ru", "es"}
         if "all" not in allowed_langs and allowed_langs != all_langs:
-            detected_langs = self.detect_tweet_languages(tweet_text, dom_lang=dom_lang)
+            detected_langs = self.detect_tweet_languages(tweet_text, dom_lang=dom_lang, translated_from=translated_from)
             matched = detected_langs.intersection(allowed_langs)
             if not matched:
                 lang_names = {
@@ -876,9 +880,33 @@ class BotService:
                 if self.is_replied(tweet_id):
                     continue
 
+                # 针对 Twitter 原生机翻功能：若页面被 Twitter 自动翻译为中文，检测来源并点击“显示原文”还原
+                inner_text = tweet.inner_text()
+                translated_from = ""
+                m_trans = re.search(r'(?:翻译自|由)\s*([^\s\n]+?)(?:\s*翻译)?', inner_text)
+                if m_trans:
+                    orig_lang_name = m_trans.group(1).strip()
+                    if any(k in orig_lang_name for k in ["英", "English"]):
+                        translated_from = "en"
+                    elif any(k in orig_lang_name for k in ["西", "Spanish"]):
+                        translated_from = "es"
+                    elif any(k in orig_lang_name for k in ["日", "Japanese"]):
+                        translated_from = "ja"
+                    elif any(k in orig_lang_name for k in ["韩", "朝", "Korean"]):
+                        translated_from = "ko"
+                    elif any(k in orig_lang_name for k in ["俄", "Russian"]):
+                        translated_from = "ru"
+
+                try:
+                    show_orig_btn = tweet.locator("button[aria-label*='显示原文'], button:has-text('显示原文'), button[aria-label*='Show original'], button:has-text('Show original')").first
+                    if show_orig_btn.count() > 0 and show_orig_btn.is_visible():
+                        show_orig_btn.click()
+                        time.sleep(0.5)
+                except Exception:
+                    pass
+
                 text_el = tweet.locator("div[data-testid='tweetText']").first
                 tweet_text = text_el.inner_text().strip() if text_el.count() else ""
-
                 dom_lang = text_el.get_attribute("lang") or "" if text_el.count() else ""
                 if not tweet_text or len(tweet_text) < 5:
                     continue
@@ -886,14 +914,13 @@ class BotService:
                 author = href.strip("/").split("/status/")[0] if "/status/" in href else username
 
                 # 敏感词与屏蔽关键词前置拦截（坚决不碰建政）
-                inner_text = tweet.inner_text()
                 blocked_kw = self.is_political_or_sensitive(tweet_text, inner_text, author)
                 if blocked_kw:
                     self.log(f"推文涉及建政/敏感词【{blocked_kw}】，已自动跳过: @{author}", "warning")
                     continue
 
                 # 账号人群画像与赛道过滤（严格过滤外语及女性美妆）
-                matched_persona, persona_reason = self.check_persona_and_niche(tweet_text, author, dom_lang=dom_lang)
+                matched_persona, persona_reason = self.check_persona_and_niche(tweet_text, author, dom_lang=dom_lang, translated_from=translated_from)
                 if not matched_persona:
                     self.log(f"🎯 人群画像拦截：{persona_reason}，已自动跳过: @{author}", "info")
                     continue
@@ -1101,9 +1128,32 @@ class BotService:
                     if "Promoted" in inner_text or "推广" in inner_text or "Ad" in inner_text:
                         continue
 
+                    # 针对 Twitter 原生机翻功能：若页面被 Twitter 自动翻译为中文，检测来源并点击“显示原文”还原
+                    translated_from = ""
+                    m_trans = re.search(r'(?:翻译自|由)\s*([^\s\n]+?)(?:\s*翻译)?', inner_text)
+                    if m_trans:
+                        orig_lang_name = m_trans.group(1).strip()
+                        if any(k in orig_lang_name for k in ["英", "English"]):
+                            translated_from = "en"
+                        elif any(k in orig_lang_name for k in ["西", "Spanish"]):
+                            translated_from = "es"
+                        elif any(k in orig_lang_name for k in ["日", "Japanese"]):
+                            translated_from = "ja"
+                        elif any(k in orig_lang_name for k in ["韩", "朝", "Korean"]):
+                            translated_from = "ko"
+                        elif any(k in orig_lang_name for k in ["俄", "Russian"]):
+                            translated_from = "ru"
+
+                    try:
+                        show_orig_btn = tweet.locator("button[aria-label*='显示原文'], button:has-text('显示原文'), button[aria-label*='Show original'], button:has-text('Show original')").first
+                        if show_orig_btn.count() > 0 and show_orig_btn.is_visible():
+                            show_orig_btn.click()
+                            time.sleep(0.5)
+                    except Exception:
+                        pass
+
                     text_el = tweet.locator("div[data-testid='tweetText']").first
                     tweet_text = text_el.inner_text().strip() if text_el.count() else ""
-
                     dom_lang = text_el.get_attribute("lang") or "" if text_el.count() else ""
                     if not tweet_text or len(tweet_text) < 5:
                         continue
@@ -1117,7 +1167,7 @@ class BotService:
                         continue
 
                     # 账号人群画像与赛道过滤（严格过滤异国外文及女性美妆护肤推文）
-                    matched_persona, persona_reason = self.check_persona_and_niche(tweet_text, author, dom_lang=dom_lang)
+                    matched_persona, persona_reason = self.check_persona_and_niche(tweet_text, author, dom_lang=dom_lang, translated_from=translated_from)
                     if not matched_persona:
                         if "不在设定的目标推文语种" in persona_reason:
                             skipped_due_to_lang += 1
