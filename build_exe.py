@@ -49,6 +49,7 @@ def build():
         "--hidden-import=playwright.sync_api",
         "--hidden-import=clr_loader",
         "--hidden-import=pythonnet",
+        "--hidden-import=article_extractor",
         os.path.join(BASE_DIR, "run_gui.py")
     ]
 
