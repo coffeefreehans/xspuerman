@@ -197,12 +197,30 @@ class BotService:
                 return str(kw).strip()
         return None
 
-    def detect_tweet_languages(self, tweet_text: str) -> set[str]:
+    def detect_tweet_languages(self, tweet_text: str, dom_lang: str = "") -> set[str]:
         """
         识别推文中包含的目标语种集合，支持以下6种：
         'en' (英文), 'zh' (中文), 'ja' (日文), 'ko' (韩文), 'ru' (俄文), 'es' (西班牙文)
+        结合 Twitter DOM 原生属性 (lang="en/zh/ja...") 与智能文本多维度特征识别
         """
         detected = set()
+
+        # 0. 优先参考 Twitter 原生 DOM lang 属性 (Twitter 服务端原厂官方语种，最权威)
+        dom_lang = (dom_lang or "").strip().lower()
+        if dom_lang:
+            if dom_lang.startswith("en"):
+                detected.add("en")
+            elif dom_lang.startswith("zh"):
+                detected.add("zh")
+            elif dom_lang.startswith("ja"):
+                detected.add("ja")
+            elif dom_lang.startswith("ko"):
+                detected.add("ko")
+            elif dom_lang.startswith("ru"):
+                detected.add("ru")
+            elif dom_lang.startswith("es"):
+                detected.add("es")
+
         text = tweet_text.strip()
         if not text:
             return detected
@@ -220,13 +238,14 @@ class BotService:
         if re.search(r'[\u0400-\u04ff]', text):
             detected.add('ru')
 
-        # 4. 中文 (CJK Ideographs)
-        has_hanzi = bool(re.search(r'[\u4e00-\u9fff]', text))
-        if has_hanzi and not has_kana:
+        # 4. 中文 (CJK Ideographs) - 过滤 Twitter 页面中文噪声词（如“由 X 翻译”、“翻译推文”、“转推了”、“置顶推文”）
+        clean_text_for_zh = re.sub(r'(由\s*X\s*翻译.*|翻译推文|转推了|置顶推文|显示新推文|推广)', '', text)
+        hanzi_chars = re.findall(r'[\u4e00-\u9fff]', clean_text_for_zh)
+        hanzi_count = len(hanzi_chars)
+        if hanzi_count >= 2 and not has_kana:
             detected.add('zh')
-        elif has_hanzi and has_kana:
-            hanzi_count = len(re.findall(r'[\u4e00-\u9fff]', text))
-            kana_count = len(re.findall(r'[\u3040-\u309f\u30a0-\u30ff]', text))
+        elif hanzi_count >= 2 and has_kana:
+            kana_count = len(re.findall(r'[\u3040-\u309f\u30a0-\u30ff]', clean_text_for_zh))
             if hanzi_count > kana_count * 2:
                 detected.add('zh')
 
@@ -246,7 +265,7 @@ class BotService:
 
         return detected
 
-    def check_persona_and_niche(self, tweet_text: str, author: str = "") -> tuple[bool, str]:
+    def check_persona_and_niche(self, tweet_text: str, author: str = "", dom_lang: str = "") -> tuple[bool, str]:
         """
         账号人群画像与赛道严格过滤：
         1. 语言检查：默认仅中文，过滤日文/韩文等外语异国推文；
@@ -261,7 +280,7 @@ class BotService:
 
         all_langs = {"zh", "en", "ja", "ko", "ru", "es"}
         if "all" not in allowed_langs and allowed_langs != all_langs:
-            detected_langs = self.detect_tweet_languages(tweet_text)
+            detected_langs = self.detect_tweet_languages(tweet_text, dom_lang=dom_lang)
             matched = detected_langs.intersection(allowed_langs)
             if not matched:
                 lang_names = {
@@ -860,6 +879,7 @@ class BotService:
                 text_el = tweet.locator("div[data-testid='tweetText']").first
                 tweet_text = text_el.inner_text().strip() if text_el.count() else ""
 
+                dom_lang = text_el.get_attribute("lang") or "" if text_el.count() else ""
                 if not tweet_text or len(tweet_text) < 5:
                     continue
 
@@ -873,7 +893,7 @@ class BotService:
                     continue
 
                 # 账号人群画像与赛道过滤（严格过滤外语及女性美妆）
-                matched_persona, persona_reason = self.check_persona_and_niche(tweet_text, author)
+                matched_persona, persona_reason = self.check_persona_and_niche(tweet_text, author, dom_lang=dom_lang)
                 if not matched_persona:
                     self.log(f"🎯 人群画像拦截：{persona_reason}，已自动跳过: @{author}", "info")
                     continue
@@ -965,17 +985,47 @@ class BotService:
                 except Exception:
                     pass
 
-            # 尝试根据连续轮询情况在【为你推荐】与【正在关注】标签间做有效轮换
+            # 智能时间线导航：防止非中文模式死锁在纯中文关注流中
             try:
-                if getattr(self, "_consecutive_home_empty_rounds", 0) >= 2:
-                    tabs = page.locator("div[role='tablist'] a[role='tab'], div[role='tablist'] div[role='tab']").all()
+                target_lang_setting = getattr(config, "TARGET_LANGUAGE", "all").strip().lower()
+                allowed_langs = {x.strip().lower() for x in target_lang_setting.split(",") if x.strip()} if target_lang_setting != "all" else {"zh"}
+                has_zh_allowed = ("all" in target_lang_setting) or ("zh" in allowed_langs) or not target_lang_setting
+
+                tabs = page.locator("div[role='tablist'] a[role='tab'], div[role='tablist'] div[role='tab']").all()
+                if not has_zh_allowed:
+                    # 纯外语运营模式：优先保持在【为你推荐 (For you)】，因为账号个人关注列表通常全是中文博主
                     for t in tabs:
                         t_text = t.inner_text()
-                        if "Following" in t_text or "关注" in t_text:
-                            t.click()
-                            self.log("⚡ 自动切换至【正在关注 (Following)】时间线，探索纯正最新关注流...", "info")
-                            time.sleep(2)
+                        if "For you" in t_text or "推荐" in t_text:
+                            is_selected = t.get_attribute("aria-selected") == "true"
+                            if not is_selected:
+                                t.click()
+                                self.log("⚡ 纯外语运营模式：已自动切换至【为你推荐 (For you)】时间线获取国际推荐推文...", "info")
+                                time.sleep(2)
                             break
+                else:
+                    # 允许中文模式：连续未发现推文时在【推荐】与【关注】之间轮流探索，绝不永久锁死在单一流
+                    empty_rounds = getattr(self, "_consecutive_home_empty_rounds", 0)
+                    if empty_rounds >= 2 and empty_rounds % 2 == 0:
+                        for t in tabs:
+                            t_text = t.inner_text()
+                            if "Following" in t_text or "关注" in t_text:
+                                is_selected = t.get_attribute("aria-selected") == "true"
+                                if not is_selected:
+                                    t.click()
+                                    self.log("⚡ 自动切换至【正在关注 (Following)】时间线，探索纯正最新关注流...", "info")
+                                    time.sleep(2)
+                                break
+                    elif empty_rounds >= 3 and empty_rounds % 2 == 1:
+                        for t in tabs:
+                            t_text = t.inner_text()
+                            if "For you" in t_text or "推荐" in t_text:
+                                is_selected = t.get_attribute("aria-selected") == "true"
+                                if not is_selected:
+                                    t.click()
+                                    self.log("⚡ 自动切回【为你推荐 (For you)】时间线，探索算法热门推文...", "info")
+                                    time.sleep(2)
+                                break
             except Exception:
                 pass
 
@@ -1006,6 +1056,7 @@ class BotService:
             # 本轮扫描推文防重集合与指标统计，防止在滚屏时重复扫描同一条推文并刷屏日志
             seen_in_round = set()
             skipped_due_to_age = 0
+            skipped_due_to_lang = 0
             max_age = getattr(config, "MAX_TWEET_AGE_MINUTES", 20)
 
             # 滚动检查寻找一条非建政的正常推文（最多翻滚 6 屏）
@@ -1053,6 +1104,7 @@ class BotService:
                     text_el = tweet.locator("div[data-testid='tweetText']").first
                     tweet_text = text_el.inner_text().strip() if text_el.count() else ""
 
+                    dom_lang = text_el.get_attribute("lang") or "" if text_el.count() else ""
                     if not tweet_text or len(tweet_text) < 5:
                         continue
 
@@ -1065,8 +1117,10 @@ class BotService:
                         continue
 
                     # 账号人群画像与赛道过滤（严格过滤异国外文及女性美妆护肤推文）
-                    matched_persona, persona_reason = self.check_persona_and_niche(tweet_text, author)
+                    matched_persona, persona_reason = self.check_persona_and_niche(tweet_text, author, dom_lang=dom_lang)
                     if not matched_persona:
+                        if "不在设定的目标推文语种" in persona_reason:
+                            skipped_due_to_lang += 1
                         self.log(f"🎯 人群画像拦截：{persona_reason}，已自动跳过: @{author}", "info")
                         continue
 
@@ -1136,6 +1190,11 @@ class BotService:
             # 若本轮未发评，且有多条推文因抢沙发时限被跳过，给出智能优化建议
             if skipped_due_to_age > 0:
                 self.log(f"💡 诊断提示：本轮时间线上有 {skipped_due_to_age} 条推文发布时间超过 {max_age} 分钟（Twitter 首页常展示数小时前的旧推荐）。若想提升发评频率，建议在设置中适度放宽抢沙发时限（如 30~60 分钟），或在【🎯 监控账号管理】中添加大 V 使用定向抢首发模式。", "info")
+
+            if skipped_due_to_lang > 0 and not has_zh_allowed:
+                empty_rounds = getattr(self, "_consecutive_home_empty_rounds", 0)
+                if empty_rounds in (1, 3, 6, 12):
+                    self.log(f"💡 运营提示：本轮主页时间线上有 {skipped_due_to_lang} 条推文因语种为中文被跳过（因当前设置仅评外语）。主页时间线受账号历史关注影响，若想稳定高频回复英文，建议将评论模式切换为【🎯 仅监控指定博主】并在监控清单中添加英文博主！", "info")
 
         except Exception as e:
             if self._is_browser_closed_error(e):
@@ -1599,6 +1658,10 @@ class BotService:
                 self.log(f"正在接管本地已运行 Chrome ({cdp_url})...", "info")
                 cdp_browser = p.chromium.connect_over_cdp(cdp_url)
                 browser_context = cdp_browser.contexts[0] if cdp_browser.contexts else cdp_browser.new_context()
+                try:
+                    browser_context.add_init_script("document.documentElement.setAttribute('translate', 'no');")
+                except Exception:
+                    pass
                 self.log("成功接管当前运行中的 Chrome，无需新建浏览器！", "success")
             except Exception as cdp_err:
                 self.log(f"接管本地 Chrome 失败: {cdp_err}，正在使用独立环境", "warning")
@@ -1613,11 +1676,19 @@ class BotService:
                         headless=config.HEADLESS,
                         user_agent=real_ua,
                         viewport={"width": 1280, "height": 800},
+                        locale="en-US",
                         args=[
                             "--disable-blink-features=AutomationControlled",
-                            "--no-sandbox"
+                            "--no-sandbox",
+                            "--disable-features=Translate",
+                            "--disable-translate",
+                            "--lang=en-US"
                         ]
                     )
+                    try:
+                        browser_context.add_init_script("document.documentElement.setAttribute('translate', 'no');")
+                    except Exception:
+                        pass
                     break
                 except Exception as err:
                     if "ProcessSingleton" in str(err) and attempt < 2:
