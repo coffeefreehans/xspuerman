@@ -23,6 +23,7 @@ from pydantic import BaseModel
 
 import config
 import llm_client
+import article_extractor
 from bot_service import bot_service
 
 app = FastAPI(title="Twitter AI Operator Dashboard")
@@ -660,6 +661,19 @@ def test_generate(req: TestGenerateRequest):
         "style_name": style_info.get("name", "活人神评")
     }
 
+class ExtractUrlRequest(BaseModel):
+    url: str
+
+@app.post("/api/ai/extract_url")
+def api_extract_url(req: ExtractUrlRequest):
+    url = req.url.strip()
+    if not url:
+        raise HTTPException(status_code=400, detail="网址不能为空")
+    res = article_extractor.extract_content_from_url(url)
+    if not res.get("success"):
+        raise HTTPException(status_code=400, detail=res.get("error", "未能从该网址提取到文章正文"))
+    return res
+
 class TweetRewriteRequest(BaseModel):
     text: str
     style: str = "all"
@@ -673,6 +687,36 @@ def api_rewrite_tweet(req: TweetRewriteRequest):
     raw = req.text.strip()
     if not raw:
         raise HTTPException(status_code=400, detail="改写素材不能为空")
+
+    extracted_url = None
+    extracted_title = None
+    extracted_chars = 0
+    extracted_images = []
+    extracted_videos = []
+
+    # 智能识别输入是否包含网址（支持新闻网页、推特推文链接、博客文章等）
+    url_matches = re.findall(r'https?://[^\s<>"]+', raw)
+    if url_matches:
+        target_url = url_matches[0]
+        user_notes = re.sub(r'https?://[^\s<>"]+', '', raw).strip()
+        extract_res = article_extractor.extract_content_from_url(target_url)
+        if extract_res.get("success"):
+            extracted_url = target_url
+            extracted_title = extract_res.get("title", "")
+            raw = extract_res.get("content", "")
+            extracted_chars = len(raw)
+            extracted_images = extract_res.get("images", [])
+            extracted_videos = extract_res.get("videos", [])
+            if user_notes:
+                req.custom_instruction = f"{user_notes}\n{req.custom_instruction}".strip() if req.custom_instruction else user_notes
+        else:
+            if not user_notes or len(user_notes) < 15:
+                err_msg = extract_res.get("error", "未能从该网址提取到文章正文")
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"链接正文解析失败：{err_msg}。请直接将文章正文复制粘贴到输入框中进行改写。"
+                )
+
     result = llm_client.rewrite_tweet(
         original_text=raw,
         style=req.style,
@@ -683,6 +727,14 @@ def api_rewrite_tweet(req: TweetRewriteRequest):
     )
     if not result.get("success"):
         raise HTTPException(status_code=500, detail=result.get("error", "AI改写失败，请检查模型配置"))
+
+    if extracted_url:
+        result["source_url"] = extracted_url
+        result["source_title"] = extracted_title
+        result["extracted_chars"] = extracted_chars
+        result["images"] = extracted_images
+        result["videos"] = extracted_videos
+
     return result
 
 @app.get("/api/config")

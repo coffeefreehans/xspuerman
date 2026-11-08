@@ -696,13 +696,25 @@
           <div class="space-y-1.5">
             <div class="flex items-center justify-between">
               <label class="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
-                <span>📄</span> 待改写的推文素材 / 原始新闻 / 行业文章内容：
+                <span>📄</span> 待改写的推文素材 / 原始新闻 / 行业文章内容 / 网页推文链接：
               </label>
               <span class="text-[11px] text-slate-500 font-mono">{{ rewriteInput.length }} 字</span>
             </div>
             <textarea v-model="rewriteInput" rows="4"
-                      placeholder="请在此粘贴您想改写的原推文、热点科技新闻、商业观点或随手记笔记...&#10;示例：今天宣布最新脑机接口进入人体临床试验，未来瘫痪患者有望恢复行走能力！"
+                      placeholder="请在此粘贴您想改写的原推文、热点科技新闻、商业观点、随手记笔记，或直接粘贴新闻/文章网页链接（如 https://... 支持自动抓取正文）...&#10;示例：https://githubplay.com/ai/news/1794099611421"
                       class="w-full bg-[#182030] border border-[#2a3752] rounded-xl p-3.5 text-xs text-white focus:outline-none focus:border-purple-500 placeholder-slate-500 leading-relaxed"></textarea>
+
+            <!-- 识别到网址时的智能提示与抓取控制条 -->
+            <div v-if="hasUrlInRewriteInput" class="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-sky-950/40 border border-sky-500/30 rounded-xl text-xs text-sky-200">
+              <div class="flex items-center gap-1.5">
+                <span class="text-sm">🌐</span>
+                <span>检测到网页/推文链接，点击生成时将<b>自动抓取文章全文</b>并智能改写。</span>
+              </div>
+              <button @click="extractArticleOnly" :disabled="extractingUrl" class="px-2.5 py-1 text-xs rounded-lg bg-sky-600/30 hover:bg-sky-600/50 text-sky-200 border border-sky-500/40 transition shrink-0 flex items-center gap-1">
+                <span v-if="extractingUrl">正在抓取正文...</span>
+                <span v-else>🔍 抓取并填入正文</span>
+              </button>
+            </div>
           </div>
 
           <!-- 定制选项与参数 -->
@@ -749,15 +761,97 @@
           <div class="flex items-center gap-3 pt-1">
             <button @click="runRewrite" :disabled="rewriting || !rewriteInput.trim()"
                     class="px-6 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 disabled:opacity-50 text-white font-bold text-xs rounded-xl shadow-lg transition flex items-center gap-2">
-              <span v-if="rewriting">⚡ 正在调用大模型生成多视角爆款推文...</span>
+              <span v-if="rewriting">{{ hasUrlInRewriteInput ? '🌐 正在抓取网页文章正文并生成爆款...' : '⚡ 正在调用大模型生成多视角爆款推文...' }}</span>
               <span v-else>🚀 立即智能改写为爆款推文</span>
             </button>
             <span v-if="rewriteError" class="text-xs text-rose-400 font-medium">⚠️ {{ rewriteError }}</span>
           </div>
         </div>
 
+        <!-- 提取到的文章/推文附带媒体素材 (图片 & 视频) -->
+        <div v-if="rewriteSourceInfo && ((rewriteSourceInfo.images && rewriteSourceInfo.images.length > 0) || (rewriteSourceInfo.videos && rewriteSourceInfo.videos.length > 0))"
+             class="bg-[#111622] border border-[#2a3752] rounded-2xl p-4 space-y-3 shadow-md">
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#1f293d] pb-2.5">
+            <div class="flex items-center gap-2">
+              <span class="text-sm">📸</span>
+              <span class="text-xs font-bold text-white">提取到的原文高清配图与多媒体素材</span>
+              <span class="text-[10px] px-2 py-0.5 rounded-full bg-purple-500/15 text-purple-300 border border-purple-500/30 font-medium">
+                共 {{ (rewriteSourceInfo.images || []).length }} 张图片 <span v-if="rewriteSourceInfo.videos && rewriteSourceInfo.videos.length">· {{ rewriteSourceInfo.videos.length }} 个视频</span>
+              </span>
+            </div>
+            <span class="text-[11px] text-amber-300/90 font-medium flex items-center gap-1">
+              <span>💡</span> 发推附带原图/视频可直接获得推特推荐算法 3~5 倍曝光加权
+            </span>
+          </div>
+
+          <!-- 图片横向网格展示 -->
+          <div v-if="rewriteSourceInfo.images && rewriteSourceInfo.images.length > 0" class="space-y-1.5">
+            <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2.5">
+              <div v-for="(img, iIdx) in rewriteSourceInfo.images" :key="iIdx"
+                   class="group relative rounded-xl overflow-hidden border border-[#232d42] hover:border-purple-500/50 bg-[#182030] aspect-video flex items-center justify-center cursor-pointer transition shadow"
+                   @click="openMediaPreview(img, 'image')">
+                <img :src="img" :alt="'新闻配图 ' + (iIdx + 1)"
+                     class="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                     loading="lazy" referrerpolicy="no-referrer">
+
+                <!-- 悬浮操作面板 -->
+                <div class="absolute inset-0 bg-black/75 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col justify-between p-1.5"
+                     @click.stop>
+                  <div class="flex justify-between items-center text-[10px] text-slate-300">
+                    <span class="font-mono bg-black/60 px-1.5 py-0.5 rounded text-[9px]">图 {{ iIdx + 1 }}</span>
+                    <button @click="openMediaPreview(img, 'image')" class="hover:text-white text-xs" title="点击放大预览">🔍</button>
+                  </div>
+                  <div class="flex items-center gap-1">
+                    <button @click="copyText(img, '图片链接已复制')"
+                            class="flex-1 py-1 text-[10px] bg-purple-600 hover:bg-purple-500 text-white font-medium rounded transition">
+                      复制链接
+                    </button>
+                    <a :href="img" download target="_blank"
+                       class="px-2 py-1 text-[10px] bg-slate-700 hover:bg-slate-600 text-white rounded transition text-center"
+                       title="在新窗口打开 / 保存">
+                      ↗
+                    </a>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 视频素材列表 -->
+          <div v-if="rewriteSourceInfo.videos && rewriteSourceInfo.videos.length > 0" class="space-y-1.5 pt-2 border-t border-[#1f293d]">
+            <span class="text-[11px] font-medium text-slate-300 flex items-center gap-1">
+              <span>🎥</span> 视频素材：
+            </span>
+            <div class="flex flex-wrap gap-2">
+              <div v-for="(vid, vIdx) in rewriteSourceInfo.videos" :key="vIdx"
+                   class="flex items-center gap-2.5 p-2 px-3 bg-[#182030] rounded-xl border border-[#232d42] text-xs text-sky-300">
+                <span>▶️ 视频 {{ vIdx + 1 }}</span>
+                <button @click="copyText(vid, '视频链接已复制')" class="px-2 py-1 text-[10px] bg-sky-600/30 hover:bg-sky-600 text-sky-200 rounded transition">复制链接</button>
+                <a :href="vid" target="_blank" class="px-2 py-1 text-[10px] bg-slate-700 hover:bg-slate-600 text-white rounded transition">播放/打开 ↗</a>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <!-- 改写结果展示区域 -->
         <div v-if="rewriteResults && rewriteResults.length > 0" class="space-y-4">
+          <!-- 智能文章解析来源横幅 -->
+          <div v-if="rewriteSourceInfo && rewriteSourceInfo.title" class="p-3 bg-purple-950/40 border border-purple-500/30 rounded-xl flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2 text-xs text-purple-200">
+              <span class="text-base">📰</span>
+              <span>已智能提取网页文章：<b class="text-white">《{{ rewriteSourceInfo.title }}》</b><span v-if="rewriteSourceInfo.chars" class="text-purple-300 ml-1 font-mono">({{ rewriteSourceInfo.chars }}字正文)</span></span>
+            </div>
+            <div class="flex items-center gap-2">
+              <span v-if="rewriteSourceInfo.images && rewriteSourceInfo.images.length" class="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded-full">
+                🖼️ {{ rewriteSourceInfo.images.length }} 张配图
+              </span>
+              <span v-if="rewriteSourceInfo.videos && rewriteSourceInfo.videos.length" class="text-[11px] text-sky-300 bg-sky-500/10 border border-sky-500/20 px-2 py-0.5 rounded-full">
+                🎥 {{ rewriteSourceInfo.videos.length }} 个视频
+              </span>
+              <a v-if="rewriteSourceInfo.url" :href="rewriteSourceInfo.url" target="_blank" class="text-[11px] text-purple-400 hover:text-purple-300 underline flex items-center gap-1">查看原文 ↗</a>
+            </div>
+          </div>
+
           <div class="flex items-center justify-between">
             <h4 class="text-xs font-bold text-white flex items-center gap-2">
               <span>🎉</span> 改写生成结果（共 {{ rewriteResults.length }} 个版本供选择）：
@@ -2375,6 +2469,11 @@
         const rewriteResults = ref([]);
         const rewriteError = ref('');
         const copiedIndex = ref(-1);
+        const rewriteSourceInfo = ref(null);
+        const extractingUrl = ref(false);
+        const hasUrlInRewriteInput = computed(() => {
+          return /https?:\/\/[^\s<>"]+/.test(rewriteInput.value || '');
+        });
 
         const fillRewriteSample = (type) => {
           if (type === 'tech') {
@@ -2385,6 +2484,38 @@
             rewriteInput.value = '周一早晨 8 点半的地铁早高峰，所有人面无表情地挤在车厢里刷手机，突然看到一条热搜说人工智能将在三年内让人类每周只工作三天。车厢里甚至没有人笑一下，因为大家都知道，哪怕只工作三天，也轮不到自己准时下班。';
           }
           rewriteError.value = '';
+        };
+
+        const extractArticleOnly = async () => {
+          const match = (rewriteInput.value || '').match(/https?:\/\/[^\s<>"]+/);
+          if (!match) return;
+          const targetUrl = match[0];
+          extractingUrl.value = true;
+          rewriteError.value = '';
+          try {
+            const res = await fetch('/api/ai/extract_url', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ url: targetUrl })
+            });
+            const data = await res.json();
+            if (res.ok && data.success) {
+              rewriteInput.value = data.content;
+              rewriteSourceInfo.value = {
+                title: data.title,
+                url: targetUrl,
+                chars: data.content_length,
+                images: data.images || [],
+                videos: data.videos || []
+              };
+            } else {
+              rewriteError.value = data.detail || data.error || '网页提取失败';
+            }
+          } catch (e) {
+            rewriteError.value = `抓取异常: ${e.message}`;
+          } finally {
+            extractingUrl.value = false;
+          }
         };
 
         const runRewrite = async () => {
@@ -2407,6 +2538,17 @@
             const data = await res.json();
             if (res.ok && data.success) {
               rewriteResults.value = data.versions || [];
+              if (data.source_title) {
+                rewriteSourceInfo.value = {
+                  title: data.source_title,
+                  url: data.source_url,
+                  chars: data.extracted_chars,
+                  images: data.images || [],
+                  videos: data.videos || []
+                };
+              } else {
+                rewriteSourceInfo.value = null;
+              }
             } else {
               rewriteError.value = data.detail || data.error || '改写失败，请检查模型连接';
             }
@@ -3565,6 +3707,10 @@
           rewriteResults,
           rewriteError,
           copiedIndex,
+          rewriteSourceInfo,
+          extractingUrl,
+          hasUrlInRewriteInput,
+          extractArticleOnly,
           fillRewriteSample,
           runRewrite,
           copyRewriteText,
