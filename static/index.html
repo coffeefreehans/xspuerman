@@ -85,6 +85,14 @@
                   class="flex items-center space-x-2 px-4 py-1.5 text-xs font-semibold rounded-lg bg-rose-600 hover:bg-rose-500 text-white shadow-lg shadow-rose-600/20 transition animate-pulse">
             <span>⏹ 停止任务</span>
           </button>
+
+          <!-- ⚙️ 参数设置 (固定在启动按钮右侧) -->
+          <button @click="activeTab = 'settings'"
+                  class="flex items-center space-x-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition border shadow-sm"
+                  :class="activeTab === 'settings' ? 'bg-sky-500/25 text-sky-300 border-sky-500/40 shadow-sky-500/10' : 'bg-[#1a2233] hover:bg-[#253047] text-slate-200 border-[#2c3954]'">
+            <span>⚙️</span>
+            <span>参数设置</span>
+          </button>
         </div>
       </header>
 
@@ -2333,8 +2341,7 @@
           { id: 'imitation', name: '仿写管理', icon: '🎨' },
           { id: 'rewrite', name: 'AI 改写', icon: '✍️' },
           { id: 'sandbox', name: 'AI 评论', icon: '💬' },
-          { id: 'history', name: '评论历史', icon: '📜' },
-          { id: 'settings', name: '参数设置', icon: '⚙️' }
+          { id: 'history', name: '评论历史', icon: '📜' }
         ];
 
         const activeSettingCategory = ref('ai');
