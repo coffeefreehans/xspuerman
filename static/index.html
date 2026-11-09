@@ -485,33 +485,29 @@
           <div class="flex flex-wrap items-center justify-between gap-3">
             <!-- 左侧：标题与抓取操作按钮组 -->
             <div class="flex flex-wrap items-center gap-2">
-              <span class="text-xs font-bold text-white flex items-center gap-1.5 mr-1">
+              <span class="text-xs font-bold text-white flex items-center gap-1.5 mr-1 whitespace-nowrap">
                 <span>🔥</span> 爆款推文素材库
                 <span class="text-xs text-amber-400 font-mono">({{ filteredImitationTweets.length }} 篇)</span>
               </span>
 
               <button @click="fetchAllImitationTweets" :disabled="scrapingStatus.is_scraping"
-                      title="按当前选中的【来源】与【时间范围】抓取推文并同步 7 项互动数据"
-                      class="bg-gradient-to-r from-amber-500/20 to-amber-600/20 hover:from-amber-500/30 hover:to-amber-600/30 text-amber-300 border border-amber-500/40 text-xs px-3 py-1.5 rounded-xl transition flex items-center gap-1.5 font-medium shadow-sm">
+                      :title="imitationSourceFilter === 'monitored' ? '按当前【来源：监控的】+【时间】+【排序】仅抓取监控博主推文' : (imitationSourceFilter === 'discover' ? '按当前【来源：全网热帖】+【时间】+【排序】抓取全网爆款推文' : '按当前【来源：全部】+【时间】+【排序】同步抓取监控博主与全网热帖')"
+                      class="bg-gradient-to-r from-amber-500/20 to-amber-600/20 hover:from-amber-500/30 hover:to-amber-600/30 disabled:opacity-60 disabled:cursor-not-allowed text-amber-300 border border-amber-500/40 text-xs px-3 py-1.5 rounded-xl transition flex items-center gap-1.5 font-medium shadow-sm whitespace-nowrap">
                 <span v-if="scrapingStatus.is_scraping" class="animate-spin">⏳</span>
-                <span v-else>🔄</span>
-                <span>{{ scrapingStatus.is_scraping ? '正在抓取中...' : (imitationSourceFilter === 'monitored' ? '抓取监控博主最新' : (imitationSourceFilter === 'discover' ? '抓取全网爆款' : '一键抓取最新 + 全网爆款')) }}</span>
-              </button>
-
-              <button @click="discoverViralTweets" :disabled="scrapingStatus.is_scraping"
-                      title="不仅限于监控博主列表，按当前时间窗口与排序指标发现全网非监控高热爆款推文"
-                      class="bg-gradient-to-r from-indigo-500/20 to-purple-600/20 hover:from-indigo-500/30 hover:to-purple-600/30 text-indigo-300 border border-indigo-500/40 text-xs px-3 py-1.5 rounded-xl transition flex items-center gap-1.5 font-medium shadow-sm">
-                <span>🌐</span> 发现全网热帖
+                <span v-else>⚡</span>
+                <span>{{ scrapingStatus.is_scraping ? '正在抓取中...' : '一键抓取' }}</span>
               </button>
 
               <button @click="showImportTweetModal = true"
-                      class="bg-[#182030] hover:bg-[#202b40] text-sky-400 border border-sky-500/30 text-xs px-3 py-1.5 rounded-xl transition flex items-center gap-1.5 shadow-sm">
-                <span>📥</span> 录入推文
+                      title="粘贴单条推文链接或手动填入正文导入素材库"
+                      class="bg-[#182030] hover:bg-[#202b40] text-sky-400 border border-sky-500/30 text-xs px-3 py-1.5 rounded-xl transition flex items-center gap-1.5 shadow-sm whitespace-nowrap">
+                <span>📥</span> 手动录入
               </button>
 
               <button @click="fetchImitationTweets"
-                      class="bg-[#182030] hover:bg-[#202b40] text-slate-300 border border-[#2a3752] text-xs px-2.5 py-1.5 rounded-xl transition flex items-center gap-1 shadow-sm" title="刷新推文库">
-                <span>🔄</span>
+                      title="重新加载当前推文列表"
+                      class="text-[11px] text-slate-500 hover:text-slate-300 hover:underline px-1.5 py-1 transition whitespace-nowrap">
+                刷新列表
               </button>
             </div>
 
@@ -519,27 +515,27 @@
             <div class="flex flex-wrap items-center gap-2">
               <div class="relative">
                 <input type="text" v-model="imitationKeyword"
-                       placeholder="🔍 搜博主 (@username) 或推文内容..."
-                       class="bg-[#182030] border border-[#2a3752] rounded-xl px-3 py-1.5 text-xs text-white placeholder-slate-500 w-52 sm:w-60 focus:outline-none focus:border-amber-500">
+                       placeholder="🔍 搜 @博主 或推文内容..."
+                       class="bg-[#182030] border border-[#2a3752] rounded-xl px-3 py-1.5 text-xs text-white placeholder-slate-500 w-52 sm:w-56 focus:outline-none focus:border-amber-500">
                 <button v-if="imitationKeyword" @click="imitationKeyword = ''"
                         class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs">✕</button>
               </div>
 
               <!-- 媒体过滤 -->
-              <div class="flex items-center bg-[#182030] p-0.5 rounded-xl border border-[#232d42] text-xs">
+              <div class="flex items-center bg-[#182030] p-0.5 rounded-xl border border-[#232d42] text-xs whitespace-nowrap">
                 <button @click="mediaFilter = 'all'"
                         :class="mediaFilter === 'all' ? 'bg-[#25324d] text-white font-medium' : 'text-slate-400 hover:text-slate-200'"
-                        class="px-2.5 py-1 rounded-lg transition">
+                        class="px-2.5 py-1 rounded-lg transition whitespace-nowrap">
                   全部媒体
                 </button>
                 <button @click="mediaFilter = 'image'"
                         :class="mediaFilter === 'image' ? 'bg-sky-500/20 text-sky-300 font-medium border border-sky-500/30' : 'text-slate-400 hover:text-slate-200'"
-                        class="px-2.5 py-1 rounded-lg transition flex items-center gap-1">
+                        class="px-2.5 py-1 rounded-lg transition flex items-center gap-1 whitespace-nowrap">
                   <span>🖼️</span> 图文
                 </button>
                 <button @click="mediaFilter = 'video'"
                         :class="mediaFilter === 'video' ? 'bg-purple-500/20 text-purple-300 font-medium border border-purple-500/30' : 'text-slate-400 hover:text-slate-200'"
-                        class="px-2.5 py-1 rounded-lg transition flex items-center gap-1">
+                        class="px-2.5 py-1 rounded-lg transition flex items-center gap-1 whitespace-nowrap">
                   <span>🎥</span> 视频
                 </button>
               </div>
@@ -644,9 +640,9 @@
             <span class="text-3xl block">📭</span>
             <div>当前筛选条件下暂无匹配推文（可点击下方按钮立即全网/监控抓取或重置筛选）。</div>
             <div class="flex items-center justify-center gap-2">
-              <button @click="discoverViralTweets" :disabled="scrapingStatus.is_scraping"
-                      class="px-3 py-1.5 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/40 transition">
-                🌐 按当前条件发现全网热帖
+              <button @click="fetchAllImitationTweets" :disabled="scrapingStatus.is_scraping"
+                      class="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 disabled:opacity-60 disabled:cursor-not-allowed text-amber-300 border border-amber-500/40 transition">
+                {{ scrapingStatus.is_scraping ? '⏳ 正在抓取中...' : '⚡ 按当前条件一键抓取' }}
               </button>
               <button @click="resetImitationFilters"
                       class="px-3 py-1.5 rounded-xl bg-[#182030] hover:bg-[#222d42] text-slate-300 border border-[#2a3752] transition">
@@ -3059,9 +3055,6 @@
                   scrapePollTimer = null;
                   isFetchingAll.value = false;
                   lastNewTweetIds.value = Array.isArray(data.new_ids) ? data.new_ids : [];
-                  if (opts.switchToDiscoverIfMonitored && imitationSourceFilter.value === 'monitored') {
-                    imitationSourceFilter.value = 'discover';
-                  }
                   const metricSorts = ['replies', 'quotes', 'bookmarks', 'shares', 'video_views'];
                   if (!metricSorts.includes(imitationSortBy.value) && (opts.switchToLatest || (opts.autoLatestOnNew && (data.new_count || 0) > 0))) {
                     imitationSortBy.value = 'time';
@@ -3179,62 +3172,26 @@
               data = { detail: `HTTP ${res.status}` };
             }
             if (res.ok) {
+              const scopeMsg = imitationSourceFilter.value === 'monitored'
+                ? '正在抓取监控博主推文素材...'
+                : (imitationSourceFilter.value === 'discover'
+                  ? '正在抓取全网爆款推文素材...'
+                  : '正在同步抓取监控博主与全网热帖...');
               scrapingStatus.value = {
                 is_scraping: true,
                 status: 'scraping',
-                message: data.message || '正在批量抓取最新与全网爆款推文素材...',
-                current_user: 'all'
+                message: data.message || scopeMsg,
+                current_user: imitationSourceFilter.value || 'all'
               };
-              const isDefaultLatestScrape = (imitationTimeRange.value === 'all' && imitationSourceFilter.value !== 'discover' && imitationSortBy.value === 'likes');
-              pollScrapeStatus({
-                switchToLatest: isDefaultLatestScrape,
-                autoLatestOnNew: isDefaultLatestScrape
-              });
+              pollScrapeStatus();
             } else {
-              const errMsg = data.detail || data.message || '启动批量抓取失败';
+              const errMsg = data.detail || data.message || '启动一键抓取失败';
               scrapeResultBanner.value = { type: 'error', message: errMsg };
               isFetchingAll.value = false;
             }
           } catch (e) {
-            scrapeResultBanner.value = { type: 'error', message: '批量抓取异常: ' + e };
+            scrapeResultBanner.value = { type: 'error', message: '一键抓取异常: ' + e };
             isFetchingAll.value = false;
-          }
-        };
-
-        const discoverViralTweets = async () => {
-          if (scrapingStatus.value.is_scraping) return;
-          scrapeResultBanner.value = null;
-          try {
-            const res = await fetch('/api/imitation/tweets/discover', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                time_range: imitationTimeRange.value === 'all' ? '7d' : imitationTimeRange.value,
-                source: 'discover',
-                sort_by: imitationSortBy.value || 'likes',
-                keyword: (imitationKeyword.value || '').trim(),
-                max_count: 24
-              })
-            });
-            let data = {};
-            try {
-              data = await res.json();
-            } catch (_) {
-              data = { detail: `HTTP ${res.status}` };
-            }
-            if (res.ok) {
-              scrapingStatus.value = {
-                is_scraping: true,
-                status: 'scraping',
-                message: data.message || '正在全网发现非监控列表爆款推文...',
-                current_user: 'discover'
-              };
-              pollScrapeStatus({ switchToDiscoverIfMonitored: true });
-            } else {
-              scrapeResultBanner.value = { type: 'error', message: data.detail || data.message || '全网爆款抓取启动失败' };
-            }
-          } catch (e) {
-            scrapeResultBanner.value = { type: 'error', message: '全网爆款抓取异常: ' + e };
           }
         };
 
@@ -4210,7 +4167,6 @@
           getTweetShares,
           resetImitationFilters,
           fetchAllImitationTweets,
-          discoverViralTweets,
           showImitationTargetsModal,
           targetModalSearchKw,
           searchedImitationTargets,
