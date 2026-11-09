@@ -879,8 +879,8 @@
           </div>
 
           <!-- 定制选项与参数 -->
-          <div class="grid grid-cols-1 md:grid-cols-3 gap-3.5 p-3.5 bg-[#182030]/60 rounded-xl border border-[#232d42]">
-            <div>
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-3.5 p-3.5 bg-[#182030]/60 rounded-xl border border-[#232d42]">
+            <div class="lg:col-span-4">
               <label class="text-xs text-slate-300 block mb-1.5 font-medium">🎯 改写风格与切入策略</label>
               <select v-model="rewriteStyle"
                       class="w-full bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500">
@@ -893,7 +893,16 @@
               </select>
             </div>
 
-            <div>
+            <div class="lg:col-span-2">
+              <label class="text-xs text-slate-300 block mb-1.5 font-medium">🌐 输出语言</label>
+              <select v-model="rewriteLanguage"
+                      class="w-full bg-[#111622] border border-[#2a3752] hover:border-purple-500/50 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500 cursor-pointer">
+                <option value="zh">🇨🇳 中文 (默认)</option>
+                <option value="en">🇺🇸 英文 (English)</option>
+              </select>
+            </div>
+
+            <div class="lg:col-span-3">
               <label class="text-xs text-slate-300 block mb-1.5 font-medium">✨ 爆款元素开关</label>
               <div class="flex flex-wrap items-center gap-3 pt-1">
                 <label class="flex items-center space-x-1.5 text-xs text-slate-300 cursor-pointer">
@@ -911,7 +920,7 @@
               </div>
             </div>
 
-            <div>
+            <div class="lg:col-span-3">
               <label class="text-xs text-slate-300 block mb-1.5 font-medium">💡 补充定制指令 (可选)</label>
               <input v-model="rewriteCustom" placeholder="例如：语气尖锐一点、面向职场打工人、突出普通人机会"
                      class="w-full bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500 placeholder-slate-500">
@@ -1016,6 +1025,11 @@
           <div class="flex items-center justify-between">
             <h4 class="text-xs font-bold text-white flex items-center gap-2">
               <span>🎉</span> 改写生成结果（共 {{ rewriteResults.length }} 个版本供选择）：
+              <span v-if="rewriteResultLanguage"
+                    class="text-[10px] font-medium px-2 py-0.5 rounded-full border"
+                    :class="rewriteResultLanguage === 'en' ? 'bg-sky-500/15 text-sky-300 border-sky-500/30' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'">
+                {{ rewriteResultLanguage === 'en' ? '🇺🇸 英文输出' : '🇨🇳 中文输出' }}
+              </span>
             </h4>
             <span class="text-[11px] text-amber-300/90 font-medium flex items-center gap-1"><span>⚡</span> 已深度对齐 X (Twitter) 官方推荐算法：黄金Hook提升完读率 · SimClusters赛道聚类 · 杜绝外链与纯抄降权</span>
           </div>
@@ -2174,11 +2188,21 @@
             <div class="space-y-4">
               <!-- AI 改写控制栏 -->
               <div class="bg-[#182030]/80 p-3.5 rounded-xl border border-[#232d42] space-y-3">
-                <div class="flex items-center justify-between">
-                  <span class="text-xs font-bold text-white flex items-center gap-1.5">
-                    <span>⚡</span> AI 智能改写引擎
-                  </span>
-                  <span class="text-[11px] text-slate-400">支持 3 种不同视角高赞版本</span>
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex items-center gap-2">
+                    <span class="text-xs font-bold text-white flex items-center gap-1.5">
+                      <span>⚡</span> AI 智能改写引擎
+                    </span>
+                    <span class="text-[11px] text-slate-400 hidden sm:inline">支持 3 种不同视角高赞版本</span>
+                  </div>
+                  <div class="flex items-center gap-1.5">
+                    <label class="text-[11px] text-slate-300 font-medium whitespace-nowrap">🌐 输出语言</label>
+                    <select v-model="imitateLanguage"
+                            class="bg-[#111622] border border-[#2a3752] hover:border-amber-500/50 rounded-lg px-2.5 py-1 text-xs text-white focus:outline-none focus:border-amber-500 cursor-pointer">
+                      <option value="zh">🇨🇳 中文 (默认)</option>
+                      <option value="en">🇺🇸 英文 (English)</option>
+                    </select>
+                  </div>
                 </div>
 
                 <!-- 风格选择 -->
@@ -2225,7 +2249,14 @@
               <!-- AI 生成候选卡片展示 -->
               <div v-if="imitateRewriteVersions.length > 0" class="space-y-2.5">
                 <div class="text-[11px] font-bold text-slate-300 flex items-center justify-between">
-                  <span>✨ AI 生成了 {{ imitateRewriteVersions.length }} 个高赞版本：</span>
+                  <span class="flex items-center gap-1.5">
+                    <span>✨ AI 生成了 {{ imitateRewriteVersions.length }} 个高赞版本：</span>
+                    <span v-if="imitateResultLanguage"
+                          class="text-[10px] font-medium px-2 py-0.5 rounded-full border"
+                          :class="imitateResultLanguage === 'en' ? 'bg-sky-500/15 text-sky-300 border-sky-500/30' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'">
+                      {{ imitateResultLanguage === 'en' ? '🇺🇸 英文输出' : '🇨🇳 中文输出' }}
+                    </span>
+                  </span>
                   <span class="text-slate-500 font-normal">点击【填入编辑器】可直接载入修改</span>
                 </div>
 
@@ -2645,6 +2676,8 @@
         // AI 爆款推文改写状态
         const rewriteInput = ref('');
         const rewriteStyle = ref('all');
+        const rewriteLanguage = ref('zh');
+        const rewriteResultLanguage = ref('');
         const rewriteOptions = ref({
           include_tags: true,
           include_emojis: true,
@@ -2718,11 +2751,13 @@
                 include_tags: rewriteOptions.value.include_tags,
                 include_emojis: rewriteOptions.value.include_emojis,
                 include_cta: rewriteOptions.value.include_cta,
-                custom_instruction: rewriteCustom.value.trim()
+                custom_instruction: rewriteCustom.value.trim(),
+                language: rewriteLanguage.value || 'zh'
               })
             });
             const data = await res.json();
             if (res.ok && data.success) {
+              rewriteResultLanguage.value = data.language || rewriteLanguage.value || 'zh';
               rewriteResults.value = data.versions || [];
               if (data.source_title) {
                 rewriteSourceInfo.value = {
@@ -2841,6 +2876,8 @@
         const currentImitatingTweet = ref(null);
         const imitateFinalText = ref('');
         const imitateStyle = ref('all');
+        const imitateLanguage = ref('zh');
+        const imitateResultLanguage = ref('');
         const imitateCustomInstruction = ref('');
         const isGeneratingImitateRewrite = ref(false);
         const imitateRewriteVersions = ref([]);
@@ -3243,6 +3280,7 @@
           currentImitatingTweet.value = tweet;
           imitateFinalText.value = tweet.tweet_text || '';
           imitateRewriteVersions.value = [];
+          imitateResultLanguage.value = '';
           imitateCustomInstruction.value = '';
           showImitateModal.value = true;
         };
@@ -3260,11 +3298,13 @@
                 include_tags: true,
                 include_emojis: true,
                 include_cta: true,
-                custom_instruction: imitateCustomInstruction.value.trim()
+                custom_instruction: imitateCustomInstruction.value.trim(),
+                language: imitateLanguage.value || 'zh'
               })
             });
             const data = await res.json();
             if (res.ok && data.success && data.versions) {
+              imitateResultLanguage.value = data.language || imitateLanguage.value || 'zh';
               imitateRewriteVersions.value = data.versions;
               if (data.versions.length > 0) {
                 imitateFinalText.value = data.versions[0].content;
@@ -3294,7 +3334,8 @@
                 source_author: currentImitatingTweet.value ? currentImitatingTweet.value.author : '',
                 source_text: currentImitatingTweet.value ? currentImitatingTweet.value.tweet_text : '',
                 draft_text: imitateFinalText.value.trim(),
-                style: imitateStyle.value
+                style: imitateStyle.value,
+                language: imitateLanguage.value || 'zh'
               })
             });
             if (res.ok) {
@@ -4075,6 +4116,8 @@
           clearAllHistory,
           rewriteInput,
           rewriteStyle,
+          rewriteLanguage,
+          rewriteResultLanguage,
           rewriteOptions,
           rewriteCustom,
           rewriting,
@@ -4104,6 +4147,8 @@
           currentImitatingTweet,
           imitateFinalText,
           imitateStyle,
+          imitateLanguage,
+          imitateResultLanguage,
           imitateCustomInstruction,
           isGeneratingImitateRewrite,
           imitateRewriteVersions,

@@ -681,6 +681,7 @@ class TweetRewriteRequest(BaseModel):
     include_emojis: bool = True
     include_cta: bool = True
     custom_instruction: str = ""
+    language: str = "zh"
 
 @app.post("/api/ai/rewrite")
 def api_rewrite_tweet(req: TweetRewriteRequest):
@@ -723,7 +724,8 @@ def api_rewrite_tweet(req: TweetRewriteRequest):
         include_tags=req.include_tags,
         include_emojis=req.include_emojis,
         include_cta=req.include_cta,
-        custom_instruction=req.custom_instruction
+        custom_instruction=req.custom_instruction,
+        language=req.language
     )
     if not result.get("success"):
         raise HTTPException(status_code=500, detail=result.get("error", "AI改写失败，请检查模型配置"))
@@ -984,6 +986,7 @@ class SaveDraftRequest(BaseModel):
     source_text: Optional[str] = ""
     draft_text: str
     style: Optional[str] = "viral"
+    language: Optional[str] = "zh"
 
 @app.get("/api/imitation/targets")
 def api_get_imitation_targets():
@@ -1484,7 +1487,8 @@ def api_save_imitation_draft(req: SaveDraftRequest):
         "source_author": req.source_author,
         "source_text": req.source_text,
         "draft_text": req.draft_text,
-        "style": req.style or "viral"
+        "style": req.style or "viral",
+        "language": req.language or "zh"
     }
     drafts = bot_service.save_imitation_draft(draft_data)
     return {"status": "success", "drafts": drafts}

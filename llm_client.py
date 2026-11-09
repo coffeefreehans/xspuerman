@@ -624,49 +624,161 @@ def generate_reply(tweet_text: str, max_chars: int = None, style_override: str =
         print(f"[LLM异常] {_last_error}")
         return ""
 
+def _normalize_rewrite_language(language: str) -> str:
+    """规范化 AI 仿写/改写输出语言：默认中文 ('zh')，支持切换英文 ('en')"""
+    val = str(language or "zh").strip().lower()
+    if val in ("en", "english", "en-us", "en-gb", "us", "英文", "英语"):
+        return "en"
+    return "zh"
+
+
 def rewrite_tweet(
     original_text: str,
     style: str = "all",
     include_tags: bool = True,
     include_emojis: bool = True,
     include_cta: bool = True,
-    custom_instruction: str = ""
+    custom_instruction: str = "",
+    language: str = "zh"
 ) -> dict:
     """
     智能推特爆款改写引擎：
     将输入的原材料（热点新闻、同行爆款推文、行业动态或随手记），
     重构为符合 Twitter (X) 顶级推流算法的原创推文，支持多视角版本、强Hook、呼吸感排版与互动诱饵。
+    支持输出语言选择：'zh'（默认中文） / 'en'（英文）。
     """
     import json
     has_custom_key = config.LLM_API_KEY and config.LLM_API_KEY != "your_api_key_here" and not config.LLM_API_KEY.startswith("sk-xxxx")
     if not has_custom_key:
         return {"success": False, "error": "未配置有效的 API Key，请在【参数设置】中配置 LLM API"}
 
-    style_desc_map = {
-        "all": "请综合输出 3 种完全不同视角的改写方案：版本1【🔥 爆款吸睛体】、版本2【🤣 毒舌神评体】、版本3【🧠 深度硬核体】",
-        "viral": "主打【🔥 爆款吸睛体】：极强的信息差或悬念第一句(Hook)，反常识痛点，呼吸感排版，结尾抛出站队争议，激发海量转评",
-        "humor": "主打【🤣 毒舌神评体】：幽默辛辣讽刺，互联网真实嘴替，反转现实梗，自嘲幽默，高网感高互动",
-        "insight": "主打【🧠 深度硬核体】：剥离表象直击本质，商业/技术逻辑深度拆解，提炼 3 点结构化干货金句，适合高赞收藏与转发",
-        "curiosity": "主打【⚡ 悬念冲突体】：制造强烈认知落差，揭秘不为人知的内幕或细节，挑动读者好奇心",
-        "thread": "主打【🧵 Twitter 串推/长推体】：Hook总起 + 分点深度递进 (1/ 2/ 3/) + 升华总结与互动"
-    }
-    style_guide = style_desc_map.get(style, style_desc_map["all"])
+    lang = _normalize_rewrite_language(language)
 
-    elements = []
-    if include_emojis:
-        elements.append("合理使用 2-3 个 Emoji 作为视觉锚点与分段标尺")
+    if lang == "en":
+        style_desc_map = {
+            "all": "Output 3 distinctly different viral angles: Version 1 [🔥 Viral Hook Edition], Version 2 [🤣 Sharp & Witty Roast Edition], Version 3 [🧠 Deep Insight & Breakdown Edition].",
+            "viral": "Focus on [🔥 Viral Hook Edition]: ultra-punchy pattern-interrupt first line, counter-intuitive insight, scannable line breaks, and a polarizing CTA question that triggers replies.",
+            "humor": "Focus on [🤣 Sharp & Witty Roast Edition]: razor-sharp internet humor, dry wit, relatable irony, and authentic X creator voice — never corny or robotic.",
+            "insight": "Focus on [🧠 Deep Insight & Breakdown Edition]: strip away fluff, dissect business/tech first principles, deliver crisp scannable takeaways built for Bookmarks and Reposts.",
+            "curiosity": "Focus on [⚡ Curiosity Gap & Contrarian Edition]: expose an overlooked detail or contrarian truth that maximizes Dwell Time.",
+            "thread": "Focus on [🧵 X Thread Breakdown Edition]: scroll-stopping hook opener + structured numbered beats (1/ 2/ 3/) + strong closer CTA."
+        }
+        style_guide = style_desc_map.get(style, style_desc_map["all"])
+
+        elements = []
+        if include_emojis:
+            elements.append("Use 1-3 tasteful emojis sparingly as visual anchors or section markers (never emoji spam).")
+        else:
+            elements.append("Do NOT use emojis; keep a clean, pure-text editorial aesthetic.")
+        if include_tags:
+            elements.append("Include 1-3 relevant English X hashtags in JSON 'tags' (e.g., #AI, #Tech, #BuildInPublic).")
+        else:
+            elements.append("Do NOT include any #hashtags anywhere in 'content', and set JSON 'tags' to an empty array [].")
+        if include_cta:
+            elements.append("End with a sharp, conversational CTA question or polarizing take that invites replies.")
+        else:
+            elements.append("End cleanly on a memorable punchline without forced question-bait.")
+        if style != "thread":
+            elements.append("Keep each tweet crisp and punchy: strictly <= 265 characters total (including hashtags if enabled) so it stays comfortably under X's 280-char post limit.")
+        if custom_instruction:
+            elements.append(f"Additional user direction (interpret carefully and execute entirely in English output): {custom_instruction}")
+
+        elements_text = "\n".join([f"- {e}" for e in elements])
+        en_tags_1 = json.dumps(["#AI", "#Tech"] if include_tags else [])
+        en_tags_2 = json.dumps(["#Startup", "#Tech"] if include_tags else [])
+        en_tags_3 = json.dumps(["#Business", "#Strategy"] if include_tags else [])
+
+        system_prompt = f"""You are an elite English Twitter/X growth strategist and viral ghostwriter with millions of organic impressions.
+Your job is to transform the user's source material (breaking news, industry trends, founder insights, or another viral post) into high-retention, high-engagement original English X posts.
+
+[CRITICAL OUTPUT LANGUAGE RULE]:
+- Every single word inside "content" and "tags" MUST be written 100% in natural, fluent, native English (idiomatic X/Twitter creator tone).
+- ZERO Chinese characters are allowed inside "content" or "tags"! Even if the source material or custom instruction is in Chinese or another language, distill the core facts and transcreate them into authentic English for a global English-speaking X audience.
+
+[X (Twitter) Recommendation Algorithm Optimization Rules]:
+1. Scroll-Stopping Hook (Boost Dwell Time > 2min): The opening 1-2 lines must spark curiosity, tension, or a counter-intuitive realization. Never write boring press-release phrasing ("Today Company X announced...").
+2. One Idea per Post (Trigger SimClusters Niche Clustering): Focus sharply on one core insight, pain point, or angle per version.
+3. Original Synthesis & Reframing (Anti-Spam Deduplication): Never translate word-for-word. Distill the core facts and rewrite from a fresh angle, narrative structure, or first-person perspective.
+4. Zero External Links in Tweet Body (Avoid 90% Link Reach Penalty): Never put http/https URLs inside "content". If referencing an external source/link, write "👉 Link in the replies below" at the end.
+5. Scannable Rhythm & White Space: Short punchy sentences, clear line breaks between beats, and clean 1 / 2 / 3 lists where helpful.
+6. Reply-Triggering Closer (CTA): Spark genuine debate or relatable reactions in the replies.
+7. Zero AI Cliches: Ban phrases like "In today's fast-paced world", "game-changer", "delve into", "testament to", "unlock the power of". Sound like a sharp human builder/commentator on X.
+
+[Rewrite Style Focus]:
+{style_guide}
+
+[Format & Element Requirements]:
+{elements_text}
+
+Generate 3 distinct viral English tweet versions covering different audience angles (TOF Broad Viral, TOF Social/Wit, MOF Deep Authority).
+Output STRICTLY valid JSON matching the exact schema below (no markdown commentary outside JSON):
+{{
+  "versions": [
+    {{
+      "id": 1,
+      "style_name": "🔥 Viral Hook Edition",
+      "funnel_stage": "TOF (Broad Reach)",
+      "hook": "Brief description of the opening hook angle",
+      "algo_advantage": "High Dwell Time hook + strong emotional resonance",
+      "content": "Complete rewritten English X post with crisp line breaks (zero external URLs, 100% English)",
+      "tags": {en_tags_1},
+      "char_count": 190
+    }},
+    {{
+      "id": 2,
+      "style_name": "🤣 Sharp Roast Edition",
+      "funnel_stage": "TOF (Social Viral)",
+      "hook": "Brief description of the ironic/witty angle",
+      "algo_advantage": "Repost magnet + reply-section debate flywheel",
+      "content": "Complete rewritten English X post with sharp wit (zero external URLs, 100% English)",
+      "tags": {en_tags_2},
+      "char_count": 175
+    }},
+    {{
+      "id": 3,
+      "style_name": "🧠 Deep Breakdown Edition",
+      "funnel_stage": "MOF (Deep Authority)",
+      "hook": "Brief description of the core business/tech insight",
+      "algo_advantage": "High Bookmarks + SimClusters niche authority",
+      "content": "Complete rewritten English X post with structured takeaways (zero external URLs, 100% English)",
+      "tags": {en_tags_3},
+      "char_count": 230
+    }}
+  ]
+}}"""
+
+        user_prompt = f"Please rewrite and transcreate the following source material into viral English X (Twitter) posts (output 'content' and 'tags' strictly in native English):\n\n{original_text}"
     else:
-        elements.append("尽量克制少用或不用 Emoji，保持素雅文字感")
-    if include_tags:
-        elements.append("在推文末尾或合适位置附带 1-3 个推特高热度 Tag 标签（如 #科技 #AI趋势）")
-    if include_cta:
-        elements.append("推文结尾必须带有强互动诱饵（反问句、抛出站队争议点或征集读者经历看法）")
-    if custom_instruction:
-        elements.append(f"用户额外指令约束：{custom_instruction}")
+        style_desc_map = {
+            "all": "请综合输出 3 种完全不同视角的改写方案：版本1【🔥 爆款吸睛体】、版本2【🤣 毒舌神评体】、版本3【🧠 深度硬核体】",
+            "viral": "主打【🔥 爆款吸睛体】：极强的信息差或悬念第一句(Hook)，反常识痛点，呼吸感排版，结尾抛出站队争议，激发海量转评",
+            "humor": "主打【🤣 毒舌神评体】：幽默辛辣讽刺，互联网真实嘴替，反转现实梗，自嘲幽默，高网感高互动",
+            "insight": "主打【🧠 深度硬核体】：剥离表象直击本质，商业/技术逻辑深度拆解，提炼 3 点结构化干货金句，适合高赞收藏与转发",
+            "curiosity": "主打【⚡ 悬念冲突体】：制造强烈认知落差，揭秘不为人知的内幕或细节，挑动读者好奇心",
+            "thread": "主打【🧵 Twitter 串推/长推体】：Hook总起 + 分点深度递进 (1/ 2/ 3/) + 升华总结与互动"
+        }
+        style_guide = style_desc_map.get(style, style_desc_map["all"])
 
-    elements_text = "\n".join([f"- {e}" for e in elements])
+        elements = [
+            "【输出语言铁律】：每一版的推文正文(\"content\")与话题标签(\"tags\")必须 100% 使用地道、自然、有网感的简体中文输出！即使原始素材是英文或其他外语，也请提炼核心信息并用中文重新原创改写"
+        ]
+        if include_emojis:
+            elements.append("合理使用 2-3 个 Emoji 作为视觉锚点与分段标尺")
+        else:
+            elements.append("尽量克制少用或不用 Emoji，保持素雅文字感")
+        if include_tags:
+            elements.append("在推文末尾或合适位置附带 1-3 个推特高热度 Tag 标签（如 #科技 #AI趋势）")
+        else:
+            elements.append("严禁在正文或 tags 中附带任何 #话题标签，JSON 中 tags 请返回空数组 []")
+        if include_cta:
+            elements.append("推文结尾必须带有强互动诱饵（反问句、抛出站队争议点或征集读者经历看法）")
+        if custom_instruction:
+            elements.append(f"用户额外指令约束：{custom_instruction}")
 
-    system_prompt = f"""你是一位拥有百万级粉丝的推特 (Twitter/X) 顶级中文爆款操盘手。
+        elements_text = "\n".join([f"- {e}" for e in elements])
+        zh_tags_ex = json.dumps(["#话题1", "#话题2"] if include_tags else [], ensure_ascii=False)
+
+        system_prompt = f"""你是一位拥有百万级粉丝的推特 (Twitter/X) 顶级中文爆款操盘手。
 你的任务是将用户提供的原始素材（热点新闻、行业动态、观点或原推文），按照推特平台的顶级算法推流机制，改写为高完读率、高点赞、强互动的爆款原创推文。
 
 【推特(X) 官方开源推荐算法深度对齐密码】：
@@ -694,7 +806,7 @@ def rewrite_tweet(
       "hook": "说明本版本第一句的核心吸睛抓手与切入点",
       "algo_advantage": "高完读率Hook + 强情绪共鸣，适合进入 Phoenix 病毒流",
       "content": "改写后的完整推特正文（排版换行、emoji与末尾互动，严禁正文挂外链）",
-      "tags": ["#话题1", "#话题2"],
+      "tags": {zh_tags_ex},
       "char_count": 120
     }},
     {{
@@ -704,7 +816,7 @@ def rewrite_tweet(
       "hook": "说明本版本核心讽刺/幽默反差点",
       "algo_advantage": "高转推驱动 + 评论区讨论热度飞轮",
       "content": "改写后的完整推特正文（排版换行、emoji与末尾互动，严禁正文挂外链）",
-      "tags": ["#话题1", "#话题2"],
+      "tags": {zh_tags_ex},
       "char_count": 110
     }},
     {{
@@ -714,13 +826,13 @@ def rewrite_tweet(
       "hook": "说明本版本核心行业洞察与商业逻辑",
       "algo_advantage": "长停留时间(Dwell Time)加分 + SimClusters垂直精准聚类",
       "content": "改写后的完整推特正文（排版换行、emoji与末尾互动，严禁正文挂外链）",
-      "tags": ["#话题1", "#话题2"],
+      "tags": {zh_tags_ex},
       "char_count": 135
     }}
   ]
 }}"""
 
-    user_prompt = f"请将以下原始素材改写为推特爆款推文：\n\n{original_text}"
+        user_prompt = f"请将以下原始素材改写为中文推特爆款推文：\n\n{original_text}"
 
     try:
         raw_output = ""
@@ -784,21 +896,25 @@ def rewrite_tweet(
                 pass
 
         if not versions and raw_output:
-            blocks = re.split(r'(?:版本\s*[123一二三]|###|\n---\n)', raw_output)
+            blocks = re.split(r'(?:版本\s*[123一二三]|Version\s*[123]|###|\n---\n)', raw_output, flags=re.IGNORECASE)
             vid = 1
+            default_tags = (["#Trending", "#X"] if lang == "en" else ["#热点", "#推特"]) if include_tags else []
             for b in blocks:
                 b_clean = b.strip()
                 if len(b_clean) > 20:
                     lines = b_clean.split("\n")
                     first_line = lines[0].strip()
                     body = "\n".join(lines[1:]).strip() if len(lines) > 1 else b_clean
-                    style_title = first_line if len(first_line) < 30 else f"版本 {vid}"
+                    default_title = f"Version {vid}" if lang == "en" else f"版本 {vid}"
+                    style_title = first_line if len(first_line) < 35 else default_title
                     versions.append({
                         "id": vid,
                         "style_name": style_title,
-                        "hook": "深度重构推文",
+                        "funnel_stage": "",
+                        "hook": "Viral X Post Rewrite" if lang == "en" else "深度重构推文",
+                        "algo_advantage": "",
                         "content": body or b_clean,
-                        "tags": ["#热点", "#推特"],
+                        "tags": list(default_tags),
                         "char_count": len(body or b_clean)
                     })
                     vid += 1
@@ -806,17 +922,19 @@ def rewrite_tweet(
         clean_versions = []
         for idx, v in enumerate(versions):
             content = v.get("content", "").strip()
-            tags = v.get("tags", [])
+            tags = v.get("tags", []) if include_tags else []
             if isinstance(tags, str):
                 tags = [t.strip() for t in tags.split() if t.strip()]
-            tag_str = " ".join([t if t.startswith("#") else f"#{t}" for t in tags]) if tags else ""
+            tag_str = " ".join([t if t.startswith("#") else f"#{t}" for t in tags]) if (include_tags and tags) else ""
             if tag_str and tag_str not in content:
                 content = f"{content}\n\n{tag_str}"
 
             clean_versions.append({
                 "id": v.get("id", idx + 1),
-                "style_name": v.get("style_name", f"版本 {idx + 1}"),
-                "hook": v.get("hook", "高完读率排版与黄金钩子"),
+                "style_name": v.get("style_name", f"Version {idx + 1}" if lang == "en" else f"版本 {idx + 1}"),
+                "funnel_stage": v.get("funnel_stage", ""),
+                "hook": v.get("hook", "Scroll-stopping hook & clean pacing" if lang == "en" else "高完读率排版与黄金钩子"),
+                "algo_advantage": v.get("algo_advantage", ""),
                 "content": content,
                 "tags": tags,
                 "char_count": len(content)
@@ -827,6 +945,7 @@ def rewrite_tweet(
 
         return {
             "success": True,
+            "language": lang,
             "versions": clean_versions,
             "model": model_name
         }
