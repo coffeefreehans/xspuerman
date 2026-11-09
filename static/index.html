@@ -2106,7 +2106,7 @@
 
     <!-- 🎨 推文爆款仿写与原创工作台 Modal -->
     <div v-if="showImitateModal && currentImitatingTweet" class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-2.5 sm:p-4">
-      <div class="bg-[#111622] border border-[#232f48] rounded-2xl max-w-[1400px] w-[96vw] h-[93vh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="bg-[#111622] border border-[#232f48] rounded-2xl max-w-[1380px] w-[96vw] h-[94vh] flex flex-col shadow-2xl overflow-hidden">
         <!-- 弹窗顶栏 -->
         <div class="flex items-center justify-between border-b border-[#1f293d] px-5 py-2.5 bg-[#141b2a] flex-shrink-0">
           <div class="flex items-center gap-2.5 min-w-0">
@@ -2124,10 +2124,10 @@
           <button @click="showImitateModal = false" class="text-slate-400 hover:text-white text-lg font-mono p-1 flex-shrink-0">✕</button>
         </div>
 
-        <!-- 弹窗主体区（左侧原帖参考 + 右侧智能改写与并排编辑器工作区） -->
+        <!-- 弹窗主体区：左侧原帖参考 + 右侧单栏聚焦编辑器 -->
         <div class="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
-          <!-- 左栏：原帖素材参考 (桌面端固定紧凑舒适宽度，释放右侧核心创作空间) -->
-          <div class="md:w-[260px] xl:w-[290px] flex-shrink-0 border-b md:border-b-0 md:border-r border-[#1f293d] p-4 overflow-y-auto space-y-3 bg-[#0e131d]/70 max-h-[28vh] md:max-h-none">
+          <!-- 左栏：原帖素材参考 -->
+          <div class="md:w-[270px] xl:w-[300px] flex-shrink-0 border-b md:border-b-0 md:border-r border-[#1f293d] p-4 overflow-y-auto space-y-3 bg-[#0e131d]/70 max-h-[26vh] md:max-h-none">
             <div class="flex items-center justify-between border-b border-[#1f293d] pb-2">
               <span class="text-xs font-bold text-slate-300 flex items-center gap-1.5">
                 <span>📖</span> 原推素材参考
@@ -2147,11 +2147,11 @@
                   <div class="text-[10px] text-slate-400 truncate">@{{ currentImitatingTweet.author }}</div>
                 </div>
               </div>
-              <div class="grid grid-cols-4 gap-1 text-center font-mono text-[10px] pt-1.5 border-t border-[#232d42]">
-                <div class="text-rose-400">❤️ {{ formatNumber(currentImitatingTweet.likes) }}</div>
-                <div class="text-emerald-400">🔁 {{ formatNumber(currentImitatingTweet.retweets) }}</div>
-                <div class="text-sky-400">💬 {{ formatNumber(currentImitatingTweet.replies) }}</div>
-                <div class="text-amber-400">👁️ {{ formatNumber(currentImitatingTweet.views) }}</div>
+              <div class="grid grid-cols-4 gap-0.5 text-center font-mono text-[10px] pt-1.5 border-t border-[#232d42]">
+                <div class="text-rose-400 whitespace-nowrap">❤️ {{ formatNumber(currentImitatingTweet.likes) }}</div>
+                <div class="text-emerald-400 whitespace-nowrap">🔁 {{ formatNumber(currentImitatingTweet.retweets) }}</div>
+                <div class="text-sky-400 whitespace-nowrap">💬 {{ formatNumber(currentImitatingTweet.replies) }}</div>
+                <div class="text-amber-400 whitespace-nowrap">👁️ {{ formatNumber(currentImitatingTweet.views) }}</div>
               </div>
             </div>
 
@@ -2183,16 +2183,16 @@
             </div>
           </div>
 
-          <!-- 右侧核心创作区：顶部固定引擎栏 + 中部(候选版本 & 最终编辑器并排免裁切) + 底部固定操作条 -->
+          <!-- 右侧核心区：顶部引擎控制 + 精简版本切换条 + 独享大空间最终编辑器 + 底部操作条 -->
           <div class="flex-1 min-w-0 flex flex-col overflow-hidden bg-[#111622]">
-            <!-- 顶部固定：AI 改写控制栏 -->
-            <div class="flex-shrink-0 border-b border-[#1f293d] px-4 sm:px-5 py-2.5 bg-[#151c2c] space-y-2">
+            <!-- 1. 顶部固定：AI 智能改写引擎 -->
+            <div class="flex-shrink-0 border-b border-[#1f293d] px-4 sm:px-5 py-2 bg-[#151c2c] space-y-1.5">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex items-center gap-2">
                   <span class="text-xs font-bold text-white flex items-center gap-1.5">
                     <span>⚡</span> AI 智能改写引擎
                   </span>
-                  <span class="text-[11px] text-slate-400 hidden sm:inline">支持 3 种不同视角高赞版本</span>
+                  <span class="text-[11px] text-slate-400 hidden sm:inline">一次生成 3 个视角方案 · 点击标签页切换编辑</span>
                 </div>
                 <div class="flex items-center gap-1.5">
                   <label class="text-[11px] text-slate-300 font-medium whitespace-nowrap">🌐 输出语言</label>
@@ -2204,7 +2204,7 @@
                 </div>
               </div>
 
-              <!-- 风格选择（不换行整齐排布） -->
+              <!-- 风格选择 -->
               <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
                 <button type="button" @click="imitateStyle = 'all'"
                         :class="imitateStyle === 'all' ? 'bg-amber-500/20 text-amber-300 border-amber-500/60 font-bold' : 'bg-[#111622] text-slate-400 border-[#232d42] hover:text-slate-200'"
@@ -2245,59 +2245,62 @@
               </div>
             </div>
 
-            <!-- 中部工作区：有候选版本时在宽屏上采用【左候选列表 + 右常驻编辑器】双区并排，选稿改稿同屏无裁切 -->
-            <div class="flex-1 min-h-0 p-4 overflow-y-auto lg:overflow-hidden flex flex-col gap-4"
-                 :class="imitateRewriteVersions.length > 0 ? 'lg:flex-row' : ''">
+            <!-- 2. 中部聚焦工作区：轻量版本切换标签 + 独享整块大编辑器（不再重复展示三份大段正文） -->
+            <div class="flex-1 min-h-0 px-4 py-2.5 flex flex-col gap-2 overflow-hidden">
+              <!-- 版本切换标签栏（仅占顶部一小条） -->
+              <div v-if="imitateRewriteVersions.length > 0" class="flex-shrink-0 space-y-1.5">
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <button v-for="(ver, idx) in imitateRewriteVersions" :key="ver.id || idx"
+                          type="button"
+                          @click="selectImitateVersion(idx)"
+                          :class="activeImitateVersionIdx === idx
+                            ? 'bg-amber-500/15 border-amber-500 text-white shadow-sm ring-1 ring-amber-500/30'
+                            : 'bg-[#161e2e] border-[#25324b] text-slate-300 hover:border-amber-500/40 hover:bg-[#1a2438]'"
+                          class="px-3 py-1.5 rounded-xl border transition flex items-center justify-between gap-2 text-left">
+                    <span class="text-xs font-bold truncate"
+                          :class="activeImitateVersionIdx === idx ? 'text-amber-300' : 'text-slate-200'">
+                      <span class="text-[10px] font-mono opacity-75 mr-1">方案{{ idx + 1 }}</span>{{ ver.style_name }}
+                    </span>
+                    <span class="text-[10px] font-mono px-1.5 py-0.5 rounded border whitespace-nowrap flex-shrink-0"
+                          :class="activeImitateVersionIdx === idx
+                            ? 'bg-amber-500 text-slate-950 border-amber-400 font-bold'
+                            : 'bg-[#111622] text-slate-400 border-[#232d42]'">
+                      {{ ver.char_count || ver.content.length }} 字
+                    </span>
+                  </button>
+                </div>
 
-              <!-- AI 生成候选版本列表 -->
-              <div v-if="imitateRewriteVersions.length > 0"
-                   class="lg:w-[54%] flex flex-col min-h-0 gap-2.5 flex-shrink-0 lg:flex-shrink">
-                <div class="flex items-center justify-between gap-2 flex-shrink-0">
-                  <span class="text-xs font-bold text-slate-200 flex items-center gap-2">
-                    <span>✨ AI 生成了 {{ imitateRewriteVersions.length }} 个高赞版本</span>
+                <!-- 当前选中方案的一句话抓手提示 -->
+                <div v-if="activeImitateVersion"
+                     class="bg-[#151c2c]/90 border border-[#222e46] rounded-lg px-3 py-1 flex items-center justify-between gap-2 text-[11px]">
+                  <div class="flex items-center gap-2 min-w-0 flex-1">
                     <span v-if="imitateResultLanguage"
-                          class="text-[10px] font-medium px-2 py-0.5 rounded-full border"
+                          class="text-[10px] font-medium px-2 py-0.5 rounded-full border whitespace-nowrap flex-shrink-0"
                           :class="imitateResultLanguage === 'en' ? 'bg-sky-500/15 text-sky-300 border-sky-500/30' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'">
                       {{ imitateResultLanguage === 'en' ? '🇺🇸 英文输出' : '🇨🇳 中文输出' }}
                     </span>
-                  </span>
-                  <span class="text-[11px] text-slate-400 hidden sm:inline">点击卡片即可载入编辑</span>
-                </div>
-
-                <div class="space-y-3 lg:flex-1 lg:min-h-0 lg:overflow-y-auto lg:pr-1.5">
-                  <div v-for="ver in imitateRewriteVersions" :key="ver.id"
-                       @click="applyRewriteVersion(ver.content)"
-                       :class="imitateFinalText === ver.content ? 'border-amber-500/80 bg-[#1a2438] ring-1 ring-amber-500/30' : 'border-[#2a3752] bg-[#161e2e] hover:border-amber-500/50 hover:bg-[#192235]'"
-                       class="p-3.5 rounded-xl border transition flex flex-col gap-2.5 cursor-pointer shadow-sm">
-                    <div class="flex items-center justify-between gap-2 pb-2 border-b border-[#232d42]">
-                      <span class="text-xs font-bold text-amber-400 truncate">
-                        {{ ver.style_name }}
-                      </span>
-                      <button type="button" @click.stop="applyRewriteVersion(ver.content)"
-                              :class="imitateFinalText === ver.content ? 'bg-amber-500 text-slate-950 font-bold border-amber-400' : 'bg-amber-500/15 hover:bg-amber-500/30 text-amber-300 border-amber-500/40 font-semibold'"
-                              class="border text-[10px] px-2.5 py-1 rounded-md transition whitespace-nowrap flex-shrink-0">
-                        {{ imitateFinalText === ver.content ? '✓ 已填入编辑器' : '📥 填入编辑器' }}
-                      </button>
-                    </div>
-
-                    <div class="text-xs text-slate-200 leading-relaxed whitespace-pre-wrap break-words">
-                      {{ ver.content }}
-                    </div>
-
-                    <div class="text-[10px] text-slate-400 flex items-center justify-between gap-2 pt-2 border-t border-[#232d42]">
-                      <span v-if="ver.hook" class="leading-snug flex-1 min-w-0">🎯 <b class="text-slate-300">抓手:</b> {{ ver.hook }}</span>
-                      <span class="font-mono text-slate-300 bg-[#111622] px-1.5 py-0.5 rounded border border-[#232d42] whitespace-nowrap flex-shrink-0">{{ ver.char_count || ver.content.length }} 字</span>
-                    </div>
+                    <span v-if="activeImitateVersion.hook" class="text-slate-300 truncate" :title="activeImitateVersion.hook">
+                      🎯 <b class="text-slate-200">抓手：</b>{{ activeImitateVersion.hook }}
+                    </span>
                   </div>
+                  <button v-if="imitateFinalText !== activeImitateVersion.content"
+                          type="button"
+                          @click="selectImitateVersion(activeImitateVersionIdx)"
+                          class="text-[11px] text-amber-300 hover:text-amber-200 hover:underline whitespace-nowrap flex-shrink-0">
+                    ↺ 还原此方案原稿
+                  </button>
                 </div>
               </div>
 
-              <!-- 最终发布文案编辑器（大高度常驻卡片，编辑无需反复上下翻滚） -->
-              <div class="bg-[#151c2c] border border-[#25314a] rounded-xl p-3.5 sm:p-4 flex flex-col gap-2.5 shadow-sm"
-                   :class="imitateRewriteVersions.length > 0 ? 'lg:w-[46%] flex-shrink-0 lg:flex-1 lg:min-h-0 min-h-[280px]' : 'w-full flex-1 min-h-[260px]'">
+              <!-- 最终发布文案编辑器（全宽占满所有剩余空间） -->
+              <div class="flex-1 min-h-0 bg-[#151c2c] border border-[#25314a] rounded-xl p-3 flex flex-col gap-2 shadow-sm">
                 <div class="flex items-center justify-between flex-shrink-0">
-                  <label class="text-xs font-bold text-white flex items-center gap-1.5">
-                    <span>✍️</span> 最终发布文案编辑器
+                  <label class="text-xs font-bold text-white flex items-center gap-2">
+                    <span>✍️ 最终发布文案编辑器</span>
+                    <span v-if="imitateRewriteVersions.length > 0 && activeImitateVersion"
+                          class="text-[10px] font-normal px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                      正在编辑：方案{{ activeImitateVersionIdx + 1 }} · {{ activeImitateVersion.style_name }}
+                    </span>
                   </label>
                   <span class="text-xs font-mono"
                         :class="imitateFinalText.length > 280 ? 'text-rose-400 font-bold' : 'text-slate-400'">
@@ -2306,8 +2309,8 @@
                 </div>
 
                 <textarea v-model="imitateFinalText"
-                          placeholder="在此编辑您的原创仿写推文，或点击左侧 AI 版本一键载入..."
-                          class="w-full flex-1 min-h-[180px] lg:min-h-0 bg-[#0e1420] border border-[#2a3752] rounded-xl p-3.5 text-[13px] text-white leading-relaxed focus:outline-none focus:border-amber-500 resize-none lg:resize-none"></textarea>
+                          placeholder="在此编辑您的原创仿写推文，或点击上方 AI 智能改写生成 3 个方案后点击切换..."
+                          class="w-full flex-1 min-h-0 bg-[#0e1420] border border-[#2a3752] rounded-xl px-3.5 py-2.5 text-[13px] text-white leading-[1.55] focus:outline-none focus:border-amber-500 resize-none"></textarea>
 
                 <!-- Emoji 快捷输入栏 -->
                 <div class="flex flex-wrap items-center gap-1 text-xs text-slate-400 flex-shrink-0">
@@ -2321,8 +2324,8 @@
               </div>
             </div>
 
-            <!-- 底部固定操作条 -->
-            <div class="flex-shrink-0 border-t border-[#1f293d] px-4 sm:px-5 py-2.5 bg-[#141b2a] flex flex-wrap items-center justify-between gap-2">
+            <!-- 3. 底部固定操作条 -->
+            <div class="flex-shrink-0 border-t border-[#1f293d] px-4 sm:px-5 py-2 bg-[#141b2a] flex flex-wrap items-center justify-between gap-2">
               <div class="text-[11px] text-slate-400">
                 💡 编辑满意后，可直接点击右侧一键打开 Twitter 发送！
               </div>
@@ -2890,6 +2893,11 @@
         const imitateCustomInstruction = ref('');
         const isGeneratingImitateRewrite = ref(false);
         const imitateRewriteVersions = ref([]);
+        const activeImitateVersionIdx = ref(0);
+        const activeImitateVersion = computed(() => {
+          const list = imitateRewriteVersions.value || [];
+          return list[activeImitateVersionIdx.value] || null;
+        });
 
         const showMediaPreviewModal = ref(false);
         const mediaPreviewUrl = ref('');
@@ -3289,6 +3297,7 @@
           currentImitatingTweet.value = tweet;
           imitateFinalText.value = tweet.tweet_text || '';
           imitateRewriteVersions.value = [];
+          activeImitateVersionIdx.value = 0;
           imitateResultLanguage.value = '';
           imitateCustomInstruction.value = '';
           showImitateModal.value = true;
@@ -3315,6 +3324,7 @@
             if (res.ok && data.success && data.versions) {
               imitateResultLanguage.value = data.language || imitateLanguage.value || 'zh';
               imitateRewriteVersions.value = data.versions;
+              activeImitateVersionIdx.value = 0;
               if (data.versions.length > 0) {
                 imitateFinalText.value = data.versions[0].content;
               }
@@ -3326,6 +3336,13 @@
           } finally {
             isGeneratingImitateRewrite.value = false;
           }
+        };
+
+        const selectImitateVersion = (idx) => {
+          const ver = (imitateRewriteVersions.value || [])[idx];
+          if (!ver) return;
+          activeImitateVersionIdx.value = idx;
+          imitateFinalText.value = ver.content;
         };
 
         const applyRewriteVersion = (content) => {
@@ -4161,6 +4178,9 @@
           imitateCustomInstruction,
           isGeneratingImitateRewrite,
           imitateRewriteVersions,
+          activeImitateVersionIdx,
+          activeImitateVersion,
+          selectImitateVersion,
           showMediaPreviewModal,
           mediaPreviewUrl,
           showImportTweetModal,
