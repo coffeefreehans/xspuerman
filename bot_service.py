@@ -11,7 +11,9 @@ import time
 import json
 import random
 import threading
-from datetime import datetime, timezone
+import urllib.parse
+from email.utils import parsedate_to_datetime
+from datetime import datetime, timezone, timedelta
 from collections import deque
 from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
 
@@ -2185,8 +2187,298 @@ class BotService:
                 continue
         return 0.0
 
-    def get_imitation_tweets(self, author: str = "", sort_by: str = "likes", keyword: str = "") -> list:
-        """获取仿写推文列表，支持按博主、关键词与排序策略筛选"""
+    @staticmethod
+    def _parse_twitter_created_at(created_str: str) -> tuple[str, str]:
+        """将 Twitter GraphQL 的 created_at ('Mon Nov 09 03:13:03 +0000 2026') 转为 ISO UTC 与展示文案"""
+        raw = (created_str or "").strip()
+        if not raw:
+            return "", "推特"
+        try:
+            dt = parsedate_to_datetime(raw)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            dt_utc = dt.astimezone(timezone.utc)
+            iso_str = dt_utc.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+            diff_sec = max(0.0, (datetime.now(timezone.utc) - dt_utc).total_seconds())
+            if diff_sec < 60:
+                disp = "刚刚"
+            elif diff_sec < 3600:
+                disp = f"{int(diff_sec // 60)}分钟"
+            elif diff_sec < 86400:
+                disp = f"{int(diff_sec // 3600)}小时"
+            else:
+                local_dt = dt_utc.astimezone()
+                disp = f"{local_dt.month}月{local_dt.day}日"
+            return iso_str, disp
+        except Exception:
+            return "", raw
+
+    def _get_monitored_handles_set(self) -> set[str]:
+        """读取 targets.json 中当前所有监控博主的 lowercase 用户名集合"""
+        handles = set()
+        target_file = getattr(config, "TARGETS_FILE", "targets.json")
+        if os.path.exists(target_file):
+            try:
+                with open(target_file, "r", encoding="utf-8") as f:
+                    all_targets = json.load(f)
+                for t in all_targets:
+                    u = ""
+                    if isinstance(t, dict):
+                        u = (t.get("username") or "").strip().lower().lstrip("@")
+                    elif isinstance(t, str):
+                        u = t.strip().lower().lstrip("@")
+                    if u:
+                        handles.add(u)
+            except Exception:
+                pass
+        return handles
+
+    @staticmethod
+    def _tweet_video_views(item: dict) -> int:
+        try:
+            vv = int(item.get("video_views") or 0)
+            if vv > 0:
+                return vv
+            if item.get("videos"):
+                return int(item.get("views") or 0)
+        except Exception:
+            pass
+        return 0
+
+    @staticmethod
+    def _tweet_shares(item: dict) -> int:
+        try:
+            return int(item.get("shares") if item.get("shares") is not None else (item.get("retweets") or 0))
+        except Exception:
+            return 0
+
+    def _parse_graphql_tweet_node(self, node: dict, fallback_author: str = "") -> dict | None:
+        """解析单条 Twitter GraphQL Tweet 节点，提取完整正文、作者、7 项互动数据、高清图与 MP4 视频"""
+        if not isinstance(node, dict):
+            return None
+        if node.get("__typename") == "TweetWithVisibilityResults" and isinstance(node.get("tweet"), dict):
+            node = node["tweet"]
+        leg = node.get("legacy")
+        if not isinstance(leg, dict):
+            return None
+
+        # 如果是转推包装壳，优先解包真正的原推文
+        rt_res = (leg.get("retweeted_status_result") or {}).get("result")
+        if isinstance(rt_res, dict) and rt_res:
+            return self._parse_graphql_tweet_node(rt_res, fallback_author=fallback_author)
+
+        tid = str(leg.get("id_str") or node.get("rest_id") or "").strip()
+        if not tid:
+            return None
+
+        user_res = ((node.get("core") or {}).get("user_results") or {}).get("result") or {}
+        if user_res.get("__typename") == "UserUnavailable":
+            return None
+        u_core = user_res.get("core") or {}
+        u_leg = user_res.get("legacy") or {}
+        author = (u_core.get("screen_name") or u_leg.get("screen_name") or fallback_author or "").strip().lstrip("@")
+        author_name = (u_core.get("name") or u_leg.get("name") or (f"@{author}" if author else "推特用户")).strip()
+        author_avatar = (
+            (user_res.get("avatar") or {}).get("image_url")
+            or u_leg.get("profile_image_url_https")
+            or ""
+        ).strip()
+
+        note_text = ""
+        try:
+            note_text = (
+                ((node.get("note_tweet") or {}).get("note_tweet_results") or {})
+                .get("result", {})
+                .get("text", "")
+            )
+        except Exception:
+            note_text = ""
+        full_text = (note_text or leg.get("full_text") or "").strip()
+
+        ext_media = (leg.get("extended_entities") or {}).get("media") or (leg.get("entities") or {}).get("media") or []
+        images = []
+        videos = []
+        explicit_video_views = 0
+        for m in ext_media:
+            if not isinstance(m, dict):
+                continue
+            m_type = m.get("type", "")
+            media_url = (m.get("media_url_https") or "").strip()
+            if m_type in ("video", "animated_gif"):
+                try:
+                    vv = (
+                        (m.get("mediaStats") or {}).get("viewCount")
+                        or (m.get("ext_media_stats") or {}).get("viewCount")
+                        or (((m.get("media_results") or {}).get("result") or {}).get("mediaStats") or {}).get("viewCount")
+                        or 0
+                    )
+                    if vv:
+                        explicit_video_views = max(explicit_video_views, int(vv))
+                except Exception:
+                    pass
+                variants = (m.get("video_info") or {}).get("variants") or []
+                mp4_variants = [
+                    v for v in variants
+                    if isinstance(v, dict) and "mp4" in (v.get("content_type") or "") and v.get("url")
+                ]
+                mp4_variants.sort(key=lambda v: int(v.get("bitrate") or 0), reverse=True)
+                best_src = mp4_variants[0]["url"] if mp4_variants else ""
+                videos.append({"src": best_src, "poster": media_url})
+            elif m_type == "photo" and media_url:
+                clean_img = media_url if "?" in media_url else f"{media_url}?name=medium"
+                if clean_img not in images:
+                    images.append(clean_img)
+
+        if (images or videos) and full_text:
+            full_text = re.sub(r"\s*https://t\.co/[A-Za-z0-9]+$", "", full_text).strip()
+
+        if not full_text and not images and not videos:
+            return None
+
+        try:
+            views_int = int((node.get("views") or {}).get("count") or 0)
+        except Exception:
+            views_int = 0
+        try:
+            likes_int = int(leg.get("favorite_count") or 0)
+            replies_int = int(leg.get("reply_count") or 0)
+            retweets_int = int(leg.get("retweet_count") or 0)
+            quotes_int = int(leg.get("quote_count") or 0)
+            bookmarks_int = int(leg.get("bookmark_count") or 0)
+        except Exception:
+            likes_int = replies_int = retweets_int = quotes_int = bookmarks_int = 0
+
+        video_views_int = explicit_video_views if explicit_video_views > 0 else (views_int if videos else 0)
+        raw_time, created_disp = self._parse_twitter_created_at(leg.get("created_at", ""))
+        url_author = author or fallback_author or "i/web"
+
+        return {
+            "id": f"tweet_{tid}",
+            "_raw_id": tid,
+            "author": author or fallback_author or "未知作者",
+            "author_name": author_name,
+            "author_avatar": author_avatar,
+            "tweet_url": f"https://x.com/{url_author}/status/{tid}",
+            "tweet_text": full_text,
+            "likes": likes_int,
+            "replies": replies_int,
+            "quotes": quotes_int,
+            "bookmarks": bookmarks_int,
+            "retweets": retweets_int,
+            "shares": retweets_int,
+            "views": views_int,
+            "video_views": video_views_int,
+            "images": images,
+            "videos": videos,
+            "created_at": created_disp,
+            "raw_time": raw_time,
+            "saved_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        }
+
+    def _extract_graphql_tweets_from_payload(self, data, target_dict: dict, fallback_author: str = "", include_quoted: bool = False):
+        """递归遍历 GraphQL 响应提取 timeline 推文到 target_dict[raw_tid] (自动跳过内嵌 quoted 干扰)"""
+        def _walk(obj):
+            if isinstance(obj, dict):
+                if "legacy" in obj and isinstance(obj["legacy"], dict) and (
+                    "full_text" in obj["legacy"] or "favorite_count" in obj["legacy"] or "retweeted_status_result" in obj["legacy"]
+                ):
+                    parsed = self._parse_graphql_tweet_node(obj, fallback_author=fallback_author)
+                    if parsed:
+                        raw_id = parsed.pop("_raw_id", "")
+                        if raw_id:
+                            prev = target_dict.get(raw_id)
+                            if not prev or len(parsed.get("tweet_text", "")) > len(prev.get("tweet_text", "")) or (parsed.get("videos") and not prev.get("videos")):
+                                target_dict[raw_id] = parsed
+                    if include_quoted and isinstance(obj.get("quoted_status_result"), dict):
+                        _walk(obj["quoted_status_result"])
+                    return
+                for k, v in obj.items():
+                    if k == "quoted_status_result" and not include_quoted:
+                        continue
+                    _walk(v)
+            elif isinstance(obj, list):
+                for item in obj:
+                    _walk(item)
+        _walk(data)
+
+    def _execute_in_scrape_page(self, fn):
+        """复用主工作线程上下文或安全启动无头浏览器执行仿写抓取"""
+        if (
+            self.is_running
+            and threading.current_thread() == getattr(self, "thread", None)
+            and hasattr(self, "_active_context")
+            and self._active_context
+        ):
+            temp_page = self._active_context.new_page()
+            try:
+                fn(temp_page)
+                return
+            finally:
+                temp_page.close()
+
+        with sync_playwright() as p:
+            launch_args = ["--disable-blink-features=AutomationControlled", "--no-sandbox"]
+            auth_token = getattr(config, "TWITTER_AUTH_TOKEN", "").strip()
+            ct0 = getattr(config, "TWITTER_CT0", "").strip()
+            browser = None
+            context = None
+            close_context_directly = False
+
+            if not auth_token and not self.is_running and os.path.exists(getattr(config, "PROFILE_DIR", "")):
+                try:
+                    context = p.chromium.launch_persistent_context(
+                        user_data_dir=config.PROFILE_DIR,
+                        channel=getattr(config, "BROWSER_CHANNEL", "chrome"),
+                        headless=True,
+                        user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+                        viewport={"width": 1280, "height": 800},
+                        args=launch_args,
+                    )
+                    close_context_directly = True
+                except Exception:
+                    context = None
+
+            if context is None:
+                for ch in [getattr(config, "BROWSER_CHANNEL", "chrome"), "chrome", "msedge"]:
+                    try:
+                        browser = p.chromium.launch(channel=ch, headless=True, args=launch_args)
+                        break
+                    except Exception:
+                        continue
+                if not browser:
+                    browser = p.chromium.launch(headless=True, args=launch_args)
+
+                context = browser.new_context(
+                    user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+                    viewport={"width": 1280, "height": 800},
+                )
+
+            if auth_token:
+                cookies = [
+                    {"name": "auth_token", "value": auth_token, "domain": ".x.com", "path": "/", "secure": True, "httpOnly": True, "sameSite": "None"},
+                    {"name": "auth_token", "value": auth_token, "domain": ".twitter.com", "path": "/", "secure": True, "httpOnly": True, "sameSite": "None"},
+                ]
+                if ct0:
+                    cookies.extend([
+                        {"name": "ct0", "value": ct0, "domain": ".x.com", "path": "/", "secure": True, "httpOnly": False},
+                        {"name": "ct0", "value": ct0, "domain": ".twitter.com", "path": "/", "secure": True, "httpOnly": False},
+                    ])
+                try:
+                    context.add_cookies(cookies)
+                except Exception:
+                    pass
+
+            page = context.pages[0] if (close_context_directly and context.pages) else context.new_page()
+            try:
+                fn(page)
+            finally:
+                if close_context_directly:
+                    context.close()
+                elif browser:
+                    browser.close()
+
+    def get_imitation_tweets(self, author: str = "", sort_by: str = "likes", keyword: str = "", time_range: str = "all", source: str = "all") -> list:
+        """获取仿写推文列表，支持按博主、来源(all/monitored/discover)、时间范围(all/24h/7d/30d)、关键词与 7 种排序策略筛选"""
         tweets_file = getattr(config, "IMITATION_TWEETS_FILE", "imitation_tweets.json")
         with self._imitation_io_lock:
             items = []
@@ -2205,12 +2497,47 @@ class BotService:
                 except Exception:
                     pass
 
-        # 过滤
-        filtered = items
+        monitored_handles = self._get_monitored_handles_set()
+        normalized_items = []
+        for raw_item in items:
+            item = dict(raw_item)
+            a_low = (item.get("author") or "").strip().lower().lstrip("@")
+            t_low = (item.get("target_username") or "").strip().lower().lstrip("@")
+            is_mon = (a_low in monitored_handles) or (t_low in monitored_handles and item.get("source") != "discover")
+            item["source"] = "monitored" if is_mon else "discover"
+            item.setdefault("quotes", 0)
+            item.setdefault("bookmarks", 0)
+            if "shares" not in item:
+                item["shares"] = item.get("retweets", 0)
+            item["video_views"] = self._tweet_video_views(item)
+            normalized_items.append(item)
+
+        filtered = normalized_items
+
+        # 1. 来源过滤 (all / monitored / discover)
+        src_clean = (source or "all").strip().lower()
+        if src_clean == "monitored":
+            filtered = [p for p in filtered if p.get("source") == "monitored"]
+        elif src_clean == "discover":
+            filtered = [p for p in filtered if p.get("source") != "monitored"]
+
+        # 2. 指定博主过滤
         if author and author.strip() and author.lower() != "all":
             clean_author = author.strip().lower().lstrip("@")
-            filtered = [p for p in filtered if p.get("author", "").lower().lstrip("@") == clean_author or p.get("target_username", "").lower().lstrip("@") == clean_author]
-        
+            filtered = [
+                p for p in filtered
+                if p.get("author", "").lower().lstrip("@") == clean_author
+                or p.get("target_username", "").lower().lstrip("@") == clean_author
+            ]
+
+        # 3. 时间范围过滤 (all / 24h / 7d / 30d)
+        tr_clean = (time_range or "all").strip().lower()
+        tr_seconds = {"24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400}.get(tr_clean, 0)
+        if tr_seconds > 0:
+            cutoff_ts = time.time() - tr_seconds
+            filtered = [p for p in filtered if self._parse_tweet_sort_ts(p) >= cutoff_ts]
+
+        # 4. 关键词过滤
         if keyword and keyword.strip():
             kw = keyword.strip().lower()
             filtered = [
@@ -2221,14 +2548,23 @@ class BotService:
                 or kw in p.get("target_username", "").lower()
             ]
 
-        # 排序
-        if sort_by == "likes":
-            filtered.sort(key=lambda x: x.get("likes", 0), reverse=True)
-        elif sort_by == "views":
-            filtered.sort(key=lambda x: x.get("views", 0), reverse=True)
-        elif sort_by == "retweets":
-            filtered.sort(key=lambda x: x.get("retweets", 0), reverse=True)
-        elif sort_by == "time":
+        # 5. 多维度排序
+        sb = (sort_by or "likes").strip().lower()
+        if sb == "likes":
+            filtered.sort(key=lambda x: int(x.get("likes") or 0), reverse=True)
+        elif sb == "replies":
+            filtered.sort(key=lambda x: int(x.get("replies") or 0), reverse=True)
+        elif sb == "quotes":
+            filtered.sort(key=lambda x: int(x.get("quotes") or 0), reverse=True)
+        elif sb == "bookmarks":
+            filtered.sort(key=lambda x: int(x.get("bookmarks") or 0), reverse=True)
+        elif sb in ("retweets", "shares"):
+            filtered.sort(key=self._tweet_shares, reverse=True)
+        elif sb == "video_views":
+            filtered.sort(key=self._tweet_video_views, reverse=True)
+        elif sb == "views":
+            filtered.sort(key=lambda x: int(x.get("views") or 0), reverse=True)
+        elif sb == "time":
             filtered.sort(key=self._parse_tweet_sort_ts, reverse=True)
 
         return filtered
@@ -2271,10 +2607,16 @@ class BotService:
                     added_ids.append(tid)
                 else:
                     cur = existing_map[tid]
-                    cur["likes"] = max(cur.get("likes", 0), item.get("likes", 0))
-                    cur["replies"] = max(cur.get("replies", 0), item.get("replies", 0))
-                    cur["views"] = max(cur.get("views", 0), item.get("views", 0))
-                    cur["retweets"] = max(cur.get("retweets", 0), item.get("retweets", 0))
+                    cur["likes"] = max(int(cur.get("likes") or 0), int(item.get("likes") or 0))
+                    cur["replies"] = max(int(cur.get("replies") or 0), int(item.get("replies") or 0))
+                    cur["views"] = max(int(cur.get("views") or 0), int(item.get("views") or 0))
+                    cur["retweets"] = max(int(cur.get("retweets") or 0), int(item.get("retweets") or 0))
+                    cur["quotes"] = max(int(cur.get("quotes") or 0), int(item.get("quotes") or 0))
+                    cur["bookmarks"] = max(int(cur.get("bookmarks") or 0), int(item.get("bookmarks") or 0))
+                    cur["shares"] = max(int(cur.get("shares") or cur.get("retweets") or 0), int(item.get("shares") or item.get("retweets") or 0))
+                    new_vv = self._tweet_video_views(item)
+                    if new_vv > 0:
+                        cur["video_views"] = max(int(cur.get("video_views") or 0), new_vv)
                     if not cur.get("raw_time") and item.get("raw_time"):
                         cur["raw_time"] = item["raw_time"]
                     if item.get("created_at"):
@@ -2285,10 +2627,18 @@ class BotService:
                         cur["author_name"] = item["author_name"]
                     if not cur.get("images") and item.get("images"):
                         cur["images"] = item["images"]
-                    if not cur.get("videos") and item.get("videos"):
-                        cur["videos"] = item["videos"]
+                    # 如果新抓取到真实 HTTP MP4 流，升级旧的 blob: 或空视频字段
+                    new_videos = item.get("videos") or []
+                    cur_videos = cur.get("videos") or []
+                    if new_videos:
+                        cur_has_real_mp4 = any((v.get("src") or "").startswith("http") for v in cur_videos if isinstance(v, dict))
+                        new_has_real_mp4 = any((v.get("src") or "").startswith("http") for v in new_videos if isinstance(v, dict))
+                        if not cur_videos or (new_has_real_mp4 and not cur_has_real_mp4):
+                            cur["videos"] = new_videos
                     if not cur.get("target_username") and item.get("target_username"):
                         cur["target_username"] = item["target_username"]
+                    if item.get("source") and (not cur.get("source") or item.get("source") == "monitored"):
+                        cur["source"] = item["source"]
                     updated_count += 1
 
             # 最新新增推文放在最前面
@@ -2326,15 +2676,20 @@ class BotService:
             except Exception:
                 return False
 
-    def fetch_imitation_tweets_from_user_detailed(self, username: str, max_count: int = 8) -> dict:
-        """在浏览器中打开博主主页，逐屏去重抓取最新推文（过滤置顶占位干扰）并落盘，返回详细统计"""
+    def fetch_imitation_tweets_from_user_detailed(self, username: str, max_count: int = 10, time_range: str = "all") -> dict:
+        """在浏览器中打开博主主页，结合 GraphQL 拦截与 DOM 抓取推文（含赞/评/引用/书签/分享/视播），支持时间范围筛选"""
         clean_user = username.strip().lstrip("@")
         if not clean_user:
             return {"scraped_count": 0, "added_count": 0, "updated_count": 0, "added_ids": [], "error": "无效用户名"}
 
+        tr_clean = (time_range or "all").strip().lower()
+        tr_seconds = {"24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400}.get(tr_clean, 0)
+        since_ts = int(time.time()) - tr_seconds if tr_seconds > 0 else 0
+
         target_url = f"https://x.com/{clean_user}"
-        self.log(f"🎨 正在从 Twitter 抓取 @{clean_user} 的最新推文素材与数据...", "info")
-        collected_by_id = {}
+        self.log(f"🎨 正在从 Twitter 抓取 @{clean_user} 的推文素材与完整互动数据 (范围: {tr_clean})...", "info")
+        dom_by_id = {}
+        gql_by_id = {}
         scrape_error = ""
 
         def _extract_articles_from_page(page):
@@ -2348,7 +2703,6 @@ class BotService:
             articles = page.locator("article").all()
             for art in articles:
                 try:
-                    # 跳过推广广告帖
                     try:
                         art_head = art.inner_text(timeout=1500)
                         if "Promoted" in art_head.splitlines()[:2] or "广告" in art_head.splitlines()[:2]:
@@ -2364,7 +2718,7 @@ class BotService:
                         continue
 
                     tweet_id = href.split("/status/")[1].split("?")[0].split("/")[0]
-                    if not tweet_id or tweet_id in collected_by_id:
+                    if not tweet_id or tweet_id in dom_by_id:
                         continue
 
                     full_tweet_url = f"https://x.com{href}" if href.startswith("/") else href
@@ -2386,7 +2740,6 @@ class BotService:
                     text_el = art.locator("div[data-testid='tweetText']").first
                     tweet_text = text_el.inner_text().strip() if text_el.count() else ""
 
-                    # 提取互动指标与媒体
                     metrics = self.extract_tweet_metrics(art)
                     media = self.extract_tweet_media(art)
 
@@ -2404,7 +2757,7 @@ class BotService:
                     raw_time = time_el.get_attribute("datetime") if time_el.count() else ""
 
                     if tweet_text or media.get("has_media"):
-                        collected_by_id[tweet_id] = {
+                        dom_by_id[tweet_id] = {
                             "id": f"tweet_{tweet_id}",
                             "author": href_author or clean_user,
                             "author_name": author_name or f"@{href_author or clean_user}",
@@ -2415,11 +2768,13 @@ class BotService:
                             "replies": metrics.get("replies", 0),
                             "views": metrics.get("views", 0),
                             "retweets": metrics.get("retweets", 0),
+                            "shares": metrics.get("retweets", 0),
                             "images": media.get("images", []),
                             "videos": media.get("videos", []),
                             "created_at": time_text,
                             "raw_time": raw_time,
                             "target_username": clean_user,
+                            "source": "monitored",
                             "saved_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
                             "_is_pinned": is_pinned,
                         }
@@ -2429,6 +2784,16 @@ class BotService:
 
         def _do_scrape(page):
             nonlocal scrape_error
+            def on_response(resp):
+                u = resp.url
+                if "/graphql/" in u and any(k in u for k in ("UserTweets", "UserOriginalsTimeline", "UserMedia", "SearchTimeline")):
+                    try:
+                        if "json" in (resp.headers.get("content-type") or "").lower():
+                            self._extract_graphql_tweets_from_payload(resp.json(), gql_by_id, fallback_author=clean_user)
+                    except Exception:
+                        pass
+
+            page.on("response", on_response)
             try:
                 page.goto(target_url, timeout=35000)
                 page.wait_for_load_state("domcontentloaded")
@@ -2438,113 +2803,97 @@ class BotService:
                     pass
                 time.sleep(1.5)
 
-                # 先采集首屏（确保最新置顶/首条不会被虚拟滚屏销毁），再逐屏下滚采集更多最新帖
                 if not _extract_articles_from_page(page):
                     return
 
-                for _ in range(4):
-                    non_pinned_cnt = sum(1 for v in collected_by_id.values() if not v.get("_is_pinned"))
-                    if non_pinned_cnt >= max_count + 2:
+                for _ in range(3):
+                    non_pinned_cnt = sum(1 for v in dom_by_id.values() if not v.get("_is_pinned"))
+                    if max(non_pinned_cnt, len(gql_by_id)) >= max_count + 4:
                         break
                     try:
-                        page.mouse.wheel(0, 750)
-                        time.sleep(1.1)
+                        page.mouse.wheel(0, 800)
+                        time.sleep(1.0)
                         if not _extract_articles_from_page(page):
                             break
                     except Exception:
                         break
+
+                # 若选择 7d / 30d 或 24h 首屏覆盖不足，补充用高质量 Top Search 拉取该博主周期内高互动推文
+                if since_ts > 0 and (tr_clean in ("7d", "30d") or len(gql_by_id) < max_count):
+                    q = f"from:{clean_user} since_time:{since_ts} -filter:replies"
+                    s_url = f"https://x.com/search?q={urllib.parse.quote(q)}&src=typed_query&f=top"
+                    try:
+                        page.goto(s_url, timeout=30000)
+                        page.wait_for_load_state("domcontentloaded")
+                        try:
+                            page.wait_for_selector("article", timeout=10000)
+                        except Exception:
+                            pass
+                        time.sleep(1.5)
+                        _extract_articles_from_page(page)
+                        page.mouse.wheel(0, 800)
+                        time.sleep(1.0)
+                    except Exception:
+                        pass
             except Exception as e:
                 scrape_error = str(e)
                 self.log(f"抓取 @{clean_user} 页面异常: {e}", "warning")
-
-        # 1. 仅当在机器人工作主线程内时才能复用上下文（规避 Playwright 跨线程 greenlet 异常）
-        if (
-            self.is_running
-            and threading.current_thread() == getattr(self, "thread", None)
-            and hasattr(self, "_active_context")
-            and self._active_context
-        ):
-            try:
-                temp_page = self._active_context.new_page()
+            finally:
                 try:
-                    _do_scrape(temp_page)
-                finally:
-                    temp_page.close()
-            except Exception as e:
-                scrape_error = str(e)
-                self.log(f"复用运行上下文抓取失败: {e}", "warning")
+                    page.remove_listener("response", on_response)
+                except Exception:
+                    pass
 
-        # 2. 否则独立启动 Playwright 执行同步抓取
-        if not collected_by_id and not scrape_error:
-            try:
-                with sync_playwright() as p:
-                    launch_args = ["--disable-blink-features=AutomationControlled", "--no-sandbox"]
-                    auth_token = getattr(config, "TWITTER_AUTH_TOKEN", "").strip()
-                    ct0 = getattr(config, "TWITTER_CT0", "").strip()
+        try:
+            self._execute_in_scrape_page(_do_scrape)
+        except Exception as e:
+            scrape_error = str(e)
+            self.log(f"抓取 @{clean_user} 浏览器初始化异常: {e}", "error")
 
-                    browser = None
-                    context = None
-                    close_context_directly = False
+        # 合并 GraphQL 完整互动数据 (quotes / bookmarks / video_views / MP4) 与 DOM
+        merged_by_id = {}
+        all_tids = set(dom_by_id.keys()) | set(gql_by_id.keys())
+        for tid in all_tids:
+            d = dom_by_id.get(tid)
+            g = gql_by_id.get(tid)
+            if d and g:
+                item = dict(g)
+                # 保留 DOM 中文机翻原文（除非 GraphQL note_tweet 更完整）
+                if d.get("tweet_text") and len(g.get("tweet_text", "")) <= len(d.get("tweet_text", "")) + 50:
+                    item["tweet_text"] = d["tweet_text"]
+                item["likes"] = max(int(g.get("likes") or 0), int(d.get("likes") or 0))
+                item["replies"] = max(int(g.get("replies") or 0), int(d.get("replies") or 0))
+                item["views"] = max(int(g.get("views") or 0), int(d.get("views") or 0))
+                item["retweets"] = max(int(g.get("retweets") or 0), int(d.get("retweets") or 0))
+                item["shares"] = item["retweets"]
+                item["quotes"] = int(g.get("quotes") or 0)
+                item["bookmarks"] = int(g.get("bookmarks") or 0)
+                item["video_views"] = self._tweet_video_views(item)
+                if not item.get("videos") and d.get("videos"):
+                    item["videos"] = d["videos"]
+                    item["video_views"] = self._tweet_video_views(item)
+                if not item.get("images") and d.get("images"):
+                    item["images"] = d["images"]
+                if not item.get("raw_time") and d.get("raw_time"):
+                    item["raw_time"] = d["raw_time"]
+                item["target_username"] = clean_user
+                item["source"] = "monitored"
+                item["_is_pinned"] = d.get("_is_pinned", False)
+                merged_by_id[tid] = item
+            elif g:
+                item = dict(g)
+                item["target_username"] = clean_user
+                item["source"] = "monitored"
+                merged_by_id[tid] = item
+            elif d:
+                merged_by_id[tid] = dict(d)
 
-                    # 若未填 auth_token 且主线程未占用 profile，尝试无头复用本地已登录 profile
-                    if not auth_token and not self.is_running and os.path.exists(getattr(config, "PROFILE_DIR", "")):
-                        try:
-                            context = p.chromium.launch_persistent_context(
-                                user_data_dir=config.PROFILE_DIR,
-                                channel=getattr(config, "BROWSER_CHANNEL", "chrome"),
-                                headless=True,
-                                user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
-                                viewport={"width": 1280, "height": 800},
-                                args=launch_args
-                            )
-                            close_context_directly = True
-                        except Exception:
-                            context = None
+        all_items = list(merged_by_id.values())
+        if since_ts > 0:
+            recent_items = [x for x in all_items if self._parse_tweet_sort_ts(x) >= since_ts]
+            if recent_items:
+                all_items = recent_items
 
-                    if context is None:
-                        for ch in [getattr(config, "BROWSER_CHANNEL", "chrome"), "chrome", "msedge"]:
-                            try:
-                                browser = p.chromium.launch(channel=ch, headless=True, args=launch_args)
-                                break
-                            except Exception:
-                                continue
-                        if not browser:
-                            browser = p.chromium.launch(headless=True, args=launch_args)
-
-                        context = browser.new_context(
-                            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
-                            viewport={"width": 1280, "height": 800}
-                        )
-
-                    if auth_token:
-                        cookies = [
-                            {"name": "auth_token", "value": auth_token, "domain": ".x.com", "path": "/", "secure": True, "httpOnly": True, "sameSite": "None"},
-                            {"name": "auth_token", "value": auth_token, "domain": ".twitter.com", "path": "/", "secure": True, "httpOnly": True, "sameSite": "None"},
-                        ]
-                        if ct0:
-                            cookies.extend([
-                                {"name": "ct0", "value": ct0, "domain": ".x.com", "path": "/", "secure": True, "httpOnly": False},
-                                {"name": "ct0", "value": ct0, "domain": ".twitter.com", "path": "/", "secure": True, "httpOnly": False},
-                            ])
-                        try:
-                            context.add_cookies(cookies)
-                        except Exception:
-                            pass
-
-                    page = context.pages[0] if (close_context_directly and context.pages) else context.new_page()
-                    try:
-                        _do_scrape(page)
-                    finally:
-                        if close_context_directly:
-                            context.close()
-                        elif browser:
-                            browser.close()
-            except Exception as e:
-                scrape_error = str(e)
-                self.log(f"后台独立抓取 @{clean_user} 异常: {e}", "error")
-
-        # 优先选取按时间倒序的最新非置顶推文，避免老旧置顶帖挤占名额
-        all_items = list(collected_by_id.values())
         non_pinned_items = [x for x in all_items if not x.get("_is_pinned")]
         pinned_items = [x for x in all_items if x.get("_is_pinned")]
         non_pinned_items.sort(key=self._parse_tweet_sort_ts, reverse=True)
@@ -2561,11 +2910,10 @@ class BotService:
         if scraped_tweets:
             save_res = self.save_imitation_tweets_detailed(scraped_tweets)
             self.log(
-                f"🎉 成功抓取 @{clean_user} 的 {len(scraped_tweets)} 篇最新推文！(新增 {save_res['added_count']} 篇，更新 {save_res['updated_count']} 篇)",
+                f"🎉 成功抓取 @{clean_user} 的 {len(scraped_tweets)} 篇推文！(新增 {save_res['added_count']} 篇，更新 {save_res['updated_count']} 篇)",
                 "success"
             )
 
-            # 更新 targets.json 中的统计计数值
             try:
                 if os.path.exists(config.TARGETS_FILE):
                     with open(config.TARGETS_FILE, "r", encoding="utf-8") as f:
@@ -2600,6 +2948,167 @@ class BotService:
         """兼容旧调用：在浏览器中打开该博主主页抓取最新推文，返回抓取总数"""
         return self.fetch_imitation_tweets_from_user_detailed(username, max_count=max_count)["scraped_count"]
 
+    def discover_viral_imitation_tweets(self, time_range: str = "7d", sort_by: str = "likes", keyword: str = "", max_count: int = 24) -> dict:
+        """从 Twitter 全网（不限于监控博主清单）发现并抓取指定时间窗口与指标维度的真实爆款推文"""
+        tr_clean = (time_range or "7d").strip().lower()
+        tr_seconds = {"24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400}.get(tr_clean, 0)
+        since_ts = int(time.time()) - tr_seconds if tr_seconds > 0 else 0
+        since_clause = f" since_time:{since_ts}" if since_ts > 0 else ""
+
+        sb = (sort_by or "likes").strip().lower()
+        kw = (keyword or "").strip().lstrip("@")
+
+        if not kw:
+            if sb == "video_views":
+                primary_q = f"filter:native_video min_faves:3000{since_clause} -filter:replies"
+                fallback_q = f"filter:native_video min_faves:1000{since_clause} -filter:replies"
+            elif sb == "replies":
+                primary_q = f"min_replies:300 min_faves:500{since_clause} -filter:replies"
+                fallback_q = f"min_replies:100{since_clause} -filter:replies"
+            elif sb in ("shares", "retweets", "quotes"):
+                primary_q = f"min_retweets:1500{since_clause} -filter:replies"
+                fallback_q = f"min_retweets:400{since_clause} -filter:replies"
+            else:
+                primary_q = f"min_faves:5000{since_clause} -filter:replies"
+                fallback_q = f"min_faves:1500{since_clause} -filter:replies"
+        else:
+            if sb == "video_views":
+                primary_q = f"{kw} filter:native_video min_faves:200{since_clause} -filter:replies"
+                fallback_q = f"{kw} filter:native_video{since_clause} -filter:replies"
+            elif sb == "replies":
+                primary_q = f"{kw} min_replies:30{since_clause} -filter:replies"
+                fallback_q = f"{kw}{since_clause} -filter:replies"
+            elif sb in ("shares", "retweets", "quotes"):
+                primary_q = f"{kw} min_retweets:50{since_clause} -filter:replies"
+                fallback_q = f"{kw}{since_clause} -filter:replies"
+            else:
+                primary_q = f"{kw} min_faves:300{since_clause} -filter:replies"
+                fallback_q = f"{kw}{since_clause} -filter:replies"
+
+        self.log(f"🌐 正在全网探索爆款推文 (时间: {tr_clean}, 维度: {sb}, 搜索: {primary_q})...", "info")
+        gql_by_id = {}
+        scrape_error = ""
+
+        def _do_discover(page):
+            nonlocal scrape_error
+            def on_response(resp):
+                u = resp.url
+                if "/graphql/" in u and ("SearchTimeline" in u or "HomeTimeline" in u):
+                    try:
+                        if "json" in (resp.headers.get("content-type") or "").lower():
+                            self._extract_graphql_tweets_from_payload(resp.json(), gql_by_id)
+                    except Exception:
+                        pass
+
+            page.on("response", on_response)
+            try:
+                def _run_search(query_str, scrolls=3):
+                    s_url = f"https://x.com/search?q={urllib.parse.quote(query_str)}&src=typed_query&f=top"
+                    page.goto(s_url, timeout=35000)
+                    page.wait_for_load_state("domcontentloaded")
+                    try:
+                        page.wait_for_selector("article", timeout=12000)
+                    except Exception:
+                        pass
+                    time.sleep(2.0)
+                    cur_url = page.url or ""
+                    if "login" in cur_url or "onboarding" in cur_url or "i/flow" in cur_url:
+                        return "Twitter 登录态已失效或触发登录墙，请在右上角重新配置 Cookie"
+                    for _ in range(scrolls):
+                        if len(gql_by_id) >= max_count + 10:
+                            break
+                        page.mouse.wheel(0, 900)
+                        time.sleep(1.1)
+                    return ""
+
+                err = _run_search(primary_q, scrolls=3)
+                if err:
+                    scrape_error = err
+                    return
+                if len(gql_by_id) < 6 and fallback_q != primary_q:
+                    err2 = _run_search(fallback_q, scrolls=2)
+                    if err2:
+                        scrape_error = err2
+            except Exception as e:
+                scrape_error = str(e)
+                self.log(f"全网探索爆款页面异常: {e}", "warning")
+            finally:
+                try:
+                    page.remove_listener("response", on_response)
+                except Exception:
+                    pass
+
+        try:
+            self._execute_in_scrape_page(_do_discover)
+        except Exception as e:
+            scrape_error = str(e)
+            self.log(f"全网探索爆款浏览器异常: {e}", "error")
+
+        monitored_handles = self._get_monitored_handles_set()
+        candidates = list(gql_by_id.values())
+        if since_ts > 0:
+            recent = [x for x in candidates if self._parse_tweet_sort_ts(x) >= since_ts]
+            if recent:
+                candidates = recent
+
+        if sb == "video_views":
+            vid_only = [x for x in candidates if x.get("videos")]
+            if vid_only:
+                candidates = vid_only
+
+        for item in candidates:
+            a_low = (item.get("author") or "").strip().lower().lstrip("@")
+            item["target_username"] = item.get("author") or "discover"
+            item["source"] = "monitored" if a_low in monitored_handles else "discover"
+
+        sort_key_fn = {
+            "likes": lambda x: int(x.get("likes") or 0),
+            "replies": lambda x: int(x.get("replies") or 0),
+            "quotes": lambda x: int(x.get("quotes") or 0),
+            "bookmarks": lambda x: int(x.get("bookmarks") or 0),
+            "retweets": self._tweet_shares,
+            "shares": self._tweet_shares,
+            "video_views": self._tweet_video_views,
+            "views": lambda x: int(x.get("views") or 0),
+            "time": self._parse_tweet_sort_ts,
+        }.get(sb, lambda x: int(x.get("likes") or 0))
+
+        # 优先收录非监控列表的全网爆款博主推文，避免被已监控博主占满配额
+        non_monitored = [x for x in candidates if x.get("source") != "monitored"]
+        monitored_extras = [x for x in candidates if x.get("source") == "monitored"]
+        non_monitored.sort(key=sort_key_fn, reverse=True)
+        monitored_extras.sort(key=sort_key_fn, reverse=True)
+
+        selected = non_monitored[:max_count]
+        if len(selected) < max_count and monitored_extras:
+            selected.extend(monitored_extras[: max_count - len(selected)])
+
+        if selected:
+            save_res = self.save_imitation_tweets_detailed(selected)
+            discover_cnt = sum(1 for x in selected if x.get("source") == "discover")
+            self.log(
+                f"🔥 全网爆款探索完成：扫描 {len(selected)} 篇（含全网非监控 {discover_cnt} 篇），新增 {save_res['added_count']} 篇，更新 {save_res['updated_count']} 篇！",
+                "success",
+            )
+            return {
+                "scraped_count": len(selected),
+                "added_count": save_res["added_count"],
+                "updated_count": save_res["updated_count"],
+                "added_ids": save_res["added_ids"],
+                "discover_count": discover_cnt,
+                "error": scrape_error,
+            }
+        else:
+            self.log("⚠️ 全网爆款搜索未返回符合条件的推文，可尝试放宽时间范围或更换关键词", "warning")
+            return {
+                "scraped_count": 0,
+                "added_count": 0,
+                "updated_count": 0,
+                "added_ids": [],
+                "discover_count": 0,
+                "error": scrape_error or "未找到符合当前筛选条件的全网推文",
+            }
+
     def fetch_imitation_single_tweet(self, tweet_url_or_id: str) -> dict | None:
             """从给定的 Twitter 推文链接或 ID 中精准抓取单篇推文的正文、作者头像、多媒体与互动数据并持久化存入仿写库"""
             clean_url = tweet_url_or_id.strip()
@@ -2621,9 +3130,18 @@ class BotService:
     
             self.log(f"🎨 正在从 Twitter 精准抓取单篇推文素材 ({clean_url})...", "info")
             scraped_item = None
+            gql_single = {}
     
             def _do_scrape_tweet(page):
                 nonlocal scraped_item
+                def on_resp_single(resp):
+                    if "/graphql/" in resp.url and "TweetDetail" in resp.url:
+                        try:
+                            if "json" in (resp.headers.get("content-type") or "").lower():
+                                self._extract_graphql_tweets_from_payload(resp.json(), gql_single)
+                        except Exception:
+                            pass
+                page.on("response", on_resp_single)
                 try:
                     page.goto(clean_url, timeout=35000)
                     page.wait_for_load_state("domcontentloaded")
@@ -2682,26 +3200,42 @@ class BotService:
                     time_text = time_el.inner_text().strip() if time_el.count() else "刚刚"
                     raw_time = time_el.get_attribute("datetime") if time_el.count() else datetime.now().isoformat()
     
+                    g_item = gql_single.get(tweet_id) or {}
+                    mon_set = self._get_monitored_handles_set()
+                    final_author = author_username or g_item.get("author") or "未知作者"
+                    final_retweets = max(int(metrics.get("retweets", 0) or 0), int(g_item.get("retweets", 0) or 0))
+                    final_views = max(int(metrics.get("views", 0) or 0), int(g_item.get("views", 0) or 0))
+                    final_videos = g_item.get("videos") or media.get("videos", [])
                     scraped_item = {
                         "id": f"tweet_{tweet_id}",
-                        "author": author_username or "未知作者",
-                        "author_name": author_name or (f"@{author_username}" if author_username else "推特用户"),
-                        "author_avatar": author_avatar,
+                        "author": final_author,
+                        "author_name": author_name or g_item.get("author_name") or (f"@{final_author}" if final_author else "推特用户"),
+                        "author_avatar": author_avatar or g_item.get("author_avatar", ""),
                         "tweet_url": clean_url,
-                        "tweet_text": tweet_text,
-                        "likes": metrics.get("likes", 0),
-                        "replies": metrics.get("replies", 0),
-                        "views": metrics.get("views", 0),
-                        "retweets": metrics.get("retweets", 0),
-                        "images": media.get("images", []),
-                        "videos": media.get("videos", []),
-                        "created_at": time_text,
-                        "raw_time": raw_time,
-                        "target_username": author_username or "custom",
+                        "tweet_text": tweet_text or g_item.get("tweet_text", ""),
+                        "likes": max(int(metrics.get("likes", 0) or 0), int(g_item.get("likes", 0) or 0)),
+                        "replies": max(int(metrics.get("replies", 0) or 0), int(g_item.get("replies", 0) or 0)),
+                        "quotes": int(g_item.get("quotes", 0) or 0),
+                        "bookmarks": int(g_item.get("bookmarks", 0) or 0),
+                        "views": final_views,
+                        "retweets": final_retweets,
+                        "shares": final_retweets,
+                        "video_views": int(g_item.get("video_views", 0) or 0) or (final_views if final_videos else 0),
+                        "images": g_item.get("images") or media.get("images", []),
+                        "videos": final_videos,
+                        "created_at": time_text or g_item.get("created_at", "刚刚"),
+                        "raw_time": raw_time or g_item.get("raw_time", ""),
+                        "target_username": final_author or "custom",
+                        "source": "monitored" if final_author.lower().lstrip("@") in mon_set else "discover",
                         "saved_at": datetime.now().strftime("%Y-%m-%d %H:%M")
                     }
                 except Exception as e:
                     self.log(f"抓取单篇推文异常: {e}", "warning")
+                finally:
+                    try:
+                        page.remove_listener("response", on_resp_single)
+                    except Exception:
+                        pass
     
             # 1. 仅当在机器人工作主线程内时才能复用上下文（规避 Playwright 跨线程 greenlet 异常）
             if (

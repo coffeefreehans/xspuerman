@@ -16,7 +16,7 @@ import subprocess
 from datetime import datetime
 from typing import Dict, Any, Optional, Union, List
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Body
 from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -958,13 +958,24 @@ class ImportTweetRequest(BaseModel):
     likes: Optional[int] = 1000
     retweets: Optional[int] = 100
     replies: Optional[int] = 50
+    quotes: Optional[int] = 0
+    bookmarks: Optional[int] = 0
     views: Optional[int] = 50000
+    video_views: Optional[int] = 0
     images: Optional[list] = []
     videos: Optional[list] = []
 
 class FetchTargetTweetsRequest(BaseModel):
     username: str
     max_count: Optional[int] = 8
+    time_range: Optional[str] = "all"
+
+class FetchAllTweetsRequest(BaseModel):
+    time_range: Optional[str] = "all"
+    source: Optional[str] = "all"
+    sort_by: Optional[str] = "likes"
+    keyword: Optional[str] = ""
+    max_count: Optional[int] = 10
 
 class SaveDraftRequest(BaseModel):
     id: Optional[str] = ""
@@ -1076,8 +1087,20 @@ def api_delete_imitation_target(target_id: str):
     return {"status": "success", "targets": imitation_targets}
 
 @app.get("/api/imitation/tweets")
-def api_get_imitation_tweets(author: str = "", sort_by: str = "likes", keyword: str = ""):
-    return bot_service.get_imitation_tweets(author=author, sort_by=sort_by, keyword=keyword)
+def api_get_imitation_tweets(
+    author: str = "",
+    sort_by: str = "likes",
+    keyword: str = "",
+    time_range: str = "all",
+    source: str = "all",
+):
+    return bot_service.get_imitation_tweets(
+        author=author,
+        sort_by=sort_by,
+        keyword=keyword,
+        time_range=time_range,
+        source=source,
+    )
 
 
 # 仿写推文后台抓取任务实时状态追踪
@@ -1099,9 +1122,84 @@ _scrape_tasks: Dict[str, Any] = {
 def api_get_imitation_scrape_status():
     return _scrape_tasks
 
+@app.post("/api/imitation/tweets/discover")
+def api_discover_viral_imitation_tweets(req: Optional[FetchAllTweetsRequest] = Body(default=None)):
+    req = req or FetchAllTweetsRequest()
+    time_range = (req.time_range or "7d").strip().lower()
+    if time_range == "all":
+        time_range = "7d"
+    sort_by = (req.sort_by or "likes").strip().lower()
+    keyword = (req.keyword or "").strip()
+    max_count = min(max(int(req.max_count or 24), 10), 40)
+
+    tr_labels = {"24h": "过去24小时", "7d": "最近7天", "30d": "最近30天", "all": "全部时间"}
+    tr_label = tr_labels.get(time_range, time_range)
+
+    with _scrape_lock:
+        now_ts = time.time()
+        if _scrape_tasks.get("is_scraping") and (now_ts - float(_scrape_tasks.get("last_updated", 0) or 0) < 180):
+            return {"status": "busy", "message": _scrape_tasks.get("message") or "推文抓取任务已在后台执行中，请稍候"}
+
+        _scrape_tasks["is_scraping"] = True
+        _scrape_tasks["current_user"] = "discover"
+        _scrape_tasks["status"] = "scraping"
+        _scrape_tasks["count"] = 0
+        _scrape_tasks["new_count"] = 0
+        _scrape_tasks["updated_count"] = 0
+        _scrape_tasks["new_ids"] = []
+        _scrape_tasks["users_count"] = 0
+        _scrape_tasks["message"] = f"正在全网探索【{tr_label}】非监控列表高热爆款推文..."
+        _scrape_tasks["last_updated"] = now_ts
+
+    def _bg_discover():
+        try:
+            res = bot_service.discover_viral_imitation_tweets(
+                time_range=time_range,
+                sort_by=sort_by,
+                keyword=keyword,
+                max_count=max_count,
+            )
+            cnt = res.get("scraped_count", 0)
+            added = res.get("added_count", 0)
+            updated = res.get("updated_count", 0)
+            disc_cnt = res.get("discover_count", 0)
+            _scrape_tasks["is_scraping"] = False
+            _scrape_tasks["current_user"] = ""
+            _scrape_tasks["count"] = cnt
+            _scrape_tasks["new_count"] = added
+            _scrape_tasks["updated_count"] = updated
+            _scrape_tasks["new_ids"] = res.get("added_ids", [])[:50]
+            if cnt > 0:
+                _scrape_tasks["status"] = "success"
+                _scrape_tasks["message"] = (
+                    f"全网【{tr_label}】探索完成：扫描 {cnt} 篇（含全网非监控 {disc_cnt} 篇），新增 {added} 篇"
+                    + (f"，刷新 {updated} 篇互动数据" if updated else "")
+                    + "！"
+                )
+            else:
+                _scrape_tasks["status"] = "error" if res.get("error") else "empty"
+                _scrape_tasks["message"] = res.get("error") or f"未找到符合【{tr_label}】条件的爆款推文，请尝试切换时间窗口或检查网络/Cookie"
+        except Exception as e:
+            _scrape_tasks["is_scraping"] = False
+            _scrape_tasks["current_user"] = ""
+            _scrape_tasks["status"] = "error"
+            _scrape_tasks["message"] = f"全网爆款抓取异常: {e}"
+        finally:
+            _scrape_tasks["last_updated"] = time.time()
+
+    threading.Thread(target=_bg_discover, daemon=True).start()
+    return {"status": "started", "message": f"已在后台启动【{tr_label}】全网爆款发现任务，请稍候..."}
+
 @app.post("/api/imitation/tweets/fetch-all")
-def api_fetch_all_imitation_tweets():
+def api_fetch_all_imitation_tweets(req: Optional[FetchAllTweetsRequest] = Body(default=None)):
     try:
+        req = req or FetchAllTweetsRequest()
+        time_range = (req.time_range or "all").strip().lower()
+        source = (req.source or "all").strip().lower()
+        sort_by = (req.sort_by or "likes").strip().lower()
+        keyword = (req.keyword or "").strip()
+        max_per_user = min(max(int(req.max_count or 10), 6), 20)
+
         targets = []
         if os.path.exists(config.TARGETS_FILE):
             try:
@@ -1124,8 +1222,11 @@ def api_fetch_all_imitation_tweets():
                 seen_lower.add(u.lower())
                 imitate_users.append(u)
 
-        if not imitate_users:
-            raise HTTPException(status_code=400, detail="当前暂无已添加的仿写目标博主，请先在【监控账号管理】中添加（用途需包含仿写）")
+        if source == "monitored" and not imitate_users:
+            raise HTTPException(status_code=400, detail="当前暂无已添加的仿写目标博主，请先在【监控账号管理】中添加（用途需包含仿写），或切换来源为【全部 / 全网热帖】")
+
+        tr_labels = {"24h": "过去24小时", "7d": "最近7天", "30d": "最近30天", "all": "全部时间"}
+        tr_label = tr_labels.get(time_range, time_range)
 
         with _scrape_lock:
             now_ts = time.time()
@@ -1141,7 +1242,11 @@ def api_fetch_all_imitation_tweets():
             _scrape_tasks["updated_count"] = 0
             _scrape_tasks["new_ids"] = []
             _scrape_tasks["users_count"] = len(imitate_users)
-            _scrape_tasks["message"] = f"正在批量抓取全部 {len(imitate_users)} 位博主的最新推文素材..."
+            _scrape_tasks["message"] = (
+                f"正在批量抓取【{tr_label}】推文素材..."
+                if source == "discover" or not imitate_users
+                else f"正在抓取全部 {len(imitate_users)} 位监控博主 + 全网热帖【{tr_label}】推文素材..."
+            )
             _scrape_tasks["last_updated"] = now_ts
 
         def _bg_fetch_all():
@@ -1149,49 +1254,87 @@ def api_fetch_all_imitation_tweets():
             total_added = 0
             total_updated = 0
             all_new_ids = []
+            seen_new_ids = set()
             errors = []
             try:
-                bot_service.log(f"🎨 正在批量抓取全部 {len(imitate_users)} 位博主的最新推文素材...", "info")
-                for idx, u in enumerate(imitate_users, 1):
-                    _scrape_tasks["message"] = f"正在抓取 ({idx}/{len(imitate_users)}) @{u} 最新推文素材..."
-                    _scrape_tasks["current_user"] = u
+                if source in ("all", "monitored") and imitate_users:
+                    bot_service.log(f"🎨 正在批量抓取 {len(imitate_users)} 位监控博主的【{tr_label}】推文素材...", "info")
+                    for idx, u in enumerate(imitate_users, 1):
+                        _scrape_tasks["message"] = f"正在抓取监控博主 ({idx}/{len(imitate_users)}) @{u}【{tr_label}】推文..."
+                        _scrape_tasks["current_user"] = u
+                        _scrape_tasks["last_updated"] = time.time()
+                        try:
+                            res = bot_service.fetch_imitation_tweets_from_user_detailed(
+                                u, max_count=max_per_user, time_range=time_range
+                            )
+                            total_fetched += res.get("scraped_count", 0)
+                            total_added += res.get("added_count", 0)
+                            total_updated += res.get("updated_count", 0)
+                            for nid in res.get("added_ids", []):
+                                if nid not in seen_new_ids:
+                                    seen_new_ids.add(nid)
+                                    all_new_ids.append(nid)
+                            if res.get("scraped_count", 0) == 0 and res.get("error"):
+                                errors.append(f"@{u}: {res['error']}")
+                            if idx < len(imitate_users):
+                                time.sleep(1.0)
+                        except Exception as e:
+                            errors.append(f"@{u}: {e}")
+                            bot_service.log(f"抓取 @{u} 异常: {e}", "warning")
+
+                if source in ("all", "discover"):
+                    discover_tr = "7d" if time_range == "all" else time_range
+                    _scrape_tasks["message"] = f"正在同步探索【{tr_label}】全网爆款推文（不限监控列表）..."
+                    _scrape_tasks["current_user"] = "discover"
                     _scrape_tasks["last_updated"] = time.time()
                     try:
-                        res = bot_service.fetch_imitation_tweets_from_user_detailed(u, max_count=8)
-                        total_fetched += res.get("scraped_count", 0)
-                        total_added += res.get("added_count", 0)
-                        total_updated += res.get("updated_count", 0)
-                        all_new_ids.extend(res.get("added_ids", []))
-                        if res.get("scraped_count", 0) == 0 and res.get("error"):
-                            errors.append(f"@{u}: {res['error']}")
-                        if idx < len(imitate_users):
-                            time.sleep(1.5)
-                    except Exception as e:
-                        errors.append(f"@{u}: {e}")
-                        bot_service.log(f"抓取 @{u} 异常: {e}", "warning")
+                        dres = bot_service.discover_viral_imitation_tweets(
+                            time_range=discover_tr,
+                            sort_by=sort_by,
+                            keyword=keyword,
+                            max_count=24,
+                        )
+                        total_fetched += dres.get("scraped_count", 0)
+                        total_added += dres.get("added_count", 0)
+                        total_updated += dres.get("updated_count", 0)
+                        for nid in dres.get("added_ids", []):
+                            if nid not in seen_new_ids:
+                                seen_new_ids.add(nid)
+                                all_new_ids.append(nid)
+                        if dres.get("scraped_count", 0) == 0 and dres.get("error"):
+                            errors.append(f"全网探索: {dres['error']}")
+                    except Exception as de:
+                        errors.append(f"全网探索: {de}")
+                        bot_service.log(f"全网探索异常: {de}", "warning")
 
                 _scrape_tasks["is_scraping"] = False
                 _scrape_tasks["current_user"] = ""
                 _scrape_tasks["count"] = total_fetched
                 _scrape_tasks["new_count"] = total_added
                 _scrape_tasks["updated_count"] = total_updated
-                _scrape_tasks["new_ids"] = all_new_ids[:50]
+                _scrape_tasks["new_ids"] = all_new_ids[:60]
+
+                scope_desc = {
+                    "monitored": f"监控列表 ({len(imitate_users)} 位博主)",
+                    "discover": "全网爆款",
+                    "all": f"监控列表 ({len(imitate_users)} 位博主) + 全网爆款",
+                }.get(source, "全量")
 
                 if total_fetched > 0:
                     _scrape_tasks["status"] = "success"
                     if total_added > 0:
                         _scrape_tasks["message"] = (
-                            f"全部 {len(imitate_users)} 位博主抓取完毕：扫描 {total_fetched} 篇，新增 {total_added} 篇最新推文"
+                            f"{scope_desc}【{tr_label}】抓取完毕：扫描 {total_fetched} 篇，新增 {total_added} 篇"
                             + (f"（同步刷新 {total_updated} 篇互动数据）" if total_updated else "")
                             + "！"
                         )
                     else:
-                        _scrape_tasks["message"] = f"全部 {len(imitate_users)} 位博主共扫描 {total_fetched} 篇最新推文，暂无更多未收录新帖（已刷新 {total_updated} 篇互动数据）。"
+                        _scrape_tasks["message"] = f"{scope_desc}【{tr_label}】共扫描 {total_fetched} 篇，暂无更多未收录新帖（已刷新 {total_updated} 篇互动数据）。"
                     bot_service.log(f"🎉 {_scrape_tasks['message']}", "success")
                 else:
                     _scrape_tasks["status"] = "error" if errors else "empty"
                     err_hint = f"（{errors[0]}）" if errors else ""
-                    _scrape_tasks["message"] = f"未能从 {len(imitate_users)} 位博主提取到推文，请检查 Twitter 登录状态或网络{err_hint}"
+                    _scrape_tasks["message"] = f"未能提取到符合【{tr_label}】的推文，请检查 Twitter 登录状态或网络{err_hint}"
                     bot_service.log(f"⚠️ {_scrape_tasks['message']}", "warning")
             except Exception as err:
                 _scrape_tasks["is_scraping"] = False
@@ -1204,7 +1347,7 @@ def api_fetch_all_imitation_tweets():
 
         t = threading.Thread(target=_bg_fetch_all, daemon=True)
         t.start()
-        return {"status": "started", "users_count": len(imitate_users), "message": f"已在后台启动全部 {len(imitate_users)} 位博主的推文批量抓取"}
+        return {"status": "started", "users_count": len(imitate_users), "message": f"已在后台启动【{tr_label}】推文素材抓取"}
     except HTTPException:
         raise
     except Exception as e:
@@ -1235,7 +1378,7 @@ def api_fetch_imitation_tweets(req: FetchTargetTweetsRequest):
 
     def _bg_fetch():
         try:
-            res = bot_service.fetch_imitation_tweets_from_user_detailed(username, max_count=req.max_count or 8)
+            res = bot_service.fetch_imitation_tweets_from_user_detailed(username, max_count=req.max_count or 10, time_range=req.time_range or "all")
             cnt = res.get("scraped_count", 0)
             added = res.get("added_count", 0)
             updated = res.get("updated_count", 0)
@@ -1302,8 +1445,12 @@ def api_import_imitation_tweet(req: ImportTweetRequest):
         "tweet_text": text,
         "likes": int(req.likes or 0),
         "replies": int(req.replies or 0),
+        "quotes": int(req.quotes or 0),
+        "bookmarks": int(req.bookmarks or 0),
         "views": int(req.views or 0),
         "retweets": int(req.retweets or 0),
+        "shares": int(req.retweets or 0),
+        "video_views": int(req.video_views or 0) or (int(req.views or 0) if (req.videos or []) else 0),
         "images": req.images or [],
         "videos": req.videos or [],
         "created_at": "刚刚导入",

@@ -483,18 +483,25 @@
           </div>
 
           <div class="flex flex-wrap items-center justify-between gap-3">
-            <!-- 左侧：全量信息流统计与操作按钮组 -->
-            <div class="flex items-center gap-2.5">
-              <span class="text-xs font-bold text-white flex items-center gap-1.5">
+            <!-- 左侧：标题与抓取操作按钮组 -->
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-xs font-bold text-white flex items-center gap-1.5 mr-1">
                 <span>🔥</span> 爆款推文素材库
                 <span class="text-xs text-amber-400 font-mono">({{ filteredImitationTweets.length }} 篇)</span>
               </span>
 
               <button @click="fetchAllImitationTweets" :disabled="scrapingStatus.is_scraping"
+                      title="按当前选中的【来源】与【时间范围】抓取推文并同步 7 项互动数据"
                       class="bg-gradient-to-r from-amber-500/20 to-amber-600/20 hover:from-amber-500/30 hover:to-amber-600/30 text-amber-300 border border-amber-500/40 text-xs px-3 py-1.5 rounded-xl transition flex items-center gap-1.5 font-medium shadow-sm">
                 <span v-if="scrapingStatus.is_scraping" class="animate-spin">⏳</span>
                 <span v-else>🔄</span>
-                <span>{{ scrapingStatus.is_scraping ? '正在抓取中...' : '一键抓取全部博主最新' }}</span>
+                <span>{{ scrapingStatus.is_scraping ? '正在抓取中...' : (imitationSourceFilter === 'monitored' ? '抓取监控博主最新' : (imitationSourceFilter === 'discover' ? '抓取全网爆款' : '一键抓取最新 + 全网爆款')) }}</span>
+              </button>
+
+              <button @click="discoverViralTweets" :disabled="scrapingStatus.is_scraping"
+                      title="不仅限于监控博主列表，按当前时间窗口与排序指标发现全网非监控高热爆款推文"
+                      class="bg-gradient-to-r from-indigo-500/20 to-purple-600/20 hover:from-indigo-500/30 hover:to-purple-600/30 text-indigo-300 border border-indigo-500/40 text-xs px-3 py-1.5 rounded-xl transition flex items-center gap-1.5 font-medium shadow-sm">
+                <span>🌐</span> 发现全网热帖
               </button>
 
               <button @click="showImportTweetModal = true"
@@ -508,34 +515,14 @@
               </button>
             </div>
 
-            <!-- 右侧：即时搜索 + 排序 + 媒体过滤 -->
-            <div class="flex flex-wrap items-center gap-2.5">
-              <!-- 快捷搜索框 (支持搜博主名 @username 或推文内容，打字即搜) -->
+            <!-- 右侧：即时搜索 + 媒体过滤 -->
+            <div class="flex flex-wrap items-center gap-2">
               <div class="relative">
                 <input type="text" v-model="imitationKeyword"
                        placeholder="🔍 搜博主 (@username) 或推文内容..."
-                       class="bg-[#182030] border border-[#2a3752] rounded-xl px-3 py-1.5 text-xs text-white placeholder-slate-500 w-52 sm:w-64 focus:outline-none focus:border-amber-500">
+                       class="bg-[#182030] border border-[#2a3752] rounded-xl px-3 py-1.5 text-xs text-white placeholder-slate-500 w-52 sm:w-60 focus:outline-none focus:border-amber-500">
                 <button v-if="imitationKeyword" @click="imitationKeyword = ''"
                         class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs">✕</button>
-              </div>
-
-              <!-- 排序方式 -->
-              <div class="flex items-center bg-[#182030] p-0.5 rounded-xl border border-[#232d42] text-xs">
-                <button @click="imitationSortBy = 'likes'"
-                        :class="imitationSortBy === 'likes' ? 'bg-[#25324d] text-amber-400 font-semibold shadow-sm' : 'text-slate-400 hover:text-slate-200'"
-                        class="px-2.5 py-1 rounded-lg transition flex items-center gap-1">
-                  <span>❤️</span> 赞最多
-                </button>
-                <button @click="imitationSortBy = 'views'"
-                        :class="imitationSortBy === 'views' ? 'bg-[#25324d] text-amber-400 font-semibold shadow-sm' : 'text-slate-400 hover:text-slate-200'"
-                        class="px-2.5 py-1 rounded-lg transition flex items-center gap-1">
-                  <span>👁️</span> 阅最多
-                </button>
-                <button @click="imitationSortBy = 'time'"
-                        :class="imitationSortBy === 'time' ? 'bg-[#25324d] text-amber-400 font-semibold shadow-sm' : 'text-slate-400 hover:text-slate-200'"
-                        class="px-2.5 py-1 rounded-lg transition flex items-center gap-1">
-                  <span>⚡</span> 最新
-                </button>
               </div>
 
               <!-- 媒体过滤 -->
@@ -543,7 +530,7 @@
                 <button @click="mediaFilter = 'all'"
                         :class="mediaFilter === 'all' ? 'bg-[#25324d] text-white font-medium' : 'text-slate-400 hover:text-slate-200'"
                         class="px-2.5 py-1 rounded-lg transition">
-                  全部
+                  全部媒体
                 </button>
                 <button @click="mediaFilter = 'image'"
                         :class="mediaFilter === 'image' ? 'bg-sky-500/20 text-sky-300 font-medium border border-sky-500/30' : 'text-slate-400 hover:text-slate-200'"
@@ -559,10 +546,113 @@
             </div>
           </div>
 
+          <!-- 第二排控制条：来源范围 (全部 / 监控的 / 全网热帖) + 时间窗口 (过去24小时 / 最近7天 / 最近30天) + 7维度排序 -->
+          <div class="flex flex-wrap items-center gap-2.5 pt-2.5 border-t border-[#1c2538] text-xs">
+            <!-- 来源筛选 -->
+            <div class="flex items-center bg-[#182030] p-0.5 rounded-xl border border-[#232d42] gap-0.5">
+              <span class="text-[11px] text-slate-500 px-2">来源</span>
+              <button @click="imitationSourceFilter = 'all'"
+                      :class="imitationSourceFilter === 'all' ? 'bg-[#25324d] text-white font-semibold shadow-sm' : 'text-slate-400 hover:text-slate-200'"
+                      class="px-2.5 py-1 rounded-lg transition">
+                全部
+              </button>
+              <button @click="imitationSourceFilter = 'monitored'"
+                      :class="imitationSourceFilter === 'monitored' ? 'bg-sky-500/20 text-sky-300 font-semibold border border-sky-500/30 shadow-sm' : 'text-slate-400 hover:text-slate-200'"
+                      class="px-2.5 py-1 rounded-lg transition flex items-center gap-1">
+                <span>🎯</span> 监控的
+              </button>
+              <button @click="imitationSourceFilter = 'discover'"
+                      :class="imitationSourceFilter === 'discover' ? 'bg-indigo-500/20 text-indigo-300 font-semibold border border-indigo-500/30 shadow-sm' : 'text-slate-400 hover:text-slate-200'"
+                      class="px-2.5 py-1 rounded-lg transition flex items-center gap-1">
+                <span>🌍</span> 全网热帖
+              </button>
+            </div>
+
+            <!-- 时间范围筛选 -->
+            <div class="flex items-center bg-[#182030] p-0.5 rounded-xl border border-[#232d42] gap-0.5">
+              <span class="text-[11px] text-slate-500 px-2">时间</span>
+              <button @click="imitationTimeRange = 'all'"
+                      :class="imitationTimeRange === 'all' ? 'bg-[#25324d] text-white font-semibold shadow-sm' : 'text-slate-400 hover:text-slate-200'"
+                      class="px-2.5 py-1 rounded-lg transition">
+                全部时间
+              </button>
+              <button @click="imitationTimeRange = '24h'"
+                      :class="imitationTimeRange === '24h' ? 'bg-emerald-500/20 text-emerald-300 font-semibold border border-emerald-500/30 shadow-sm' : 'text-slate-400 hover:text-slate-200'"
+                      class="px-2.5 py-1 rounded-lg transition">
+                过去24小时
+              </button>
+              <button @click="imitationTimeRange = '7d'"
+                      :class="imitationTimeRange === '7d' ? 'bg-emerald-500/20 text-emerald-300 font-semibold border border-emerald-500/30 shadow-sm' : 'text-slate-400 hover:text-slate-200'"
+                      class="px-2.5 py-1 rounded-lg transition">
+                最近7天
+              </button>
+              <button @click="imitationTimeRange = '30d'"
+                      :class="imitationTimeRange === '30d' ? 'bg-emerald-500/20 text-emerald-300 font-semibold border border-emerald-500/30 shadow-sm' : 'text-slate-400 hover:text-slate-200'"
+                      class="px-2.5 py-1 rounded-lg transition">
+                最近30天
+              </button>
+            </div>
+
+            <!-- 排序维度 -->
+            <div class="flex flex-wrap items-center bg-[#182030] p-0.5 rounded-xl border border-[#232d42] gap-0.5">
+              <span class="text-[11px] text-slate-500 px-2">排序</span>
+              <button @click="imitationSortBy = 'time'"
+                      :class="imitationSortBy === 'time' ? 'bg-[#25324d] text-amber-400 font-semibold shadow-sm' : 'text-slate-400 hover:text-slate-200'"
+                      class="px-2.5 py-1 rounded-lg transition flex items-center gap-1">
+                <span>⚡</span> 最新
+              </button>
+              <button @click="imitationSortBy = 'likes'"
+                      :class="imitationSortBy === 'likes' ? 'bg-[#25324d] text-rose-300 font-semibold shadow-sm' : 'text-slate-400 hover:text-slate-200'"
+                      class="px-2.5 py-1 rounded-lg transition flex items-center gap-1">
+                <span>❤️</span> 最多赞
+              </button>
+              <button @click="imitationSortBy = 'replies'"
+                      :class="imitationSortBy === 'replies' ? 'bg-[#25324d] text-sky-300 font-semibold shadow-sm' : 'text-slate-400 hover:text-slate-200'"
+                      class="px-2.5 py-1 rounded-lg transition flex items-center gap-1">
+                <span>💬</span> 最多回复
+              </button>
+              <button @click="imitationSortBy = 'quotes'"
+                      :class="imitationSortBy === 'quotes' ? 'bg-[#25324d] text-cyan-300 font-semibold shadow-sm' : 'text-slate-400 hover:text-slate-200'"
+                      class="px-2.5 py-1 rounded-lg transition flex items-center gap-1">
+                <span>💭</span> 最多引用
+              </button>
+              <button @click="imitationSortBy = 'bookmarks'"
+                      :class="imitationSortBy === 'bookmarks' ? 'bg-[#25324d] text-amber-300 font-semibold shadow-sm' : 'text-slate-400 hover:text-slate-200'"
+                      class="px-2.5 py-1 rounded-lg transition flex items-center gap-1">
+                <span>🔖</span> 最多书签
+              </button>
+              <button @click="imitationSortBy = 'shares'"
+                      :class="imitationSortBy === 'shares' ? 'bg-[#25324d] text-emerald-300 font-semibold shadow-sm' : 'text-slate-400 hover:text-slate-200'"
+                      class="px-2.5 py-1 rounded-lg transition flex items-center gap-1">
+                <span>🔁</span> 最多分享
+              </button>
+              <button @click="imitationSortBy = 'video_views'"
+                      :class="imitationSortBy === 'video_views' ? 'bg-[#25324d] text-purple-300 font-semibold shadow-sm' : 'text-slate-400 hover:text-slate-200'"
+                      class="px-2.5 py-1 rounded-lg transition flex items-center gap-1">
+                <span>🎬</span> 最多视频观看
+              </button>
+              <button @click="imitationSortBy = 'views'"
+                      :class="imitationSortBy === 'views' ? 'bg-[#25324d] text-slate-200 font-semibold shadow-sm' : 'text-slate-400 hover:text-slate-200'"
+                      class="px-2.5 py-1 rounded-lg transition flex items-center gap-1">
+                <span>👁️</span> 最多浏览
+              </button>
+            </div>
+          </div>
+
           <!-- 仿写推文展示区 (瀑布流卡片) -->
-          <div v-if="filteredImitationTweets.length === 0" class="py-12 text-center text-slate-500 text-xs">
-            <span class="text-3xl block mb-2">📭</span>
-            暂无匹配的推文。请在上方输入博主地址并点击【⚡抓取】，或点击【📥 快速录入单篇推文】。
+          <div v-if="filteredImitationTweets.length === 0" class="py-12 text-center text-slate-400 text-xs space-y-3">
+            <span class="text-3xl block">📭</span>
+            <div>当前筛选条件下暂无匹配推文（可点击下方按钮立即全网/监控抓取或重置筛选）。</div>
+            <div class="flex items-center justify-center gap-2">
+              <button @click="discoverViralTweets" :disabled="scrapingStatus.is_scraping"
+                      class="px-3 py-1.5 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/40 transition">
+                🌐 按当前条件发现全网热帖
+              </button>
+              <button @click="resetImitationFilters"
+                      class="px-3 py-1.5 rounded-xl bg-[#182030] hover:bg-[#222d42] text-slate-300 border border-[#2a3752] transition">
+                重置筛选
+              </button>
+            </div>
           </div>
 
           <div v-else class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -577,23 +667,31 @@
                          @error="$event.target.src='https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&auto=format&fit=crop&q=80'">
                     <div class="min-w-0">
                       <div class="text-xs font-bold text-white truncate flex items-center gap-1">
-                        {{ tweet.author_name || tweet.author }}
-                        <span v-if="tweet.likes >= 10000" class="text-[10px] text-amber-400">🔥 顶流爆款</span>
+                        <span class="truncate">{{ tweet.author_name || tweet.author }}</span>
+                        <span v-if="tweet.likes >= 10000" class="text-[10px] text-amber-400 shrink-0">🔥 爆款</span>
                       </div>
                       <div @click="imitationKeyword = tweet.author" class="text-[10px] text-slate-400 hover:text-amber-400 cursor-pointer truncate transition" title="点击过滤该博主所有推文">@{{ tweet.author }}</div>
                     </div>
                   </div>
 
-                  <div class="flex items-center gap-1.5 flex-shrink-0">
+                  <div class="flex items-center gap-1 flex-shrink-0">
+                    <span v-if="isMonitoredTweet(tweet)"
+                          class="text-[10px] px-1.5 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30 font-medium">
+                      🎯 监控
+                    </span>
+                    <span v-else
+                          class="text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-medium">
+                      🌍 全网
+                    </span>
                     <span v-if="lastNewTweetIds.includes(tweet.id)"
-                          class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-semibold">
+                          class="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-semibold">
                       🆕 新增
                     </span>
                     <span class="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 font-mono"
                           :title="'发布时间: ' + (tweet.raw_time || tweet.created_at || '未知') + (tweet.saved_at ? (' | 入库: ' + tweet.saved_at) : '')">
                       {{ formatTweetTime(tweet) }}
                     </span>
-                    <a :href="tweet.tweet_url" target="_blank" title="在 Twitter (X) 查看原帖" class="text-slate-400 hover:text-sky-400 text-xs p-1">
+                    <a :href="tweet.tweet_url" target="_blank" title="在 Twitter (X) 查看原帖" class="text-slate-400 hover:text-sky-400 text-xs p-0.5">
                       ↗
                     </a>
                   </div>
@@ -623,12 +721,10 @@
 
                 <!-- 2. 图片展示 (若无视频时展示图片) -->
                 <div v-else-if="tweet.images && tweet.images.length > 0" class="mb-3">
-                  <!-- 单图 -->
                   <div v-if="tweet.images.length === 1" class="rounded-xl overflow-hidden border border-[#2a3752] bg-black/40 max-h-56 flex items-center justify-center cursor-pointer"
                        @click="openMediaPreview(tweet.images[0], 'image')">
                     <img :src="tweet.images[0]" class="w-full h-full object-cover hover:scale-105 transition duration-300">
                   </div>
-                  <!-- 多图拼贴 (2~4张) -->
                   <div v-else class="grid grid-cols-2 gap-1.5 rounded-xl overflow-hidden border border-[#2a3752]">
                     <div v-for="(img, imgIdx) in tweet.images.slice(0, 4)" :key="imgIdx"
                          class="h-24 bg-black/40 overflow-hidden cursor-pointer"
@@ -639,34 +735,63 @@
                 </div>
               </div>
 
-              <!-- 卡片底部：数据指标徽章与操作按钮 -->
+              <!-- 卡片底部：6 项互动指标微网格与操作按钮 -->
               <div class="border-t border-[#232d42] pt-3 mt-2 space-y-3">
-                <!-- 互动指标 -->
-                <div class="grid grid-cols-4 gap-1 text-center font-mono">
-                  <div class="bg-[#111622] py-1 px-1.5 rounded-lg border border-[#1f293d]">
+                <div class="grid grid-cols-3 gap-1.5 text-center font-mono">
+                  <div class="bg-[#111622] py-1 px-1.5 rounded-lg border"
+                       :class="imitationSortBy === 'likes' ? 'border-rose-500/50 bg-rose-500/5' : 'border-[#1f293d]'">
                     <div class="text-[10px] text-rose-400 flex items-center justify-center gap-0.5">
                       <span>❤️</span> 赞
                     </div>
                     <div class="text-xs font-bold text-slate-200 mt-0.5">{{ formatNumber(tweet.likes) }}</div>
                   </div>
 
-                  <div class="bg-[#111622] py-1 px-1.5 rounded-lg border border-[#1f293d]">
-                    <div class="text-[10px] text-emerald-400 flex items-center justify-center gap-0.5">
-                      <span>🔁</span> 转
-                    </div>
-                    <div class="text-xs font-bold text-slate-200 mt-0.5">{{ formatNumber(tweet.retweets) }}</div>
-                  </div>
-
-                  <div class="bg-[#111622] py-1 px-1.5 rounded-lg border border-[#1f293d]">
+                  <div class="bg-[#111622] py-1 px-1.5 rounded-lg border"
+                       :class="imitationSortBy === 'replies' ? 'border-sky-500/50 bg-sky-500/5' : 'border-[#1f293d]'">
                     <div class="text-[10px] text-sky-400 flex items-center justify-center gap-0.5">
-                      <span>💬</span> 评
+                      <span>💬</span> 回复
                     </div>
                     <div class="text-xs font-bold text-slate-200 mt-0.5">{{ formatNumber(tweet.replies) }}</div>
                   </div>
 
-                  <div class="bg-[#111622] py-1 px-1.5 rounded-lg border border-[#1f293d]">
+                  <div class="bg-[#111622] py-1 px-1.5 rounded-lg border"
+                       :class="(imitationSortBy === 'shares' || imitationSortBy === 'retweets') ? 'border-emerald-500/50 bg-emerald-500/5' : 'border-[#1f293d]'">
+                    <div class="text-[10px] text-emerald-400 flex items-center justify-center gap-0.5">
+                      <span>🔁</span> 分享
+                    </div>
+                    <div class="text-xs font-bold text-slate-200 mt-0.5">{{ formatNumber(getTweetShares(tweet)) }}</div>
+                  </div>
+
+                  <div class="bg-[#111622] py-1 px-1.5 rounded-lg border"
+                       :class="imitationSortBy === 'quotes' ? 'border-cyan-500/50 bg-cyan-500/5' : 'border-[#1f293d]'">
+                    <div class="text-[10px] text-cyan-400 flex items-center justify-center gap-0.5">
+                      <span>💭</span> 引用
+                    </div>
+                    <div class="text-xs font-bold text-slate-200 mt-0.5">{{ formatNumber(tweet.quotes) }}</div>
+                  </div>
+
+                  <div class="bg-[#111622] py-1 px-1.5 rounded-lg border"
+                       :class="imitationSortBy === 'bookmarks' ? 'border-amber-500/50 bg-amber-500/5' : 'border-[#1f293d]'">
                     <div class="text-[10px] text-amber-400 flex items-center justify-center gap-0.5">
-                      <span>👁️</span> 阅
+                      <span>🔖</span> 书签
+                    </div>
+                    <div class="text-xs font-bold text-slate-200 mt-0.5">{{ formatNumber(tweet.bookmarks) }}</div>
+                  </div>
+
+                  <div v-if="tweet.videos && tweet.videos.length > 0"
+                       class="bg-[#111622] py-1 px-1.5 rounded-lg border"
+                       :class="imitationSortBy === 'video_views' ? 'border-purple-500/60 bg-purple-500/10' : 'border-[#1f293d]'"
+                       :title="'视频观看 ' + formatNumber(getTweetVideoViews(tweet)) + ' / 浏览 ' + formatNumber(tweet.views)">
+                    <div class="text-[10px] text-purple-400 flex items-center justify-center gap-0.5">
+                      <span>🎬</span> 视播
+                    </div>
+                    <div class="text-xs font-bold text-purple-200 mt-0.5">{{ formatNumber(getTweetVideoViews(tweet)) }}</div>
+                  </div>
+                  <div v-else
+                       class="bg-[#111622] py-1 px-1.5 rounded-lg border"
+                       :class="imitationSortBy === 'views' ? 'border-slate-400/50 bg-slate-500/10' : 'border-[#1f293d]'">
+                    <div class="text-[10px] text-slate-400 flex items-center justify-center gap-0.5">
+                      <span>👁️</span> 浏览
                     </div>
                     <div class="text-xs font-bold text-slate-200 mt-0.5">{{ formatNumber(tweet.views) }}</div>
                   </div>
@@ -694,7 +819,6 @@
           </div>
         </div>
       </div>
-
 
       <!-- Tab: AI 改写 (Twitter 爆款推文重构) -->
       <div v-show="activeTab === 'rewrite'" class="space-y-5">
@@ -2656,6 +2780,47 @@
         const selectedImitationAuthor = ref('all');
         const imitationSortBy = ref('likes');
         const imitationKeyword = ref('');
+        const imitationTimeRange = ref('all');
+        const imitationSourceFilter = ref('all');
+
+        const monitoredUsernames = computed(() => {
+          const set = new Set();
+          (targets.value || []).forEach(t => {
+            const u = (typeof t === 'string' ? t : (t && t.username) || '').trim().toLowerCase().replace(/^@/, '');
+            if (u) set.add(u);
+          });
+          return set;
+        });
+
+        const isMonitoredTweet = (tweet) => {
+          if (!tweet) return false;
+          const a = (tweet.author || '').trim().toLowerCase().replace(/^@/, '');
+          const tu = (tweet.target_username || '').trim().toLowerCase().replace(/^@/, '');
+          if (monitoredUsernames.value.has(a)) return true;
+          if (tweet.source !== 'discover' && tu && monitoredUsernames.value.has(tu)) return true;
+          return false;
+        };
+
+        const getTweetVideoViews = (tweet) => {
+          if (!tweet) return 0;
+          const vv = Number(tweet.video_views) || 0;
+          if (vv > 0) return vv;
+          if (tweet.videos && tweet.videos.length > 0) return Number(tweet.views) || 0;
+          return 0;
+        };
+
+        const getTweetShares = (tweet) => {
+          if (!tweet) return 0;
+          if (tweet.shares !== undefined && tweet.shares !== null) return Number(tweet.shares) || 0;
+          return Number(tweet.retweets) || 0;
+        };
+
+        const resetImitationFilters = () => {
+          imitationTimeRange.value = 'all';
+          imitationSourceFilter.value = 'all';
+          imitationKeyword.value = '';
+          mediaFilter.value = 'all';
+        };
         const newImitationInput = ref('');
         const newImitationCategory = ref('科技/商业');
 
@@ -2840,11 +3005,11 @@
                   scrapePollTimer = null;
                   isFetchingAll.value = false;
                   lastNewTweetIds.value = Array.isArray(data.new_ids) ? data.new_ids : [];
-                  if (opts.resetFiltersOnComplete) {
-                    imitationKeyword.value = '';
-                    mediaFilter.value = 'all';
+                  if (opts.switchToDiscoverIfMonitored && imitationSourceFilter.value === 'monitored') {
+                    imitationSourceFilter.value = 'discover';
                   }
-                  if (opts.switchToLatest || (data.new_count || 0) > 0) {
+                  const metricSorts = ['replies', 'quotes', 'bookmarks', 'shares', 'video_views'];
+                  if (!metricSorts.includes(imitationSortBy.value) && (opts.switchToLatest || (opts.autoLatestOnNew && (data.new_count || 0) > 0))) {
                     imitationSortBy.value = 'time';
                   }
                   await fetchImitationTweets();
@@ -2942,7 +3107,17 @@
           isFetchingAll.value = true;
           scrapeResultBanner.value = null;
           try {
-            const res = await fetch('/api/imitation/tweets/fetch-all', { method: 'POST' });
+            const res = await fetch('/api/imitation/tweets/fetch-all', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                time_range: imitationTimeRange.value || 'all',
+                source: imitationSourceFilter.value || 'all',
+                sort_by: imitationSortBy.value || 'likes',
+                keyword: (imitationKeyword.value || '').trim(),
+                max_count: 10
+              })
+            });
             let data = {};
             try {
               data = await res.json();
@@ -2953,10 +3128,14 @@
               scrapingStatus.value = {
                 is_scraping: true,
                 status: 'scraping',
-                message: data.message || '正在批量抓取全部博主最新推文素材...',
+                message: data.message || '正在批量抓取最新与全网爆款推文素材...',
                 current_user: 'all'
               };
-              pollScrapeStatus({ switchToLatest: true, resetFiltersOnComplete: true });
+              const isDefaultLatestScrape = (imitationTimeRange.value === 'all' && imitationSourceFilter.value !== 'discover' && imitationSortBy.value === 'likes');
+              pollScrapeStatus({
+                switchToLatest: isDefaultLatestScrape,
+                autoLatestOnNew: isDefaultLatestScrape
+              });
             } else {
               const errMsg = data.detail || data.message || '启动批量抓取失败';
               scrapeResultBanner.value = { type: 'error', message: errMsg };
@@ -2968,13 +3147,66 @@
           }
         };
 
+        const discoverViralTweets = async () => {
+          if (scrapingStatus.value.is_scraping) return;
+          scrapeResultBanner.value = null;
+          try {
+            const res = await fetch('/api/imitation/tweets/discover', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                time_range: imitationTimeRange.value === 'all' ? '7d' : imitationTimeRange.value,
+                source: 'discover',
+                sort_by: imitationSortBy.value || 'likes',
+                keyword: (imitationKeyword.value || '').trim(),
+                max_count: 24
+              })
+            });
+            let data = {};
+            try {
+              data = await res.json();
+            } catch (_) {
+              data = { detail: `HTTP ${res.status}` };
+            }
+            if (res.ok) {
+              scrapingStatus.value = {
+                is_scraping: true,
+                status: 'scraping',
+                message: data.message || '正在全网发现非监控列表爆款推文...',
+                current_user: 'discover'
+              };
+              pollScrapeStatus({ switchToDiscoverIfMonitored: true });
+            } else {
+              scrapeResultBanner.value = { type: 'error', message: data.detail || data.message || '全网爆款抓取启动失败' };
+            }
+          } catch (e) {
+            scrapeResultBanner.value = { type: 'error', message: '全网爆款抓取异常: ' + e };
+          }
+        };
+
         const filteredImitationTweets = computed(() => {
           let list = imitationTweets.value;
+
+          if (imitationSourceFilter.value === 'monitored') {
+            list = list.filter(t => isMonitoredTweet(t));
+          } else if (imitationSourceFilter.value === 'discover') {
+            list = list.filter(t => !isMonitoredTweet(t));
+          }
+
+          if (imitationTimeRange.value !== 'all') {
+            const rangeMsMap = { '24h': 86400000, '7d': 7 * 86400000, '30d': 30 * 86400000 };
+            const span = rangeMsMap[imitationTimeRange.value] || 0;
+            if (span > 0) {
+              const cutoff = Date.now() - span;
+              list = list.filter(t => parseTweetTimestamp(t) >= cutoff);
+            }
+          }
+
           if (imitationKeyword.value.trim()) {
             const kw = imitationKeyword.value.trim().toLowerCase().replace('@', '');
-            list = list.filter(t => 
-              (t.tweet_text || '').toLowerCase().includes(kw) || 
-              (t.author || '').toLowerCase().includes(kw) || 
+            list = list.filter(t =>
+              (t.tweet_text || '').toLowerCase().includes(kw) ||
+              (t.author || '').toLowerCase().includes(kw) ||
               (t.author_name || '').toLowerCase().includes(kw) ||
               (t.target_username || '').toLowerCase().includes(kw)
             );
@@ -2986,11 +3218,22 @@
           }
 
           const copy = [...list];
-          if (imitationSortBy.value === 'likes') {
-            copy.sort((a, b) => (b.likes || 0) - (a.likes || 0));
-          } else if (imitationSortBy.value === 'views') {
-            copy.sort((a, b) => (b.views || 0) - (a.views || 0));
-          } else if (imitationSortBy.value === 'time') {
+          const sb = imitationSortBy.value;
+          if (sb === 'likes') {
+            copy.sort((a, b) => (Number(b.likes) || 0) - (Number(a.likes) || 0));
+          } else if (sb === 'replies') {
+            copy.sort((a, b) => (Number(b.replies) || 0) - (Number(a.replies) || 0));
+          } else if (sb === 'quotes') {
+            copy.sort((a, b) => (Number(b.quotes) || 0) - (Number(a.quotes) || 0));
+          } else if (sb === 'bookmarks') {
+            copy.sort((a, b) => (Number(b.bookmarks) || 0) - (Number(a.bookmarks) || 0));
+          } else if (sb === 'shares' || sb === 'retweets') {
+            copy.sort((a, b) => getTweetShares(b) - getTweetShares(a));
+          } else if (sb === 'video_views') {
+            copy.sort((a, b) => getTweetVideoViews(b) - getTweetVideoViews(a));
+          } else if (sb === 'views') {
+            copy.sort((a, b) => (Number(b.views) || 0) - (Number(a.views) || 0));
+          } else if (sb === 'time') {
             copy.sort((a, b) => parseTweetTimestamp(b) - parseTweetTimestamp(a));
           }
           return copy;
@@ -3886,7 +4129,14 @@
           formatTweetTime,
           isFetchingAll,
           mediaFilter,
+          imitationTimeRange,
+          imitationSourceFilter,
+          isMonitoredTweet,
+          getTweetVideoViews,
+          getTweetShares,
+          resetImitationFilters,
           fetchAllImitationTweets,
+          discoverViralTweets,
           showImitationTargetsModal,
           targetModalSearchKw,
           searchedImitationTargets,
