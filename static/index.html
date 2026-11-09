@@ -467,6 +467,21 @@
             <span class="font-mono text-[11px] text-amber-400">实时采集中...</span>
           </div>
 
+          <!-- 抓取完成结果反馈横幅 (非阻塞展示，直观告知新增与更新数) -->
+          <div v-else-if="scrapeResultBanner"
+               class="p-3 rounded-xl text-xs flex items-center justify-between gap-3 border transition"
+               :class="{
+                 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300': scrapeResultBanner.type === 'success',
+                 'bg-amber-500/10 border-amber-500/30 text-amber-300': scrapeResultBanner.type === 'warning',
+                 'bg-rose-500/10 border-rose-500/30 text-rose-300': scrapeResultBanner.type === 'error'
+               }">
+            <div class="flex items-center gap-2">
+              <span>{{ scrapeResultBanner.type === 'success' ? '🎉' : (scrapeResultBanner.type === 'error' ? '❌' : '⚠️') }}</span>
+              <span>{{ scrapeResultBanner.message }}</span>
+            </div>
+            <button @click="scrapeResultBanner = null" class="text-slate-400 hover:text-white px-1.5 text-xs shrink-0" title="关闭提示">✕</button>
+          </div>
+
           <div class="flex flex-wrap items-center justify-between gap-3">
             <!-- 左侧：全量信息流统计与操作按钮组 -->
             <div class="flex items-center gap-2.5">
@@ -570,7 +585,14 @@
                   </div>
 
                   <div class="flex items-center gap-1.5 flex-shrink-0">
-                    <span class="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 font-mono">{{ tweet.created_at || '推特' }}</span>
+                    <span v-if="lastNewTweetIds.includes(tweet.id)"
+                          class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-semibold">
+                      🆕 新增
+                    </span>
+                    <span class="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 font-mono"
+                          :title="'发布时间: ' + (tweet.raw_time || tweet.created_at || '未知') + (tweet.saved_at ? (' | 入库: ' + tweet.saved_at) : '')">
+                      {{ formatTweetTime(tweet) }}
+                    </span>
                     <a :href="tweet.tweet_url" target="_blank" title="在 Twitter (X) 查看原帖" class="text-slate-400 hover:text-sky-400 text-xs p-1">
                       ↗
                     </a>
@@ -2714,9 +2736,40 @@
           }
         };
 
+        const scrapeResultBanner = ref(null);
+        const lastNewTweetIds = ref([]);
+
+        const parseTweetTimestamp = (tweet) => {
+          if (!tweet) return 0;
+          const raw = String(tweet.raw_time || tweet.saved_at || '').trim();
+          if (!raw) return 0;
+          const normalized = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/.test(raw)
+            ? raw.replace(' ', 'T')
+            : raw;
+          const ms = Date.parse(normalized);
+          return Number.isNaN(ms) ? 0 : ms;
+        };
+
+        const formatTweetTime = (tweet) => {
+          const ts = parseTweetTimestamp(tweet);
+          if (!ts) return (tweet && tweet.created_at) || '推特';
+          const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+          if (diffSec < 60) return '刚刚';
+          const diffMin = Math.floor(diffSec / 60);
+          if (diffMin < 60) return `${diffMin}分钟前`;
+          const diffHour = Math.floor(diffMin / 60);
+          if (diffHour < 24) return `${diffHour}小时前`;
+          const d = new Date(ts);
+          const now = new Date();
+          if (d.getFullYear() === now.getFullYear()) {
+            return `${d.getMonth() + 1}月${d.getDate()}日`;
+          }
+          return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        };
+
         const fetchImitationTweets = async () => {
           try {
-            const res = await fetch('/api/imitation/tweets');
+            const res = await fetch(`/api/imitation/tweets?_t=${Date.now()}`, { cache: 'no-store' });
             if (res.ok) imitationTweets.value = await res.json();
           } catch (e) {
             console.error('获取仿写推文失败:', e);
@@ -2772,35 +2825,68 @@
         });
         let scrapePollTimer = null;
 
-        const pollScrapeStatus = () => {
-          if (scrapePollTimer) clearInterval(scrapePollTimer);
-          scrapePollTimer = setInterval(async () => {
+        const pollScrapeStatus = (opts = {}) => {
+          if (scrapePollTimer) {
+            clearTimeout(scrapePollTimer);
+            scrapePollTimer = null;
+          }
+          const stepPoll = async () => {
             try {
-              const res = await fetch('/api/imitation/tweets/scrape-status');
+              const res = await fetch(`/api/imitation/tweets/scrape-status?_t=${Date.now()}`, { cache: 'no-store' });
               if (res.ok) {
                 const data = await res.json();
                 scrapingStatus.value = data;
                 if (!data.is_scraping) {
-                  clearInterval(scrapePollTimer);
                   scrapePollTimer = null;
                   isFetchingAll.value = false;
+                  lastNewTweetIds.value = Array.isArray(data.new_ids) ? data.new_ids : [];
+                  if (opts.resetFiltersOnComplete) {
+                    imitationKeyword.value = '';
+                    mediaFilter.value = 'all';
+                  }
+                  if (opts.switchToLatest || (data.new_count || 0) > 0) {
+                    imitationSortBy.value = 'time';
+                  }
                   await fetchImitationTweets();
                   await fetchTargets();
+                  await fetchImitationTargets();
                   if (data.status === 'success') {
-                    alert(`🎉 ${data.message}`);
-                  } else if (data.status === 'empty' || data.status === 'error') {
-                    alert(`⚠️ ${data.message}`);
+                    const suffix = imitationSortBy.value === 'time' ? '（已按【⚡ 最新】置顶展示）' : '';
+                    scrapeResultBanner.value = { type: 'success', message: `${data.message}${suffix}` };
+                  } else if (data.status === 'empty') {
+                    scrapeResultBanner.value = { type: 'warning', message: data.message };
+                  } else if (data.status === 'error') {
+                    scrapeResultBanner.value = { type: 'error', message: data.message };
                   }
+                  return;
                 }
               }
             } catch (e) {
               console.error('轮询抓取状态异常:', e);
             }
-          }, 1500);
+            scrapePollTimer = setTimeout(stepPoll, 1500);
+          };
+          scrapePollTimer = setTimeout(stepPoll, 1200);
+        };
+
+        const syncScrapeStatusOnMount = async () => {
+          try {
+            const res = await fetch(`/api/imitation/tweets/scrape-status?_t=${Date.now()}`, { cache: 'no-store' });
+            if (res.ok) {
+              const data = await res.json();
+              if (data.is_scraping) {
+                scrapingStatus.value = data;
+                pollScrapeStatus({ switchToLatest: true });
+              }
+            }
+          } catch (e) {
+            console.error(e);
+          }
         };
 
         const fetchTargetTweets = async (username) => {
           if (!username) return;
+          scrapeResultBanner.value = null;
           try {
             const res = await fetch('/api/imitation/tweets/fetch', {
               method: 'POST',
@@ -2818,15 +2904,15 @@
               scrapingStatus.value = {
                 is_scraping: true,
                 status: 'scraping',
-                message: `正在从 Twitter 抓取 @${username} 最新推文素材与多媒体...`,
+                message: data.message || `正在从 Twitter 抓取 @${username} 最新推文素材与多媒体...`,
                 current_user: username
               };
-              pollScrapeStatus();
+              pollScrapeStatus({ switchToLatest: true });
             } else {
-              alert(data.detail || data.message || '启动抓取失败');
+              scrapeResultBanner.value = { type: 'error', message: data.detail || data.message || '启动抓取失败' };
             }
           } catch (e) {
-            alert('抓取请求异常: ' + e);
+            scrapeResultBanner.value = { type: 'error', message: '抓取请求异常: ' + e };
           }
         };
 
@@ -2852,15 +2938,16 @@
         const mediaFilter = ref('all');
 
         const fetchAllImitationTweets = async () => {
+          if (isFetchingAll.value || scrapingStatus.value.is_scraping) return;
           isFetchingAll.value = true;
+          scrapeResultBanner.value = null;
           try {
             const res = await fetch('/api/imitation/tweets/fetch-all', { method: 'POST' });
             let data = {};
             try {
               data = await res.json();
             } catch (_) {
-              const text = await res.text().catch(() => '');
-              data = { detail: text || `HTTP ${res.status}` };
+              data = { detail: `HTTP ${res.status}` };
             }
             if (res.ok) {
               scrapingStatus.value = {
@@ -2869,13 +2956,14 @@
                 message: data.message || '正在批量抓取全部博主最新推文素材...',
                 current_user: 'all'
               };
-              pollScrapeStatus();
+              pollScrapeStatus({ switchToLatest: true, resetFiltersOnComplete: true });
             } else {
-              alert(data.detail || data.message || '启动批量抓取失败');
+              const errMsg = data.detail || data.message || '启动批量抓取失败';
+              scrapeResultBanner.value = { type: 'error', message: errMsg };
               isFetchingAll.value = false;
             }
           } catch (e) {
-            alert('批量抓取异常: ' + e);
+            scrapeResultBanner.value = { type: 'error', message: '批量抓取异常: ' + e };
             isFetchingAll.value = false;
           }
         };
@@ -2887,7 +2975,8 @@
             list = list.filter(t => 
               (t.tweet_text || '').toLowerCase().includes(kw) || 
               (t.author || '').toLowerCase().includes(kw) || 
-              (t.author_name || '').toLowerCase().includes(kw)
+              (t.author_name || '').toLowerCase().includes(kw) ||
+              (t.target_username || '').toLowerCase().includes(kw)
             );
           }
           if (mediaFilter.value === 'image') {
@@ -2902,7 +2991,7 @@
           } else if (imitationSortBy.value === 'views') {
             copy.sort((a, b) => (b.views || 0) - (a.views || 0));
           } else if (imitationSortBy.value === 'time') {
-            copy.sort((a, b) => String(b.raw_time || b.saved_at || '').localeCompare(String(a.raw_time || a.saved_at || '')));
+            copy.sort((a, b) => parseTweetTimestamp(b) - parseTweetTimestamp(a));
           }
           return copy;
         });
@@ -3661,6 +3750,7 @@
           fetchTargets();
           fetchImitationTargets();
           fetchImitationTweets();
+          syncScrapeStatusOnMount();
           fetchHistory();
           fetchAnalytics();
           fetchSettings();
@@ -3791,6 +3881,9 @@
           getAuthorTweetCount,
           filteredImitationTweets,
           scrapingStatus,
+          scrapeResultBanner,
+          lastNewTweetIds,
+          formatTweetTime,
           isFetchingAll,
           mediaFilter,
           fetchAllImitationTweets,

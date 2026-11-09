@@ -1081,12 +1081,17 @@ def api_get_imitation_tweets(author: str = "", sort_by: str = "likes", keyword: 
 
 
 # 仿写推文后台抓取任务实时状态追踪
+_scrape_lock = threading.Lock()
 _scrape_tasks: Dict[str, Any] = {
     "is_scraping": False,
     "current_user": "",
     "status": "idle",
     "message": "",
     "count": 0,
+    "new_count": 0,
+    "updated_count": 0,
+    "new_ids": [],
+    "users_count": 0,
     "last_updated": 0
 }
 
@@ -1106,54 +1111,94 @@ def api_fetch_all_imitation_tweets():
                 targets = []
 
         imitate_users = []
+        seen_lower = set()
         for t in targets:
+            u = ""
             if isinstance(t, dict):
-                act = t.get("action_type") or "both"
-                u = t.get("username", "").strip().lstrip("@")
-                if act in ["imitate", "both"] and u:
-                    imitate_users.append(u)
+                act = (t.get("action_type") or "both").strip().lower()
+                if act in ["imitate", "both", ""]:
+                    u = (t.get("username") or "").strip().lstrip("@")
             elif isinstance(t, str):
                 u = t.strip().lstrip("@")
-                if u:
-                    imitate_users.append(u)
-        imitate_users = list(dict.fromkeys(filter(None, imitate_users)))
+            if u and u.lower() not in seen_lower:
+                seen_lower.add(u.lower())
+                imitate_users.append(u)
 
         if not imitate_users:
-            raise HTTPException(status_code=400, detail="当前暂无已添加的仿写目标博主，请先在【监控账号管理】中添加")
+            raise HTTPException(status_code=400, detail="当前暂无已添加的仿写目标博主，请先在【监控账号管理】中添加（用途需包含仿写）")
 
-        if _scrape_tasks.get("is_scraping"):
-            return {"status": "busy", "message": "推文抓取任务已在后台执行中，请稍候"}
+        with _scrape_lock:
+            now_ts = time.time()
+            # 超过 180 秒无进度更新视为遗留死锁状态，自动恢复放行
+            if _scrape_tasks.get("is_scraping") and (now_ts - float(_scrape_tasks.get("last_updated", 0) or 0) < 180):
+                return {"status": "busy", "message": _scrape_tasks.get("message") or "推文抓取任务已在后台执行中，请稍候"}
 
-        _scrape_tasks["is_scraping"] = True
-        _scrape_tasks["current_user"] = "all"
-        _scrape_tasks["status"] = "scraping"
-        _scrape_tasks["message"] = f"正在批量抓取全部 {len(imitate_users)} 位博主的最新推文素材..."
-        _scrape_tasks["last_updated"] = time.time()
+            _scrape_tasks["is_scraping"] = True
+            _scrape_tasks["current_user"] = "all"
+            _scrape_tasks["status"] = "scraping"
+            _scrape_tasks["count"] = 0
+            _scrape_tasks["new_count"] = 0
+            _scrape_tasks["updated_count"] = 0
+            _scrape_tasks["new_ids"] = []
+            _scrape_tasks["users_count"] = len(imitate_users)
+            _scrape_tasks["message"] = f"正在批量抓取全部 {len(imitate_users)} 位博主的最新推文素材..."
+            _scrape_tasks["last_updated"] = now_ts
 
         def _bg_fetch_all():
             total_fetched = 0
+            total_added = 0
+            total_updated = 0
+            all_new_ids = []
+            errors = []
             try:
                 bot_service.log(f"🎨 正在批量抓取全部 {len(imitate_users)} 位博主的最新推文素材...", "info")
-                for u in imitate_users:
-                    if bot_service.stop_requested:
-                        break
-                    _scrape_tasks["message"] = f"正在抓取 @{u} 最新推文素材..."
+                for idx, u in enumerate(imitate_users, 1):
+                    _scrape_tasks["message"] = f"正在抓取 ({idx}/{len(imitate_users)}) @{u} 最新推文素材..."
                     _scrape_tasks["current_user"] = u
+                    _scrape_tasks["last_updated"] = time.time()
                     try:
-                        cnt = bot_service.fetch_imitation_tweets_from_user(u, max_count=5)
-                        total_fetched += cnt
-                        time.sleep(2)
+                        res = bot_service.fetch_imitation_tweets_from_user_detailed(u, max_count=8)
+                        total_fetched += res.get("scraped_count", 0)
+                        total_added += res.get("added_count", 0)
+                        total_updated += res.get("updated_count", 0)
+                        all_new_ids.extend(res.get("added_ids", []))
+                        if res.get("scraped_count", 0) == 0 and res.get("error"):
+                            errors.append(f"@{u}: {res['error']}")
+                        if idx < len(imitate_users):
+                            time.sleep(1.5)
                     except Exception as e:
+                        errors.append(f"@{u}: {e}")
                         bot_service.log(f"抓取 @{u} 异常: {e}", "warning")
+
                 _scrape_tasks["is_scraping"] = False
+                _scrape_tasks["current_user"] = ""
                 _scrape_tasks["count"] = total_fetched
-                _scrape_tasks["status"] = "success" if total_fetched > 0 else "empty"
-                _scrape_tasks["message"] = f"全部博主抓取完毕，共录入 {total_fetched} 篇推文素材！" if total_fetched > 0 else "抓取完成，但未能提取到新推文"
-                bot_service.log(f"🎉 全部仿写博主推文抓取完毕，共录入更新 {total_fetched} 篇推文！", "success")
+                _scrape_tasks["new_count"] = total_added
+                _scrape_tasks["updated_count"] = total_updated
+                _scrape_tasks["new_ids"] = all_new_ids[:50]
+
+                if total_fetched > 0:
+                    _scrape_tasks["status"] = "success"
+                    if total_added > 0:
+                        _scrape_tasks["message"] = (
+                            f"全部 {len(imitate_users)} 位博主抓取完毕：扫描 {total_fetched} 篇，新增 {total_added} 篇最新推文"
+                            + (f"（同步刷新 {total_updated} 篇互动数据）" if total_updated else "")
+                            + "！"
+                        )
+                    else:
+                        _scrape_tasks["message"] = f"全部 {len(imitate_users)} 位博主共扫描 {total_fetched} 篇最新推文，暂无更多未收录新帖（已刷新 {total_updated} 篇互动数据）。"
+                    bot_service.log(f"🎉 {_scrape_tasks['message']}", "success")
+                else:
+                    _scrape_tasks["status"] = "error" if errors else "empty"
+                    err_hint = f"（{errors[0]}）" if errors else ""
+                    _scrape_tasks["message"] = f"未能从 {len(imitate_users)} 位博主提取到推文，请检查 Twitter 登录状态或网络{err_hint}"
+                    bot_service.log(f"⚠️ {_scrape_tasks['message']}", "warning")
             except Exception as err:
                 _scrape_tasks["is_scraping"] = False
+                _scrape_tasks["current_user"] = ""
                 _scrape_tasks["status"] = "error"
                 _scrape_tasks["message"] = f"批量抓取异常: {err}"
+                bot_service.log(f"批量抓取异常: {err}", "error")
             finally:
                 _scrape_tasks["last_updated"] = time.time()
 
@@ -1172,21 +1217,43 @@ def api_fetch_imitation_tweets(req: FetchTargetTweetsRequest):
     if not username:
         raise HTTPException(status_code=400, detail="用户名不能为空")
 
-    _scrape_tasks["is_scraping"] = True
-    _scrape_tasks["current_user"] = username
-    _scrape_tasks["status"] = "scraping"
-    _scrape_tasks["message"] = f"正在从 Twitter 抓取 @{username} 最新推文与多媒体素材..."
-    _scrape_tasks["last_updated"] = time.time()
+    with _scrape_lock:
+        now_ts = time.time()
+        if _scrape_tasks.get("is_scraping") and (now_ts - float(_scrape_tasks.get("last_updated", 0) or 0) < 180):
+            return {"status": "busy", "message": _scrape_tasks.get("message") or "推文抓取任务已在后台执行中，请稍候"}
+
+        _scrape_tasks["is_scraping"] = True
+        _scrape_tasks["current_user"] = username
+        _scrape_tasks["status"] = "scraping"
+        _scrape_tasks["count"] = 0
+        _scrape_tasks["new_count"] = 0
+        _scrape_tasks["updated_count"] = 0
+        _scrape_tasks["new_ids"] = []
+        _scrape_tasks["users_count"] = 1
+        _scrape_tasks["message"] = f"正在从 Twitter 抓取 @{username} 最新推文与多媒体素材..."
+        _scrape_tasks["last_updated"] = now_ts
 
     def _bg_fetch():
         try:
-            cnt = bot_service.fetch_imitation_tweets_from_user(username, max_count=req.max_count or 8)
+            res = bot_service.fetch_imitation_tweets_from_user_detailed(username, max_count=req.max_count or 8)
+            cnt = res.get("scraped_count", 0)
+            added = res.get("added_count", 0)
+            updated = res.get("updated_count", 0)
             _scrape_tasks["is_scraping"] = False
+            _scrape_tasks["current_user"] = ""
             _scrape_tasks["count"] = cnt
-            _scrape_tasks["status"] = "success" if cnt > 0 else "empty"
-            _scrape_tasks["message"] = f"成功抓取 @{username} 的 {cnt} 篇推文！" if cnt > 0 else f"未能提取到 @{username} 的推文，可能页面被限制或账号无公开推文"
+            _scrape_tasks["new_count"] = added
+            _scrape_tasks["updated_count"] = updated
+            _scrape_tasks["new_ids"] = res.get("added_ids", [])[:50]
+            if cnt > 0:
+                _scrape_tasks["status"] = "success"
+                _scrape_tasks["message"] = f"成功抓取 @{username} 的 {cnt} 篇推文（新增 {added} 篇，更新 {updated} 篇）！"
+            else:
+                _scrape_tasks["status"] = "error" if res.get("error") else "empty"
+                _scrape_tasks["message"] = f"未能提取到 @{username} 的推文：{res.get('error') or '可能页面被限制或账号无公开推文'}"
         except Exception as e:
             _scrape_tasks["is_scraping"] = False
+            _scrape_tasks["current_user"] = ""
             _scrape_tasks["status"] = "error"
             _scrape_tasks["message"] = f"抓取异常: {e}"
         finally:
