@@ -37,6 +37,8 @@ def build():
         "--collect-all=webview",
         "--collect-all=pystray",
         "--collect-all=PIL",
+        "--collect-all=bs4",
+        "--hidden-import=bs4",
         "--hidden-import=uvicorn.protocols.http.auto",
         "--hidden-import=uvicorn.protocols.http.h11_impl",
         "--hidden-import=uvicorn.protocols.http.httptools_impl",
