@@ -1393,17 +1393,10 @@
                 <button @click="openRewriteComposer(rewriteFinalText)"
                         :disabled="!rewriteFinalText.trim() || isOpeningRewriteComposer"
                         class="py-2 px-5 text-xs rounded-xl font-bold bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 disabled:opacity-50 text-white shadow transition flex items-center gap-1.5"
-                        title="使用本地 Chrome 打开 X 发推框并自动填入文案（支持会员万字长推，免手动粘贴）">
+                        title="在 X 中打开发推编辑框并自动填入文案（支持会员万字长推，免手动粘贴）">
                   <span v-if="isOpeningRewriteComposer" class="animate-spin">⏳</span>
-                  <span v-else>🚀</span>
-                  <span>{{ isOpeningRewriteComposer ? '正在打开 X 并自动填入...' : '自动填入 X 发推框 ➜' }}</span>
-                </button>
-                <button @click="openTwitterIntent(rewriteFinalText)"
-                        :disabled="!rewriteFinalText.trim()"
-                        class="py-2 px-3.5 text-xs rounded-xl font-medium bg-[#182030] hover:bg-[#202b40] text-sky-300 border border-[#2a3752] transition flex items-center gap-1"
-                        title="在当前浏览器新标签页中打开 X 发推（已自动静默复制全文到剪贴板，无弹窗打扰）">
-                  <span>🌐</span>
-                  <span>网页跳转</span>
+                  <span v-else>🐦</span>
+                  <span>{{ isOpeningRewriteComposer ? '正在打开 X 并自动填入...' : '一键前往 Twitter 发推 ➜' }}</span>
                 </button>
               </div>
             </div>

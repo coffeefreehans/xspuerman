@@ -264,19 +264,21 @@ def check_for_updates() -> dict:
 
 
 def cleanup_old_update_artifacts():
-    """在应用启动时清理上次在线升级残留的 .bak 与临时解包目录"""
+    """在应用启动时清理上次在线升级残留的 .bak / .old_* 与临时解包目录"""
     try:
         base_dir = getattr(config, "BASE_DIR", os.path.dirname(os.path.abspath(__file__)))
         staging_dir = os.path.join(base_dir, "_update_staging")
         if os.path.exists(staging_dir):
             shutil.rmtree(staging_dir, ignore_errors=True)
         if getattr(sys, "frozen", False):
-            bak_path = os.path.abspath(sys.executable) + ".bak"
-            if os.path.exists(bak_path):
-                try:
-                    os.remove(bak_path)
-                except Exception:
-                    pass
+            exe_dir = os.path.dirname(os.path.abspath(sys.executable))
+            exe_base = os.path.basename(sys.executable)
+            for fname in os.listdir(exe_dir):
+                if fname.startswith(exe_base) and (fname.endswith(".bak") or ".old_" in fname):
+                    try:
+                        os.remove(os.path.join(exe_dir, fname))
+                    except Exception:
+                        pass
     except Exception:
         pass
 
@@ -545,39 +547,59 @@ def start_upgrade() -> dict:
             bak_exe = cur_exe + ".bak"
             pid = os.getpid()
             bat_path = os.path.join(staging_dir, "apply_update.bat")
+            log_path = os.path.join(staging_dir, "apply_update.log")
 
             bat_content = (
                 "@echo off\r\n"
                 "chcp 65001 >nul\r\n"
+                "setlocal enabledelayedexpansion\r\n"
                 "set \"_MEIPASS=\"\r\n"
                 "set \"_MEIPASS2=\"\r\n"
                 "set \"_PYI_ARCHIVE_FILE=\"\r\n"
                 "set \"_PYI_SPLASH_IPC=\"\r\n"
+                f'set "LOG_FILE={log_path}"\r\n'
+                'echo [%date% %time%] 开始执行版本热更新替换... > "%LOG_FILE%"\r\n'
                 "set /a tries=0\r\n"
                 ":wait_exit\r\n"
                 f'tasklist /FI "PID eq {pid}" 2>nul | find "{pid}" >nul\r\n'
                 "if not errorlevel 1 (\r\n"
                 "    set /a tries+=1\r\n"
-                "    if %tries% GEQ 25 goto do_replace\r\n"
+                "    if !tries! GEQ 15 goto force_kill\r\n"
                 "    timeout /t 1 /nobreak >nul\r\n"
                 "    goto wait_exit\r\n"
                 ")\r\n"
+                ":force_kill\r\n"
+                'echo [%date% %time%] 正在终止旧版本残留进程... >> "%LOG_FILE%"\r\n'
+                'taskkill /F /IM TwitterAutoBot.exe >> "%LOG_FILE%" 2>&1\r\n'
+                "timeout /t 1 /nobreak >nul\r\n"
                 ":do_replace\r\n"
                 "set /a mv_tries=0\r\n"
                 ":retry_move\r\n"
-                f'if exist "{bak_exe}" del /F /Q "{bak_exe}" >nul 2>&1\r\n'
-                f'move /Y "{cur_exe}" "{bak_exe}" >nul 2>&1\r\n'
+                f'if exist "{bak_exe}" del /F /Q "{bak_exe}" >> "%LOG_FILE%" 2>&1\r\n'
+                f'set "TARGET_BAK={bak_exe}"\r\n'
+                f'if exist "{bak_exe}" (\r\n'
+                f'    set "TARGET_BAK={cur_exe}.old_!random!"\r\n'
+                ")\r\n"
+                'echo [%date% %time%] 备份当前可执行文件至 !TARGET_BAK!... >> "%LOG_FILE%"\r\n'
+                f'move /Y "{cur_exe}" "!TARGET_BAK!" >> "%LOG_FILE%" 2>&1\r\n'
                 "if errorlevel 1 (\r\n"
                 "    set /a mv_tries+=1\r\n"
-                "    if %mv_tries% GEQ 15 exit /b 1\r\n"
+                "    if !mv_tries! GEQ 10 (\r\n"
+                '        echo [%date% %time%] 无法移动原 EXE 文件，更新失败。 >> "%LOG_FILE%"\r\n'
+                "        exit /b 1\r\n"
+                "    )\r\n"
+                '    taskkill /F /IM TwitterAutoBot.exe >nul 2>&1\r\n'
                 "    timeout /t 1 /nobreak >nul\r\n"
                 "    goto retry_move\r\n"
                 ")\r\n"
-                f'move /Y "{new_exe_path}" "{cur_exe}" >nul 2>&1\r\n'
+                'echo [%date% %time%] 正在将新版本 EXE 写入目标路径... >> "%LOG_FILE%"\r\n'
+                f'move /Y "{new_exe_path}" "{cur_exe}" >> "%LOG_FILE%" 2>&1\r\n'
                 "if errorlevel 1 (\r\n"
-                f'    if exist "{bak_exe}" if not exist "{cur_exe}" move /Y "{bak_exe}" "{cur_exe}" >nul 2>&1\r\n'
+                '    echo [%date% %time%] 写入新版本失败，正在回滚... >> "%LOG_FILE%"\r\n'
+                f'    if exist "!TARGET_BAK!" if not exist "{cur_exe}" move /Y "!TARGET_BAK!" "{cur_exe}" >> "%LOG_FILE%" 2>&1\r\n'
                 "    exit /b 1\r\n"
                 ")\r\n"
+                'echo [%date% %time%] 更新成功完成，正在启动新版本... >> "%LOG_FILE%"\r\n'
                 f'start "" "{cur_exe}"\r\n'
             )
             with open(bat_path, "w", encoding="utf-8") as bf:
