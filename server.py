@@ -12,18 +12,23 @@ import re
 import queue
 import asyncio
 import threading
+import socket
 import subprocess
+import urllib.parse
+import requests
 from datetime import datetime
 from typing import Dict, Any, Optional, Union, List
 
 from fastapi import FastAPI, HTTPException, Request, Body
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, StreamingResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import config
 import llm_client
 import article_extractor
+import corpus_sources
+import updater
 from bot_service import bot_service
 
 app = FastAPI(title="Twitter AI Operator Dashboard")
@@ -33,6 +38,7 @@ STATIC_DIR = os.path.join(getattr(config, "RESOURCE_DIR", config.BASE_DIR), "sta
 if not os.path.exists(STATIC_DIR):
     STATIC_DIR = os.path.join(config.BASE_DIR, "static")
 os.makedirs(STATIC_DIR, exist_ok=True)
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 # 数据模型定义
 class TargetModel(BaseModel):
@@ -79,6 +85,8 @@ class ConfigUpdateRequest(BaseModel):
     comment_mode: str = "mixed"
     use_cdp: bool = False
     cdp_url: str = "http://127.0.0.1:9222"
+    browser_channel: str = "chrome"
+    local_proxy_port: str = ""
     headless: bool = False
     close_to_tray: bool = True
     max_comment_length: int = 25
@@ -120,24 +128,7 @@ def parse_twitter_cookies(text: str) -> dict:
     return res
 
 def update_env_variable(key: str, value: str):
-    env_path = os.path.join(config.BASE_DIR, ".env")
-    lines = []
-    if os.path.exists(env_path):
-        with open(env_path, "r", encoding="utf-8") as f:
-            lines = f.readlines()
-    
-    found = False
-    new_lines = []
-    for line in lines:
-        if line.strip().startswith(f"{key}="):
-            new_lines.append(f"{key}={value}\n")
-            found = True
-        else:
-            new_lines.append(line)
-    if not found:
-        new_lines.append(f"{key}={value}\n")
-    with open(env_path, "w", encoding="utf-8") as f:
-        f.writelines(new_lines)
+    config.persist_env_vars({key: value})
 
 
 @app.get("/api/status")
@@ -169,7 +160,11 @@ def get_status():
         "token_preview": token_preview,
         "use_cdp": getattr(config, "USE_CDP", False),
         "active_rest_period": bot_service.get_active_rest_period(),
-        "is_resting": bool(bot_service.get_active_rest_period())
+        "is_resting": bool(bot_service.get_active_rest_period()),
+        "app_version": getattr(config, "APP_VERSION", "1.7.13"),
+        "local_proxy_port": getattr(config, "LOCAL_PROXY_PORT", ""),
+        "is_premium": bool(getattr(config, "TWITTER_IS_PREMIUM", False)),
+        "account_handle": getattr(config, "TWITTER_ACCOUNT_HANDLE", ""),
     }
 
 @app.post("/api/twitter/cookie")
@@ -179,18 +174,40 @@ def save_twitter_cookie(req: CookieLoginRequest):
         raise HTTPException(status_code=400, detail="未解析到有效 auth_token！请直接粘贴 auth_token 字符串或包含 auth_token 的整串 Cookie")
     
     config.TWITTER_AUTH_TOKEN = cookies["auth_token"]
-    update_env_variable("TWITTER_AUTH_TOKEN", config.TWITTER_AUTH_TOKEN)
+    env_updates = {"TWITTER_AUTH_TOKEN": config.TWITTER_AUTH_TOKEN}
     
     if "ct0" in cookies:
         config.TWITTER_CT0 = cookies["ct0"]
-        update_env_variable("TWITTER_CT0", config.TWITTER_CT0)
+        env_updates["TWITTER_CT0"] = config.TWITTER_CT0
+    config.persist_env_vars(env_updates)
+
+    # 切换或更新凭证后，重置旧缓存并自动检测是否为 X Premium 会员
+    bot_service._my_handle_cache = ""
+    bot_service._membership_checked_at = 0.0
+    config.TWITTER_IS_PREMIUM = False
+    config.TWITTER_ACCOUNT_HANDLE = ""
+
+    mem_res = bot_service.detect_account_membership(use_browser_fallback=False, force=True)
+    if not mem_res.get("success"):
+        import threading
+        threading.Thread(
+            target=lambda: bot_service.detect_account_membership(use_browser_fallback=True, force=True),
+            daemon=True,
+        ).start()
 
     bot_service.log("Twitter auth_token 凭证已成功保存生效！无需新建或弹窗任何浏览器。", "success")
     return {
         "status": "success",
         "preview": config.TWITTER_AUTH_TOKEN[:6] + "..." + config.TWITTER_AUTH_TOKEN[-4:],
-        "has_ct0": "ct0" in cookies
+        "has_ct0": "ct0" in cookies,
+        "is_premium": bool(getattr(config, "TWITTER_IS_PREMIUM", False)),
+        "account_handle": getattr(config, "TWITTER_ACCOUNT_HANDLE", ""),
     }
+
+@app.post("/api/twitter/check-membership")
+def check_twitter_membership():
+    """手动/自动触发检测当前绑定 Twitter(X) 账号是否为 X Premium 会员（决定是否受 280 字符限制）"""
+    return bot_service.detect_account_membership(use_browser_fallback=True, force=True)
 
 @app.post("/api/bot/start")
 def start_bot():
@@ -599,10 +616,12 @@ def get_history():
             "tweet_text": data.get("tweet_text", ""),
             "reply_text": data.get("reply_text", ""),
             "tweet_url": data.get("tweet_url", ""),
-            "likes": data.get("likes", 0),
-            "replies_count": data.get("replies_count", 0),
-            "views": data.get("views", 0),
-            "visibility": data.get("visibility", "normal"),
+            "reply_url": data.get("reply_url", ""),
+            "likes": int(data.get("likes") or 0),
+            "replies_count": int(data.get("replies_count") or 0),
+            "views": int(data.get("views") or 0),
+            "visibility": bot_service._get_effective_visibility(data),
+            "metrics_updated_at": data.get("metrics_updated_at", ""),
             "timestamp": data.get("timestamp", "")
         })
     items.sort(key=lambda x: x["timestamp"], reverse=True)
@@ -632,13 +651,27 @@ def clear_history():
 def get_analytics_overview():
     return bot_service.get_analytics_overview()
 
+@app.get("/api/analytics/status")
+def get_analytics_status():
+    return {
+        "is_refreshing": bot_service.is_refreshing_analytics,
+        "is_checking_health": bot_service.is_checking_health,
+        "last_synced_at": getattr(bot_service, "_last_analytics_sync_at", ""),
+        "last_sync_message": getattr(bot_service, "_last_analytics_message", ""),
+        "last_sync_error": getattr(bot_service, "_last_analytics_error", ""),
+    }
+
 @app.post("/api/analytics/refresh")
 def refresh_analytics():
+    if bot_service.is_refreshing_analytics:
+        return {"status": "busy"}
     success = bot_service.trigger_refresh_analytics()
     return {"status": "started" if success else "failed"}
 
 @app.post("/api/health/check")
 def trigger_health_check():
+    if bot_service.is_checking_health:
+        return {"status": "busy"}
     success = bot_service.trigger_health_check()
     return {"status": "started" if success else "failed"}
 
@@ -682,6 +715,7 @@ class TweetRewriteRequest(BaseModel):
     include_cta: bool = True
     custom_instruction: str = ""
     language: str = "zh"
+    is_premium: Optional[bool] = None
 
 @app.post("/api/ai/rewrite")
 def api_rewrite_tweet(req: TweetRewriteRequest):
@@ -718,6 +752,8 @@ def api_rewrite_tweet(req: TweetRewriteRequest):
                     detail=f"链接正文解析失败：{err_msg}。请直接将文章正文复制粘贴到输入框中进行改写。"
                 )
 
+    resolved_is_premium = req.is_premium if req.is_premium is not None else bool(getattr(config, "TWITTER_IS_PREMIUM", False))
+
     result = llm_client.rewrite_tweet(
         original_text=raw,
         style=req.style,
@@ -725,7 +761,8 @@ def api_rewrite_tweet(req: TweetRewriteRequest):
         include_emojis=req.include_emojis,
         include_cta=req.include_cta,
         custom_instruction=req.custom_instruction,
-        language=req.language
+        language=req.language,
+        is_premium=resolved_is_premium,
     )
     if not result.get("success"):
         raise HTTPException(status_code=500, detail=result.get("error", "AI改写失败，请检查模型配置"))
@@ -759,6 +796,11 @@ def get_config():
         "cdp_url": getattr(config, "CDP_URL", "http://127.0.0.1:9222"),
         "has_auth_token": bool(getattr(config, "TWITTER_AUTH_TOKEN", "")),
         "auth_token_preview": (config.TWITTER_AUTH_TOKEN[:6] + "..." + config.TWITTER_AUTH_TOKEN[-4:]) if getattr(config, "TWITTER_AUTH_TOKEN", "") else "",
+        "is_premium": bool(getattr(config, "TWITTER_IS_PREMIUM", False)),
+        "account_handle": getattr(config, "TWITTER_ACCOUNT_HANDLE", ""),
+        "browser_channel": getattr(config, "BROWSER_CHANNEL", "chrome"),
+        "local_proxy_port": getattr(config, "LOCAL_PROXY_PORT", ""),
+        "app_version": getattr(config, "APP_VERSION", "1.7.13"),
         "headless": config.HEADLESS,
         "close_to_tray": getattr(config, "CLOSE_TO_TRAY", True),
         "max_comment_length": getattr(config, "MAX_COMMENT_LENGTH", 25),
@@ -842,7 +884,10 @@ USE_CDP={str(req.use_cdp).lower()}
 CDP_URL={req.cdp_url}
 TWITTER_AUTH_TOKEN={getattr(config, "TWITTER_AUTH_TOKEN", "")}
 TWITTER_CT0={getattr(config, "TWITTER_CT0", "")}
-BROWSER_CHANNEL={config.BROWSER_CHANNEL}
+TWITTER_IS_PREMIUM={str(bool(getattr(config, "TWITTER_IS_PREMIUM", False))).lower()}
+TWITTER_ACCOUNT_HANDLE={getattr(config, "TWITTER_ACCOUNT_HANDLE", "")}
+BROWSER_CHANNEL={(req.browser_channel or 'chrome').strip()}
+LOCAL_PROXY_PORT={req.local_proxy_port.strip()}
 HEADLESS={str(req.headless).lower()}
 CLOSE_TO_TRAY={str(req.close_to_tray).lower()}
 """
@@ -882,6 +927,8 @@ CLOSE_TO_TRAY={str(req.close_to_tray).lower()}
     config.ACCOUNT_PERSONA = req.account_persona
     config.USE_CDP = req.use_cdp
     config.CDP_URL = req.cdp_url
+    config.BROWSER_CHANNEL = (req.browser_channel or "chrome").strip()
+    config.LOCAL_PROXY_PORT = req.local_proxy_port.strip()
     config.HEADLESS = req.headless
     config.CLOSE_TO_TRAY = req.close_to_tray
 
@@ -935,8 +982,254 @@ def index():
     html_file = os.path.join(STATIC_DIR, "index.html")
     if os.path.exists(html_file):
         with open(html_file, "r", encoding="utf-8") as f:
-            return f.read()
-    return "<h1>可视化前端 index.html 正在生成...</h1>"
+            return HTMLResponse(
+                content=f.read(),
+                headers={
+                    "Referrer-Policy": "no-referrer",
+                    "Cache-Control": "no-store",
+                },
+            )
+    return HTMLResponse("<h1>可视化前端 index.html 正在生成...</h1>")
+
+
+@app.api_route("/api/media/video-proxy", methods=["GET", "HEAD"])
+def proxy_twitter_video(url: str, request: Request):
+    """本地流式代理 Twitter 视频，规避 CDN Referer 403 并完整支持 Range 分片拖拽播放"""
+    target = (url or "").strip()
+    parsed = urllib.parse.urlparse(target)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme not in ("http", "https") or not (host == "twimg.com" or host.endswith(".twimg.com")):
+        raise HTTPException(status_code=400, detail="仅支持代理 twimg.com 媒体资源")
+
+    upstream_headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+        "Referer": "https://x.com/",
+        "Origin": "https://x.com",
+        "Accept": "*/*",
+    }
+    range_hdr = request.headers.get("range")
+    if range_hdr:
+        upstream_headers["Range"] = range_hdr
+
+    try:
+        upstream = requests.request(
+            method=request.method,
+            url=target,
+            headers=upstream_headers,
+            proxies=config.get_requests_proxies(target),
+            stream=(request.method == "GET"),
+            timeout=(10, 30),
+        )
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"视频代理请求失败: {e}")
+
+    if upstream.status_code >= 400:
+        upstream.close()
+        raise HTTPException(status_code=upstream.status_code, detail=f"上游视频返回 {upstream.status_code}")
+
+    resp_headers = {
+        "Content-Type": upstream.headers.get("Content-Type") or "video/mp4",
+        "Accept-Ranges": upstream.headers.get("Accept-Ranges") or "bytes",
+        "Cache-Control": "public, max-age=3600",
+    }
+    for hdr_name in ("Content-Length", "Content-Range"):
+        hdr_val = upstream.headers.get(hdr_name)
+        if hdr_val:
+            resp_headers[hdr_name] = hdr_val
+
+    if request.method == "HEAD":
+        upstream.close()
+        return Response(status_code=upstream.status_code, headers=resp_headers)
+
+    def _stream_chunks():
+        try:
+            for chunk in upstream.iter_content(chunk_size=65536):
+                if chunk:
+                    yield chunk
+        finally:
+            upstream.close()
+
+    return StreamingResponse(
+        _stream_chunks(),
+        status_code=upstream.status_code,
+        headers=resp_headers,
+        media_type=resp_headers["Content-Type"],
+    )
+
+
+def _fetch_rgb_image(url: str):
+    """下载远程或 DataURL 图片并转为干净的 RGB PIL.Image 对象"""
+    import base64
+    import io
+    from PIL import Image
+
+    target = (url or "").strip()
+    if not target:
+        raise HTTPException(status_code=400, detail="图片地址不能为空")
+
+    if target.startswith("data:image/"):
+        try:
+            _, b64_part = target.split(",", 1)
+            raw_bytes = base64.b64decode(b64_part)
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"无效的 Base64 图片数据: {e}")
+    elif target.startswith("/api/media/local/images/"):
+        raw_name = urllib.parse.unquote(target.split("/api/media/local/images/", 1)[1].split("?", 1)[0])
+        safe_name = os.path.basename(raw_name)
+        if not safe_name or safe_name in (".", ".."):
+            raise HTTPException(status_code=400, detail="无效的本地图片文件名")
+        file_path = os.path.join(config.MEDIA_CACHE_IMAGES_DIR, safe_name)
+        if not os.path.exists(file_path):
+            raise HTTPException(status_code=404, detail="本地缓存图片不存在")
+        with open(file_path, "rb") as f:
+            raw_bytes = f.read()
+    else:
+        parsed = urllib.parse.urlparse(target)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme not in ("http", "https") or not host:
+            raise HTTPException(status_code=400, detail="仅支持 http/https 图片地址")
+        referer = "https://x.com/" if (host == "twimg.com" or host.endswith(".twimg.com")) else f"{parsed.scheme}://{parsed.netloc}/"
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+            "Referer": referer,
+            "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+        }
+        try:
+            resp = requests.get(target, headers=headers, proxies=config.get_requests_proxies(target), timeout=(8, 15))
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"下载图片失败: {e}")
+        if resp.status_code >= 400:
+            raise HTTPException(status_code=resp.status_code, detail=f"图片服务器返回 {resp.status_code}")
+        raw_bytes = resp.content
+
+    try:
+        img = Image.open(io.BytesIO(raw_bytes))
+        if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+            rgba = img.convert("RGBA")
+            bg = Image.new("RGB", rgba.size, (255, 255, 255))
+            bg.paste(rgba, mask=rgba.split()[3])
+            return bg
+        return img.convert("RGB")
+    except Exception as e:
+        raise HTTPException(status_code=422, detail=f"解析图片格式失败: {e}")
+
+
+class CopyImageRequest(BaseModel):
+    url: str
+
+
+@app.post("/api/media/copy-image")
+def copy_image_to_clipboard(req: CopyImageRequest):
+    """下载远程图片并直接写入 Windows 系统剪贴板 (CF_DIB)，支持直接 Ctrl+V 粘贴到 X 发推框"""
+    import io
+    try:
+        import win32clipboard
+    except ImportError as e:
+        raise HTTPException(status_code=501, detail=f"当前环境未启用 win32clipboard: {e}")
+
+    rgb_img = _fetch_rgb_image(req.url)
+    output = io.BytesIO()
+    rgb_img.save(output, "BMP")
+    dib_data = output.getvalue()[14:]
+
+    last_err = None
+    for _ in range(4):
+        try:
+            win32clipboard.OpenClipboard()
+            try:
+                win32clipboard.EmptyClipboard()
+                win32clipboard.SetClipboardData(win32clipboard.CF_DIB, dib_data)
+                return {"success": True, "width": rgb_img.width, "height": rgb_img.height}
+            finally:
+                win32clipboard.CloseClipboard()
+        except Exception as e:
+            last_err = e
+            time.sleep(0.05)
+
+    raise HTTPException(status_code=500, detail=f"写入系统剪贴板失败: {last_err}")
+
+
+@app.get("/api/media/image-proxy")
+def proxy_image_png(url: str):
+    """代理远程图片并统一转为 PNG，供前端剪贴板降级方案使用"""
+    import io
+    rgb_img = _fetch_rgb_image(url)
+    buf = io.BytesIO()
+    rgb_img.save(buf, "PNG")
+    return Response(
+        content=buf.getvalue(),
+        media_type="image/png",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
+
+
+@app.api_route("/api/media/local/{media_kind}/{filename}", methods=["GET", "HEAD"])
+def serve_local_cached_media(media_kind: str, filename: str, request: Request, download: int = 0):
+    """提供本地缓存的视频(支持 Range 拖拽播放)与图片访问"""
+    kind = (media_kind or "").strip().lower()
+    if kind not in ("videos", "images"):
+        raise HTTPException(status_code=400, detail="不支持的媒体类型")
+    safe_name = os.path.basename(filename or "")
+    if not safe_name or safe_name in (".", ".."):
+        raise HTTPException(status_code=400, detail="无效文件名")
+    base_dir = config.MEDIA_CACHE_VIDEOS_DIR if kind == "videos" else config.MEDIA_CACHE_IMAGES_DIR
+    file_path = os.path.join(base_dir, safe_name)
+    if not os.path.exists(file_path):
+        raise HTTPException(status_code=404, detail="本地缓存媒体不存在")
+
+    file_size = os.path.getsize(file_path)
+    media_type = "video/mp4" if safe_name.lower().endswith(".mp4") else "image/jpeg"
+    if safe_name.lower().endswith(".png"):
+        media_type = "image/png"
+
+    headers = {
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "public, max-age=3600",
+    }
+    if download:
+        headers["Content-Disposition"] = f'attachment; filename="{safe_name}"'
+
+    range_hdr = request.headers.get("range")
+    if range_hdr and kind == "videos":
+        m = re.match(r"bytes=(\d+)-(\d*)", range_hdr.strip())
+        if m:
+            start = int(m.group(1))
+            end = int(m.group(2)) if m.group(2) else (file_size - 1)
+            end = min(end, file_size - 1)
+            if start >= file_size:
+                raise HTTPException(status_code=416, detail="Range Not Satisfiable")
+            length = end - start + 1
+            headers["Content-Range"] = f"bytes {start}-{end}/{file_size}"
+            headers["Content-Length"] = str(length)
+            if request.method == "HEAD":
+                return Response(status_code=206, headers=headers, media_type=media_type)
+
+            def _iter_range():
+                with open(file_path, "rb") as f:
+                    f.seek(start)
+                    rem = length
+                    while rem > 0:
+                        chunk = f.read(min(65536, rem))
+                        if not chunk:
+                            break
+                        rem -= len(chunk)
+                        yield chunk
+
+            return StreamingResponse(_iter_range(), status_code=206, headers=headers, media_type=media_type)
+
+    headers["Content-Length"] = str(file_size)
+    if request.method == "HEAD":
+        return Response(status_code=200, headers=headers, media_type=media_type)
+
+    def _iter_full():
+        with open(file_path, "rb") as f:
+            while True:
+                chunk = f.read(65536)
+                if not chunk:
+                    break
+                yield chunk
+
+    return StreamingResponse(_iter_full(), status_code=200, headers=headers, media_type=media_type)
 
 
 
@@ -975,9 +1268,32 @@ class FetchTargetTweetsRequest(BaseModel):
 class FetchAllTweetsRequest(BaseModel):
     time_range: Optional[str] = "all"
     source: Optional[str] = "all"
+    source_id: Optional[str] = ""
+    channel: Optional[str] = ""
     sort_by: Optional[str] = "likes"
     keyword: Optional[str] = ""
     max_count: Optional[int] = 10
+
+class ExternalSourceRequest(BaseModel):
+    platform: str
+    value: str
+    source_type: Optional[str] = ""
+    name: Optional[str] = ""
+    category: Optional[str] = ""
+    min_score: Optional[int] = 0
+
+class CacheMediaRequest(BaseModel):
+    tweet_id: str
+    clean_fingerprint: bool = True
+    force: bool = False
+
+class OpenComposerMediaRequest(BaseModel):
+    tweet_id: Optional[str] = ""
+    text: str
+    attach_media: bool = True
+    media_mode: Optional[str] = "auto"  # auto | video | images | none
+    selected_image_indices: Optional[List[int]] = None
+    clean_fingerprint: bool = True
 
 class SaveDraftRequest(BaseModel):
     id: Optional[str] = ""
@@ -1096,6 +1412,7 @@ def api_get_imitation_tweets(
     keyword: str = "",
     time_range: str = "all",
     source: str = "all",
+    channel: str = "",
 ):
     return bot_service.get_imitation_tweets(
         author=author,
@@ -1103,7 +1420,40 @@ def api_get_imitation_tweets(
         keyword=keyword,
         time_range=time_range,
         source=source,
+        channel=channel,
     )
+
+
+@app.get("/api/external-sources")
+def api_get_external_sources(platform: str = ""):
+    return corpus_sources.get_external_sources(platform=platform)
+
+
+@app.post("/api/external-sources")
+def api_add_external_source(req: ExternalSourceRequest):
+    try:
+        item = corpus_sources.add_external_source(
+            platform=req.platform,
+            value=req.value,
+            source_type=req.source_type or "",
+            name=req.name or "",
+            category=req.category or "",
+            min_score=req.min_score or 0,
+        )
+        bot_service.log(f"已添加 [{item['platform'].upper()}] 采集源: {item['name']}", "success")
+        return {"status": "success", "source": item, "sources": corpus_sources.get_external_sources()}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"添加外部采集源失败: {e}")
+
+
+@app.delete("/api/external-sources/{source_id:path}")
+def api_delete_external_source(source_id: str):
+    ok = corpus_sources.delete_external_source(source_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="未找到要删除的外部采集源")
+    return {"status": "success", "sources": corpus_sources.get_external_sources()}
 
 
 # 仿写推文后台抓取任务实时状态追踪
@@ -1198,10 +1548,14 @@ def api_fetch_all_imitation_tweets(req: Optional[FetchAllTweetsRequest] = Body(d
     try:
         req = req or FetchAllTweetsRequest()
         time_range = (req.time_range or "all").strip().lower()
-        source = (req.source or "all").strip().lower()
+        raw_source = (req.source or "all").strip().lower()
+        source = {"monitored": "x_monitored", "discover": "x_discover"}.get(raw_source, raw_source)
+        source_id = (req.source_id or "").strip()
+        channel = (req.channel or "").strip()
         sort_by = (req.sort_by or "likes").strip().lower()
         keyword = (req.keyword or "").strip()
-        max_per_user = min(max(int(req.max_count or 10), 6), 20)
+        ext_max_count = min(max(int(req.max_count or 30), 6), 150)
+        max_per_user = min(max(int(req.max_count or 15), 6), 30)
 
         targets = []
         if os.path.exists(config.TARGETS_FILE):
@@ -1225,31 +1579,39 @@ def api_fetch_all_imitation_tweets(req: Optional[FetchAllTweetsRequest] = Body(d
                 seen_lower.add(u.lower())
                 imitate_users.append(u)
 
-        if source == "monitored" and not imitate_users:
-            raise HTTPException(status_code=400, detail="当前暂无已添加的仿写目标博主，请先在【监控账号管理】中添加（用途需包含仿写），或切换来源为【全部 / 全网热帖】")
+        if source == "x_monitored" and not imitate_users:
+            raise HTTPException(status_code=400, detail="当前暂无已添加的 X 监控博主，请先在【采集源管理】中添加（用途需包含仿写）")
+
+        if source in ("reddit", "youtube", "tiktok"):
+            ext_list = corpus_sources.get_external_sources(platform=source)
+            if not ext_list and not keyword:
+                raise HTTPException(status_code=400, detail=f"当前尚未配置 {source.upper()} 采集源，请先在【采集源管理】中添加，或在搜索框输入关键词后抓取")
 
         tr_labels = {"24h": "过去24小时", "7d": "最近7天", "30d": "最近30天", "all": "全部时间"}
         tr_label = tr_labels.get(time_range, time_range)
 
         with _scrape_lock:
             now_ts = time.time()
-            # 超过 180 秒无进度更新视为遗留死锁状态，自动恢复放行
             if _scrape_tasks.get("is_scraping") and (now_ts - float(_scrape_tasks.get("last_updated", 0) or 0) < 180):
-                return {"status": "busy", "message": _scrape_tasks.get("message") or "推文抓取任务已在后台执行中，请稍候"}
+                return {"status": "busy", "message": _scrape_tasks.get("message") or "语料抓取任务已在后台执行中，请稍候"}
 
             _scrape_tasks["is_scraping"] = True
-            _scrape_tasks["current_user"] = "all"
+            _scrape_tasks["current_user"] = source
             _scrape_tasks["status"] = "scraping"
             _scrape_tasks["count"] = 0
             _scrape_tasks["new_count"] = 0
             _scrape_tasks["updated_count"] = 0
             _scrape_tasks["new_ids"] = []
             _scrape_tasks["users_count"] = len(imitate_users)
-            _scrape_tasks["message"] = (
-                f"正在批量抓取【{tr_label}】推文素材..."
-                if source == "discover" or not imitate_users
-                else f"正在抓取全部 {len(imitate_users)} 位监控博主 + 全网热帖【{tr_label}】推文素材..."
-            )
+            start_label_map = {
+                "x_monitored": f"正在抓取 {len(imitate_users)} 位 X 监控博主【{tr_label}】推文...",
+                "x_discover": f"正在抓取 Twitter (X) 全网热帖【{tr_label}】...",
+                "reddit": f"正在从 Reddit 采集【{tr_label}】高赞图文/视频语料...",
+                "youtube": f"正在从 YouTube 采集【{tr_label}】热门视频语料...",
+                "tiktok": f"正在从 TikTok 采集热门短视频语料...",
+                "all": f"正在同步采集 X + YouTube + TikTok + Reddit 多平台语料...",
+            }
+            _scrape_tasks["message"] = start_label_map.get(source, f"正在采集【{tr_label}】语料...")
             _scrape_tasks["last_updated"] = now_ts
 
         def _bg_fetch_all():
@@ -1259,56 +1621,103 @@ def api_fetch_all_imitation_tweets(req: Optional[FetchAllTweetsRequest] = Body(d
             all_new_ids = []
             seen_new_ids = set()
             errors = []
+
+            def _merge_res(res_dict):
+                nonlocal total_fetched, total_added, total_updated
+                total_fetched += res_dict.get("scraped_count", 0)
+                total_added += res_dict.get("added_count", 0)
+                total_updated += res_dict.get("updated_count", 0)
+                for nid in res_dict.get("added_ids", []):
+                    if nid not in seen_new_ids:
+                        seen_new_ids.add(nid)
+                        all_new_ids.append(nid)
+
             try:
-                if source in ("all", "monitored") and imitate_users:
-                    bot_service.log(f"🎨 正在批量抓取 {len(imitate_users)} 位监控博主的【{tr_label}】推文素材...", "info")
+                if source in ("all", "x_monitored") and imitate_users:
+                    bot_service.log(f"🐦 正在批量抓取 {len(imitate_users)} 位 X 监控博主的【{tr_label}】推文...", "info")
                     for idx, u in enumerate(imitate_users, 1):
-                        _scrape_tasks["message"] = f"正在抓取监控博主 ({idx}/{len(imitate_users)}) @{u}【{tr_label}】推文..."
+                        if channel and channel.lower() != "all" and f"@{u.lower()}" != channel.lower() and u.lower() != channel.lower():
+                            continue
+                        _scrape_tasks["message"] = f"正在抓取 X 监控博主 ({idx}/{len(imitate_users)}) @{u}..."
                         _scrape_tasks["current_user"] = u
                         _scrape_tasks["last_updated"] = time.time()
                         try:
                             res = bot_service.fetch_imitation_tweets_from_user_detailed(
                                 u, max_count=max_per_user, time_range=time_range
                             )
-                            total_fetched += res.get("scraped_count", 0)
-                            total_added += res.get("added_count", 0)
-                            total_updated += res.get("updated_count", 0)
-                            for nid in res.get("added_ids", []):
-                                if nid not in seen_new_ids:
-                                    seen_new_ids.add(nid)
-                                    all_new_ids.append(nid)
+                            _merge_res(res)
                             if res.get("scraped_count", 0) == 0 and res.get("error"):
-                                errors.append(f"@{u}: {res['error']}")
+                                errors.append(f"X @{u}: {res['error']}")
                             if idx < len(imitate_users):
                                 time.sleep(1.0)
                         except Exception as e:
-                            errors.append(f"@{u}: {e}")
-                            bot_service.log(f"抓取 @{u} 异常: {e}", "warning")
+                            errors.append(f"X @{u}: {e}")
 
-                if source in ("all", "discover"):
+                if source in ("all", "x_discover"):
                     discover_tr = "7d" if time_range == "all" else time_range
-                    _scrape_tasks["message"] = f"正在同步探索【{tr_label}】全网爆款推文（不限监控列表）..."
-                    _scrape_tasks["current_user"] = "discover"
+                    _scrape_tasks["message"] = f"正在探索 Twitter (X) 全网爆款推文【{tr_label}】..."
+                    _scrape_tasks["current_user"] = "x_discover"
                     _scrape_tasks["last_updated"] = time.time()
                     try:
                         dres = bot_service.discover_viral_imitation_tweets(
                             time_range=discover_tr,
                             sort_by=sort_by,
                             keyword=keyword,
-                            max_count=24,
+                            max_count=20,
                         )
-                        total_fetched += dres.get("scraped_count", 0)
-                        total_added += dres.get("added_count", 0)
-                        total_updated += dres.get("updated_count", 0)
-                        for nid in dres.get("added_ids", []):
-                            if nid not in seen_new_ids:
-                                seen_new_ids.add(nid)
-                                all_new_ids.append(nid)
+                        _merge_res(dres)
                         if dres.get("scraped_count", 0) == 0 and dres.get("error"):
-                            errors.append(f"全网探索: {dres['error']}")
+                            errors.append(f"X 全网热帖: {dres['error']}")
                     except Exception as de:
-                        errors.append(f"全网探索: {de}")
-                        bot_service.log(f"全网探索异常: {de}", "warning")
+                        errors.append(f"X 全网热帖: {de}")
+
+                for ext_plat in ("reddit", "youtube", "tiktok"):
+                    if source not in ("all", ext_plat):
+                        continue
+                    _scrape_tasks["message"] = f"正在从 {ext_plat.upper()} 采集最新语料..."
+                    _scrape_tasks["current_user"] = ext_plat
+                    _scrape_tasks["last_updated"] = time.time()
+                    try:
+                        ext_list = corpus_sources.get_external_sources(platform=ext_plat)
+                        target_src_id = source_id
+                        if not target_src_id and channel and channel.lower() != "all":
+                            matched = [s for s in ext_list if (s.get("name") or "").lower() == channel.lower() or (s.get("value") or "").lower() == channel.lower()]
+                            if matched:
+                                target_src_id = matched[0]["id"]
+
+                        if ext_list:
+                            eres = bot_service.fetch_external_corpus(
+                                platform=ext_plat,
+                                time_range=time_range,
+                                max_count=ext_max_count,
+                                source_id=target_src_id,
+                            )
+                            _merge_res(eres)
+                            if eres.get("scraped_count", 0) == 0 and eres.get("error"):
+                                errors.append(f"{ext_plat}: {eres['error']}")
+                        elif source == ext_plat and keyword:
+                            # 未配订阅源但用户输入了关键词时直接按关键词临时抓取
+                            if ext_plat == "reddit":
+                                kres = corpus_sources.fetch_reddit_source(keyword, source_type="search", time_range=time_range, max_count=ext_max_count)
+                            elif ext_plat == "youtube":
+                                kres = corpus_sources.fetch_youtube_source(keyword, source_type="search", time_range=time_range, max_count=ext_max_count)
+                            else:
+                                kres = corpus_sources.fetch_tiktok_source(keyword, source_type="search", max_count=ext_max_count)
+                            k_items = kres.get("items") or []
+                            if k_items:
+                                sres = bot_service.save_imitation_tweets_detailed(k_items)
+                                _merge_res({
+                                    "scraped_count": len(k_items),
+                                    "added_count": sres["added_count"],
+                                    "updated_count": sres["updated_count"],
+                                    "added_ids": sres["added_ids"],
+                                })
+                            elif kres.get("error"):
+                                errors.append(f"{ext_plat}: {kres['error']}")
+                    except Exception as ee:
+                        errors.append(f"{ext_plat}: {ee}")
+                    finally:
+                        _scrape_tasks["last_updated"] = time.time()
 
                 _scrape_tasks["is_scraping"] = False
                 _scrape_tasks["current_user"] = ""
@@ -1318,26 +1727,29 @@ def api_fetch_all_imitation_tweets(req: Optional[FetchAllTweetsRequest] = Body(d
                 _scrape_tasks["new_ids"] = all_new_ids[:60]
 
                 scope_desc = {
-                    "monitored": f"监控列表 ({len(imitate_users)} 位博主)",
-                    "discover": "全网爆款",
-                    "all": f"监控列表 ({len(imitate_users)} 位博主) + 全网爆款",
-                }.get(source, "全量")
+                    "x_monitored": f"X 监控博主 ({len(imitate_users)} 位)",
+                    "x_discover": "Twitter (X) 全网热帖",
+                    "reddit": "Reddit 精选源",
+                    "youtube": "YouTube 频道/搜索",
+                    "tiktok": "TikTok 创作者/热词",
+                    "all": "全平台多来源",
+                }.get(source, source)
 
                 if total_fetched > 0:
                     _scrape_tasks["status"] = "success"
                     if total_added > 0:
                         _scrape_tasks["message"] = (
-                            f"{scope_desc}【{tr_label}】抓取完毕：扫描 {total_fetched} 篇，新增 {total_added} 篇"
-                            + (f"（同步刷新 {total_updated} 篇互动数据）" if total_updated else "")
+                            f"{scope_desc}【{tr_label}】采集完成：扫描 {total_fetched} 条，新增 {total_added} 条"
+                            + (f"（同步刷新 {total_updated} 条）" if total_updated else "")
                             + "！"
                         )
                     else:
-                        _scrape_tasks["message"] = f"{scope_desc}【{tr_label}】共扫描 {total_fetched} 篇，暂无更多未收录新帖（已刷新 {total_updated} 篇互动数据）。"
+                        _scrape_tasks["message"] = f"{scope_desc}【{tr_label}】共扫描 {total_fetched} 条，暂无更多未收录新语料（已刷新 {total_updated} 条）。"
                     bot_service.log(f"🎉 {_scrape_tasks['message']}", "success")
                 else:
                     _scrape_tasks["status"] = "error" if errors else "empty"
                     err_hint = f"（{errors[0]}）" if errors else ""
-                    _scrape_tasks["message"] = f"未能提取到符合【{tr_label}】的推文，请检查 Twitter 登录状态或网络{err_hint}"
+                    _scrape_tasks["message"] = f"{scope_desc}未能提取到符合【{tr_label}】的新语料{err_hint}"
                     bot_service.log(f"⚠️ {_scrape_tasks['message']}", "warning")
             except Exception as err:
                 _scrape_tasks["is_scraping"] = False
@@ -1350,7 +1762,7 @@ def api_fetch_all_imitation_tweets(req: Optional[FetchAllTweetsRequest] = Body(d
 
         t = threading.Thread(target=_bg_fetch_all, daemon=True)
         t.start()
-        return {"status": "started", "users_count": len(imitate_users), "message": f"已在后台启动【{tr_label}】推文素材抓取"}
+        return {"status": "started", "users_count": len(imitate_users), "message": _scrape_tasks["message"]}
     except HTTPException:
         raise
     except Exception as e:
@@ -1413,24 +1825,147 @@ def api_fetch_imitation_tweets(req: FetchTargetTweetsRequest):
 def api_import_imitation_tweet_by_url(req: ImportTweetUrlRequest):
     url = req.url.strip()
     if not url:
-        raise HTTPException(status_code=400, detail="推文或博主链接不能为空")
+        raise HTTPException(status_code=400, detail="链接不能为空")
 
-    # 1. 若输入的是单篇推文链接 (含 /status/) 或推文纯数字 ID
+    plat = corpus_sources.detect_url_platform(url)
+
+    # 1. Reddit 帖子链接
+    if plat == "reddit":
+        try:
+            item = corpus_sources.fetch_reddit_single_url(url)
+            if not item:
+                raise HTTPException(status_code=400, detail="未能解析该 Reddit 帖子")
+            bot_service.save_imitation_tweets_detailed([item])
+            return {"status": "success", "tweet": item, "message": f"成功录入 Reddit ({item['source_channel']}) 语料！"}
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Reddit 链接抓取失败: {e}")
+
+    # 2. YouTube 视频 / Shorts 链接
+    if plat == "youtube":
+        try:
+            item = corpus_sources.fetch_youtube_single_url(url)
+            if not item:
+                raise HTTPException(status_code=400, detail="未能解析该 YouTube 视频")
+            bot_service.save_imitation_tweets_detailed([item])
+            return {"status": "success", "tweet": item, "message": f"成功录入 YouTube ({item['source_channel']}) 视频语料！"}
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"YouTube 链接抓取失败: {e}")
+
+    # 3. TikTok 视频链接
+    if plat == "tiktok":
+        try:
+            item = corpus_sources.fetch_tiktok_single_url(url)
+            if not item:
+                raise HTTPException(status_code=400, detail="未能解析该 TikTok 视频")
+            bot_service.save_imitation_tweets_detailed([item])
+            return {"status": "success", "tweet": item, "message": f"成功录入 TikTok ({item['source_channel']}) 视频语料！"}
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"TikTok 链接抓取失败: {e}")
+
+    # 4. Twitter / X 推文或博主主页
     if "/status/" in url or re.match(r'^\d{10,25}$', url):
         tweet = bot_service.fetch_imitation_single_tweet(url)
         if not tweet:
             raise HTTPException(status_code=400, detail="未能抓取到该推文，请检查推文是否公开或网络是否正常")
         return {"status": "success", "tweet": tweet, "message": f"成功抓取并录入 @{tweet['author']} 的推文素材！"}
     else:
-        # 2. 用户输入的是博主主页链接或账号名 (@username)
         parsed = parse_target_input(url)
         username = parsed["username"] if parsed else url.replace("https://x.com/", "").replace("@", "").strip("/").split("/")[0]
         if not username:
-            raise HTTPException(status_code=400, detail="无法识别的推文或博主链接")
+            raise HTTPException(status_code=400, detail="无法识别的链接格式")
         count = bot_service.fetch_imitation_tweets_from_user(username, max_count=6)
         if count == 0:
             raise HTTPException(status_code=400, detail=f"未能从 @{username} 主页提取到推文素材")
         return {"status": "success", "count": count, "message": f"成功从 @{username} 抓取并录入 {count} 篇最新推文素材！"}
+
+
+@app.post("/api/imitation/media/cache")
+def api_cache_imitation_media(req: CacheMediaRequest):
+    """将语料的原视频(MP4)或原图片(JPG)下载到本地缓存目录（默认去特征码）"""
+    item = bot_service.get_imitation_tweet_by_id(req.tweet_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="未找到对应的语料条目")
+    res = corpus_sources.ensure_item_media_cached(
+        item,
+        clean_fingerprint=req.clean_fingerprint,
+        force=req.force,
+    )
+    updated = bot_service.update_imitation_item_media(
+        req.tweet_id,
+        local_videos=res.get("local_videos") or [],
+        local_images=res.get("local_images") or [],
+    )
+    if not res.get("local_videos") and not res.get("local_images") and res.get("error"):
+        raise HTTPException(status_code=400, detail=res["error"])
+    return {
+        "status": "success",
+        "local_videos": res.get("local_videos") or [],
+        "local_images": res.get("local_images") or [],
+        "error": res.get("error") or "",
+        "tweet": updated or item,
+    }
+
+
+@app.post("/api/imitation/open-x-composer")
+def api_open_x_composer_with_media(req: OpenComposerMediaRequest):
+    """自动缓存原视频/原图片并在可视化 X 发推框中填入文案+上传原媒体"""
+    file_paths: List[str] = []
+    cached_info = {"local_videos": [], "local_images": []}
+
+    if req.attach_media and req.tweet_id:
+        item = bot_service.get_imitation_tweet_by_id(req.tweet_id)
+        if not item:
+            raise HTTPException(status_code=404, detail="未找到对应的语料条目")
+        res = corpus_sources.ensure_item_media_cached(
+            item,
+            clean_fingerprint=req.clean_fingerprint,
+            force=False,
+        )
+        cached_info = res
+        bot_service.update_imitation_item_media(
+            req.tweet_id,
+            local_videos=res.get("local_videos") or [],
+            local_images=res.get("local_images") or [],
+        )
+        mode = (req.media_mode or "auto").strip().lower()
+        local_vids = res.get("local_videos") or []
+        local_imgs = res.get("local_images") or []
+
+        if mode in ("auto", "video") and item.get("videos"):
+            if local_vids and os.path.exists(local_vids[0]["path"]):
+                file_paths.append(local_vids[0]["path"])
+            elif mode == "video":
+                raise HTTPException(status_code=400, detail=res.get("error") or "原视频下载失败，无法附带视频发布")
+            elif local_imgs:
+                file_paths.extend([im["path"] for im in local_imgs[:4] if os.path.exists(im["path"])])
+        elif mode in ("auto", "images") and local_imgs:
+            if req.selected_image_indices:
+                for idx in req.selected_image_indices:
+                    if 0 <= idx < len(local_imgs) and os.path.exists(local_imgs[idx]["path"]):
+                        file_paths.append(local_imgs[idx]["path"])
+            else:
+                file_paths.extend([im["path"] for im in local_imgs[:4] if os.path.exists(im["path"])])
+
+        if not file_paths and (item.get("videos") or item.get("images")) and res.get("error"):
+            raise HTTPException(status_code=400, detail=f"原媒体下载失败: {res['error']}")
+
+    open_res = bot_service.open_x_composer_with_media(req.text, file_paths)
+    if not open_res.get("success"):
+        raise HTTPException(status_code=400, detail=open_res.get("error") or "打开发推窗口失败")
+
+    return {
+        "status": "success",
+        "message": open_res.get("message"),
+        "attached_count": len(file_paths),
+        "local_videos": cached_info.get("local_videos") or [],
+        "local_images": cached_info.get("local_images") or [],
+    }
 
 @app.post("/api/imitation/tweets/import")
 def api_import_imitation_tweet(req: ImportTweetRequest):
@@ -1443,7 +1978,7 @@ def api_import_imitation_tweet(req: ImportTweetRequest):
         "id": tid,
         "author": req.author.strip().lstrip("@") or "原创作者",
         "author_name": req.author_name.strip() or f"@{req.author}",
-        "author_avatar": req.author_avatar.strip() or "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&auto=format&fit=crop&q=80",
+        "author_avatar": req.author_avatar.strip(),
         "tweet_url": req.tweet_url.strip() or f"https://x.com/i/web/status/{tid}",
         "tweet_text": text,
         "likes": int(req.likes or 0),
@@ -1497,3 +2032,95 @@ def api_save_imitation_draft(req: SaveDraftRequest):
 def api_delete_imitation_draft(draft_id: str):
     drafts = bot_service.delete_imitation_draft(draft_id)
     return {"status": "success", "drafts": drafts}
+
+
+# -------------------------------------------------------------
+# 🌐 本地代理测试 & 在线检测更新/升级 API
+# -------------------------------------------------------------
+class TestProxyRequest(BaseModel):
+    local_proxy_port: str = ""
+
+
+@app.post("/api/config/test-proxy")
+def test_proxy_connection(req: TestProxyRequest):
+    raw_port = (req.local_proxy_port or "").strip()
+    if not raw_port:
+        return {"success": False, "error": "请先输入本地代理端口（例如 7890 / 7897 / 10809）"}
+
+    proxy_url = config.normalize_proxy_url(raw_port)
+    if not proxy_url:
+        return {"success": False, "error": "代理格式无效：请输入 1~65535 端口号，或完整 http://127.0.0.1:端口"}
+
+    parsed = urllib.parse.urlparse(proxy_url)
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port
+    if port and host in ("127.0.0.1", "localhost"):
+        try:
+            with socket.create_connection((host, port), timeout=2.0):
+                pass
+        except Exception:
+            return {
+                "success": False,
+                "proxy_url": proxy_url,
+                "error": f"本地端口 {port} 未监听（连接被拒绝）。请先开启 Clash / v2rayN 等本地代理软件并核对端口。",
+            }
+
+    start_ts = time.time()
+    try:
+        resp = requests.get(
+            "https://x.com",
+            proxies={"http": proxy_url, "https": proxy_url},
+            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36"},
+            timeout=10,
+            allow_redirects=True,
+        )
+        elapsed = round((time.time() - start_ts) * 1000)
+        if resp.status_code < 500:
+            return {
+                "success": True,
+                "proxy_url": proxy_url,
+                "latency_ms": elapsed,
+                "status_code": resp.status_code,
+                "message": f"代理 {proxy_url} 已成功连通 X (Twitter)！响应 HTTP {resp.status_code}，耗时 {elapsed} ms",
+            }
+        return {
+            "success": False,
+            "proxy_url": proxy_url,
+            "latency_ms": elapsed,
+            "error": f"代理已连接，但访问 X (Twitter) 返回异常状态 HTTP {resp.status_code}",
+        }
+    except requests.exceptions.Timeout:
+        return {"success": False, "proxy_url": proxy_url, "error": f"通过 {proxy_url} 访问 X (Twitter) 超时（>10s），请检查节点可用性"}
+    except Exception as e:
+        return {"success": False, "proxy_url": proxy_url, "error": f"代理连通测试失败: {e}"}
+
+
+@app.get("/api/update/check")
+def api_check_update():
+    return updater.check_for_updates()
+
+
+@app.get("/api/update/status")
+def api_update_status():
+    return updater.get_update_state()
+
+
+@app.post("/api/update/upgrade")
+def api_start_upgrade():
+    return updater.start_upgrade()
+
+
+@app.on_event("startup")
+def _auto_detect_account_membership_on_startup():
+    """启动时后台静默检测当前 Twitter 账号是否为 X Premium 会员（自动解除 280 字符限制）"""
+    def _bg():
+        try:
+            import time
+            time.sleep(1.0)
+            if (getattr(config, "TWITTER_AUTH_TOKEN", "") or "").strip() or os.path.exists(getattr(config, "PROFILE_DIR", "")):
+                bot_service.detect_account_membership(use_browser_fallback=True, force=True)
+        except Exception:
+            pass
+
+    import threading
+    threading.Thread(target=_bg, daemon=True).start()

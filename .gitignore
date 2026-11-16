@@ -36,6 +36,13 @@ browser_profile/
 
 # Runtime Data & Execution History
 replied_history.json
+unfollowed_history.json
+remaining_targets.json
+external_sources.json
+imitation_tweets.json
+imitation_targets.json
+imitation_drafts.json
+media_cache/
 *.log
 logs/
 

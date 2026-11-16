@@ -12,6 +12,7 @@ import json
 import random
 import threading
 import urllib.parse
+from typing import Optional
 from email.utils import parsedate_to_datetime
 from datetime import datetime, timezone, timedelta
 from collections import deque
@@ -61,6 +62,17 @@ class BotService:
         self.recent_hot_posts = []
         self._consecutive_home_empty_rounds = 0
         self._imitation_io_lock = threading.Lock()
+        self._history_io_lock = threading.Lock()
+        self.is_refreshing_analytics = False
+        self.is_checking_health = False
+        self._my_handle_cache = getattr(config, "TWITTER_ACCOUNT_HANDLE", "")
+        self._is_premium_cache = bool(getattr(config, "TWITTER_IS_PREMIUM", False))
+        self._membership_checked_at = 0.0
+        self._membership_lock = threading.Lock()
+        self._last_auto_analytics_sync = 0.0
+        self._last_analytics_sync_at = ""
+        self._last_analytics_message = ""
+        self._last_analytics_error = ""
 
     def log(self, message: str, level: str = "info"):
         now_str = datetime.now().strftime("%H:%M:%S")
@@ -102,34 +114,101 @@ class BotService:
         }
 
     def save_history(self, history: dict):
+        tmp_path = f"{config.HISTORY_FILE}.{threading.get_ident()}.tmp"
         try:
-            with open(config.HISTORY_FILE, "w", encoding="utf-8") as f:
+            parent_dir = os.path.dirname(os.path.abspath(config.HISTORY_FILE))
+            if parent_dir:
+                os.makedirs(parent_dir, exist_ok=True)
+            with open(tmp_path, "w", encoding="utf-8") as f:
                 json.dump(history, f, ensure_ascii=False, indent=2)
+            os.replace(tmp_path, config.HISTORY_FILE)
         except Exception as e:
             self.log(f"保存历史记录失败: {e}", "error")
+            try:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+            except Exception:
+                pass
 
     def get_today_count(self) -> int:
         history = self.get_history()
         today = datetime.now().strftime("%Y-%m-%d")
         return history["daily_stats"].get(today, 0)
 
+    def _get_effective_visibility(self, data: dict) -> str:
+        if not isinstance(data, dict):
+            return "unchecked"
+        vis = (data.get("visibility") or "").strip()
+        if vis in ("unchecked", "unknown"):
+            return vis
+        if vis == "folded":
+            return "folded"
+        if data.get("visibility_verified") is True:
+            return vis if vis else "normal"
+        last_chk = (data.get("last_checked") or "").strip()
+        if not last_chk:
+            return "unchecked"
+        ts = (data.get("timestamp") or "").strip()
+        if ts:
+            try:
+                t_chk = datetime.fromisoformat(last_chk)
+                t_ts = datetime.fromisoformat(ts)
+                if abs((t_chk - t_ts).total_seconds()) < 15:
+                    return "unchecked"
+            except Exception:
+                pass
+        return vis or "unchecked"
+
+    def _normalize_reply_match_text(self, text: str) -> str:
+        if not text:
+            return ""
+        cleaned = re.sub(r"^(?:@[A-Za-z0-9_]+\s+)+", "", text.strip())
+        cleaned = re.sub(r"\s+", " ", cleaned).strip().lower()
+        return cleaned
+
+    @staticmethod
+    def _parse_any_timestamp(val) -> float:
+        """兼容 float/int、ISO 8601 字符串与 Twitter created_at 字符串，统一转为 Unix 秒级时间戳"""
+        if val is None or val == "":
+            return 0.0
+        if isinstance(val, (int, float)):
+            return float(val) if val > 0 else 0.0
+        s = str(val).strip()
+        if not s:
+            return 0.0
+        try:
+            norm = s.replace("Z", "+00:00")
+            dt = datetime.fromisoformat(norm)
+            return dt.timestamp()
+        except Exception:
+            pass
+        try:
+            dt = parsedate_to_datetime(s)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.timestamp()
+        except Exception:
+            return 0.0
+
     def mark_replied(self, tweet_id: str, author: str, tweet_text: str, reply_text: str, tweet_url: str = ""):
-        history = self.get_history()
-        today = datetime.now().strftime("%Y-%m-%d")
-        history["daily_stats"][today] = history["daily_stats"].get(today, 0) + 1
-        history["replied_ids"][tweet_id] = {
-            "author": author,
-            "tweet_text": tweet_text,
-            "reply_text": reply_text,
-            "tweet_url": tweet_url,
-            "likes": 0,
-            "replies_count": 0,
-            "views": 0,
-            "visibility": "normal",
-            "last_checked": datetime.now().isoformat(),
-            "timestamp": datetime.now().isoformat()
-        }
-        self.save_history(history)
+        with self._history_io_lock:
+            history = self.get_history()
+            today = datetime.now().strftime("%Y-%m-%d")
+            history["daily_stats"][today] = history["daily_stats"].get(today, 0) + 1
+            history["replied_ids"][tweet_id] = {
+                "author": author,
+                "tweet_text": tweet_text,
+                "reply_text": reply_text,
+                "tweet_url": tweet_url,
+                "likes": 0,
+                "replies_count": 0,
+                "views": 0,
+                "visibility": "unchecked",
+                "visibility_verified": False,
+                "last_checked": "",
+                "timestamp": datetime.now().isoformat()
+            }
+            self.save_history(history)
 
     def is_replied(self, tweet_id: str) -> bool:
         history = self.get_history()
@@ -137,49 +216,52 @@ class BotService:
 
     def delete_history_item(self, tweet_id: str) -> bool:
         """从已回复历史中删除指定的推文记录"""
-        history = self.get_history()
-        replied_ids = history.get("replied_ids", {})
-        if tweet_id in replied_ids:
-            del replied_ids[tweet_id]
-            if tweet_id in history.get("second_replied_ids", []):
-                history["second_replied_ids"] = [i for i in history["second_replied_ids"] if i != tweet_id]
-            if tweet_id in history.get("second_reply_counts", {}):
-                del history["second_reply_counts"][tweet_id]
-            self.save_history(history)
-            self.log(f"已成功删除推文评论记录: {tweet_id}", "info")
-            return True
+        with self._history_io_lock:
+            history = self.get_history()
+            replied_ids = history.get("replied_ids", {})
+            if tweet_id in replied_ids:
+                del replied_ids[tweet_id]
+                if tweet_id in history.get("second_replied_ids", []):
+                    history["second_replied_ids"] = [i for i in history["second_replied_ids"] if i != tweet_id]
+                if tweet_id in history.get("second_reply_counts", {}):
+                    del history["second_reply_counts"][tweet_id]
+                self.save_history(history)
+                self.log(f"已成功删除推文评论记录: {tweet_id}", "info")
+                return True
         return False
 
     def delete_history_batch(self, tweet_ids: list[str]) -> int:
         """批量删除历史评论记录"""
-        history = self.get_history()
-        replied_ids = history.get("replied_ids", {})
-        count = 0
-        id_set = set(tweet_ids)
-        for tid in list(replied_ids.keys()):
-            if tid in id_set:
-                del replied_ids[tid]
-                count += 1
-                if tid in history.get("second_reply_counts", {}):
-                    del history["second_reply_counts"][tid]
-        if count > 0:
-            if history.get("second_replied_ids"):
-                history["second_replied_ids"] = [i for i in history["second_replied_ids"] if i not in id_set]
-            self.save_history(history)
-            self.log(f"已成功批量删除 {count} 条推文评论记录", "info")
-        return count
+        with self._history_io_lock:
+            history = self.get_history()
+            replied_ids = history.get("replied_ids", {})
+            count = 0
+            id_set = set(tweet_ids)
+            for tid in list(replied_ids.keys()):
+                if tid in id_set:
+                    del replied_ids[tid]
+                    count += 1
+                    if tid in history.get("second_reply_counts", {}):
+                        del history["second_reply_counts"][tid]
+            if count > 0:
+                if history.get("second_replied_ids"):
+                    history["second_replied_ids"] = [i for i in history["second_replied_ids"] if i not in id_set]
+                self.save_history(history)
+                self.log(f"已成功批量删除 {count} 条推文评论记录", "info")
+            return count
 
     def clear_history(self) -> int:
         """清空所有历史评论记录"""
-        history = self.get_history()
-        replied_ids = history.get("replied_ids", {})
-        count = len(replied_ids)
-        history["replied_ids"] = {}
-        history["second_replied_ids"] = []
-        history["second_reply_counts"] = {}
-        self.save_history(history)
-        self.log(f"已清空全部历史评论记录 (共 {count} 条)", "info")
-        return count
+        with self._history_io_lock:
+            history = self.get_history()
+            replied_ids = history.get("replied_ids", {})
+            count = len(replied_ids)
+            history["replied_ids"] = {}
+            history["second_replied_ids"] = []
+            history["second_reply_counts"] = {}
+            self.save_history(history)
+            self.log(f"已清空全部历史评论记录 (共 {count} 条)", "info")
+            return count
 
     def get_blocked_keywords(self) -> list:
         if os.path.exists(config.BLOCKED_KEYWORDS_FILE):
@@ -200,22 +282,104 @@ class BotService:
                 return str(kw).strip()
         return None
 
+    def _detect_translation_source(self, inner_text: str) -> str:
+        """仅当命中 X 官方翻译提示语（如 '翻译自 英语' / '由 Grok 翻译自 英语' / 'Translated from English'）时返回原语种代码"""
+        text = inner_text or ""
+        m_trans = re.search(
+            r"(?:翻译自|由\s*(?:Grok|Google|Microsoft|X)\s*翻译(?:自)?|Translated\s+from)\s*([^\s\n]+)",
+            text,
+            re.IGNORECASE,
+        )
+        if not m_trans:
+            return ""
+        orig_lang_name = m_trans.group(1).strip()
+        lang_map = (
+            (["英", "English"], "en"),
+            (["葡", "Portuguese"], "pt"),
+            (["西", "Spanish"], "es"),
+            (["法", "French"], "fr"),
+            (["德", "German"], "de"),
+            (["日", "Japanese"], "ja"),
+            (["韩", "朝", "Korean"], "ko"),
+            (["俄", "Russian"], "ru"),
+        )
+        for keys, code in lang_map:
+            if any(k.lower() in orig_lang_name.lower() for k in keys):
+                return code
+        return ""
+
+    def _prepare_tweet_content(self, tweet) -> tuple[str, str, str, str]:
+        """提取推文原文与真实 DOM 语种：若 X 自动显示译文，点击“显示原文”并轮询等待原文加载后再读取"""
+        inner_text = tweet.inner_text()
+        translated_from = self._detect_translation_source(inner_text)
+        text_el = tweet.locator("div[data-testid='tweetText']").first
+        before_text = text_el.inner_text().strip() if text_el.count() else ""
+        try:
+            show_orig_btn = tweet.locator(
+                "button[aria-label*='显示原文'], button:has-text('显示原文'), "
+                "button:has-text('查看原文'), div[role='button']:has-text('显示原文'), "
+                "div[role='button']:has-text('查看原文'), "
+                "button[aria-label*='Show original'], button:has-text('Show original')"
+            ).first
+            if show_orig_btn.count() > 0 and show_orig_btn.is_visible():
+                show_orig_btn.scroll_into_view_if_needed()
+                show_orig_btn.click()
+                for _ in range(10):
+                    time.sleep(0.2)
+                    cur = text_el.inner_text().strip() if text_el.count() else ""
+                    if cur and cur != before_text:
+                        break
+                inner_text = tweet.inner_text()
+        except Exception:
+            pass
+
+        text_el = tweet.locator("div[data-testid='tweetText']").first
+        tweet_text = text_el.inner_text().strip() if text_el.count() else ""
+        dom_lang = text_el.get_attribute("lang") or "" if text_el.count() else ""
+        return inner_text, tweet_text, dom_lang, translated_from
+
+    def _get_dominant_non_latin_script(self, tweet_text: str) -> str:
+        """检测提取到的实际正文中是否以中文/日文/韩文/俄文文字为主（忽略 URL/@账号/X UI 噪点）"""
+        text = re.sub(r"(https?://\S+|@\w+|由\s*\S*\s*翻译.*|翻译推文|转推了|置顶推文|显示新推文|推广)", " ", tweet_text or "")
+        kana_count = len(re.findall(r"[\u3040-\u309f\u30a0-\u30ff]", text))
+        hangul_count = len(re.findall(r"[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]", text))
+        cyrillic_count = len(re.findall(r"[\u0400-\u04ff]", text))
+        hanzi_count = len(re.findall(r"[\u4e00-\u9fff]", text))
+        ascii_alphas = sum(1 for c in text if c.isascii() and c.isalpha())
+
+        other_scripts = len(re.findall(r"[\u0e00-\u0e7f\u0600-\u06ff\u0900-\u09ff]", text))
+        if hangul_count >= 3:
+            return "ko"
+        if kana_count >= 2 and kana_count >= hanzi_count * 0.25:
+            return "ja"
+        if cyrillic_count >= 4 and cyrillic_count >= ascii_alphas * 0.4:
+            return "ru"
+        if other_scripts >= 4:
+            return "other"
+        # 只要实际正文中包含 >= 4 个汉字且占明显比例（过滤仅提1个中文词的纯英文推文），视为实际中文文本
+        if hanzi_count >= 4 and (ascii_alphas == 0 or (hanzi_count * 2.5) >= ascii_alphas):
+            return "zh"
+        return ""
+
     def detect_tweet_languages(self, tweet_text: str, dom_lang: str = "", translated_from: str = "") -> set[str]:
         """
-        识别推文中包含的目标语种集合，支持以下6种：
-        'en' (英文), 'zh' (中文), 'ja' (日文), 'ko' (韩文), 'ru' (俄文), 'es' (西班牙文), 'pt' (葡萄牙文)
-        结合 Twitter DOM 原生属性 (lang="en/zh/ja...") 与智能文本多维度特征识别
+        识别推文中包含的目标语种集合，支持以下语种：
+        'en' (英语), 'zh' (中文), 'ja' (日语), 'ko' (韩语), 'ru' (俄语), 'es' (西班牙语), 'pt' (葡萄牙语), 'fr' (法语), 'de' (德语)
+        结合 Twitter DOM 原生属性与正文字符特征识别；若正文实际仍为汉字主导，绝不因 DOM 标签误判为英语。
         """
         detected = set()
+        dominant_script = self._get_dominant_non_latin_script(tweet_text)
+        if dominant_script:
+            detected.add(dominant_script)
 
-        # 0. 优先参考 Twitter 原生机翻来源 (如“翻译自 英语” -> 真实原语言是 en)
+        # 0. 参考 Twitter 原生机翻来源（仅在正文未被固定为非目标译文时作为辅助参考）
         if translated_from:
             detected.add(translated_from.strip().lower())
 
-        # 优先参考 Twitter 原生 DOM lang 属性 (Twitter 服务端原厂官方语种，最权威)
+        # 参考 Twitter 原生 DOM lang 属性（当提取正文实际为汉字主导时不采信 dom_lang='en' 的误标）
         dom_lang = (dom_lang or "").strip().lower()
         if dom_lang:
-            if dom_lang.startswith("en"):
+            if dom_lang.startswith("en") and dominant_script not in ("zh", "other"):
                 detected.add("en")
             elif dom_lang.startswith("zh") and not translated_from:
                 detected.add("zh")
@@ -225,30 +389,34 @@ class BotService:
                 detected.add("ko")
             elif dom_lang.startswith("ru"):
                 detected.add("ru")
-            elif dom_lang.startswith("es"):
+            elif dom_lang.startswith("es") and dominant_script not in ("zh", "other"):
                 detected.add("es")
-            elif dom_lang.startswith("pt"):
+            elif dom_lang.startswith("pt") and dominant_script not in ("zh", "other"):
                 detected.add("pt")
+            elif dom_lang.startswith("fr") and dominant_script not in ("zh", "other"):
+                detected.add("fr")
+            elif dom_lang.startswith("de") and dominant_script not in ("zh", "other"):
+                detected.add("de")
 
-        text = tweet_text.strip()
+        text = re.sub(r"(https?://\S+|@\w+)", " ", (tweet_text or "").strip())
         if not text:
             return detected
 
-        # 1. 韩文 (Hangul)
+        # 1. 韩语 (Hangul)
         if re.search(r'[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]', text):
             detected.add('ko')
 
-        # 2. 日文 (Hiragana / Katakana)
+        # 2. 日语 (Hiragana / Katakana)
         has_kana = bool(re.search(r'[\u3040-\u309f\u30a0-\u30ff]', text))
         if has_kana:
             detected.add('ja')
 
-        # 3. 俄文 (Cyrillic)
+        # 3. 俄语 (Cyrillic)
         if re.search(r'[\u0400-\u04ff]', text):
             detected.add('ru')
 
-        # 4. 中文 (CJK Ideographs) - 过滤 Twitter 页面中文噪声词（如“由 X 翻译”、“翻译推文”、“转推了”、“置顶推文”）
-        clean_text_for_zh = re.sub(r'(由\s*X\s*翻译.*|翻译推文|转推了|置顶推文|显示新推文|推广)', '', text)
+        # 4. 中文 (CJK Ideographs) - 过滤 Twitter 页面中文噪声词
+        clean_text_for_zh = re.sub(r'(由\s*[^\s]*\s*翻译.*|翻译推文|转推了|置顶推文|显示新推文|推广)', '', text)
         hanzi_chars = re.findall(r'[\u4e00-\u9fff]', clean_text_for_zh)
         hanzi_count = len(hanzi_chars)
         if hanzi_count >= 2 and not has_kana:
@@ -258,24 +426,39 @@ class BotService:
             if hanzi_count > kana_count * 2:
                 detected.add('zh')
 
-        # 5. 西班牙文 (特有符号与高频虚词)
+        # 5. 西班牙语 (特有符号与高频虚词)
         es_special = bool(re.search(r'[ñáéíóúü¡¿]', text, re.IGNORECASE))
         es_words = bool(re.search(r'\b(el|la|los|las|un|una|unos|unas|en|que|es|por|para|con|del|al|se|su|sus|pero|como|este|esta|estos|estas|fue|son|muy|más|mas)\b', text, re.IGNORECASE))
         if es_special or es_words:
             detected.add('es')
 
-        # 5.5 葡萄牙文 (特有鼻音元音、ç与常见葡语高频词)
+        # 5.5 葡萄牙语 (特有鼻音元音、ç与常见葡语高频词)
         pt_special = bool(re.search(r'[ãõçêô]', text, re.IGNORECASE))
         pt_words = bool(re.search(r'\b(você|voce|não|nao|para|com|por|uma|um|mais|muito|tudo|isso|este|esta|esse|essa|pelo|pela|dos|das|que|está|são|sao|quem|onde|quando|também|tambem)\b', text, re.IGNORECASE))
         if pt_special or pt_words:
             detected.add('pt')
 
-        # 6. 英文 (ASCII 字母与常见英文单词)
+        # 5.6 法语 (特有变音符号与高频法语词)
+        fr_special = bool(re.search(r'[àâæçéèêëîïôœùûüÿ]', text, re.IGNORECASE))
+        fr_word_hits = len(re.findall(r"\b(les|des|une|dans|pour|avec|sur|pas|plus|mais|nous|vous|sont|qui|que|cette|chez|très|bien|aussi|fait|tout|est|c'est|j'ai|qu'il)\b", text, re.IGNORECASE))
+        fr_strong = fr_special or fr_word_hits >= 2
+        if fr_strong:
+            detected.add('fr')
+
+        # 5.7 德语 (特有变元音/ß与高频德语词)
+        de_special = bool(re.search(r'[äöüß]', text, re.IGNORECASE))
+        de_word_hits = len(re.findall(r'\b(der|die|das|und|ist|ein|eine|einer|nicht|mit|für|auf|von|zu|den|dem|des|wir|ihr|sie|sind|auch|aber|schon|oder|über|wie|noch|dass|wenn|hier)\b', text, re.IGNORECASE))
+        de_strong = de_special or de_word_hits >= 2
+        if de_strong:
+            detected.add('de')
+
+        # 6. 英语 (ASCII 字母与常见英语单词；若命中法/德/西/葡特征且无英语虚词，不误判为英语)
         ascii_alphas = sum(1 for c in text if c.isascii() and c.isalpha())
         total_alphas = sum(1 for c in text if c.isalpha())
         has_en_words = bool(re.search(r'\b(the|and|is|this|that|with|for|you|are|was|have|from|what|about|not|all|can|will|one|has|just|more|it|they|be|at|by|or|we|an|so|do|if|my)\b', text, re.IGNORECASE))
-        if total_alphas > 0 and (ascii_alphas / total_alphas) > 0.6:
-            if not (es_special and not has_en_words):
+        has_other_latin = es_special or pt_special or fr_strong or de_strong
+        if dominant_script not in ("zh", "other") and total_alphas > 0 and (ascii_alphas / total_alphas) > 0.6:
+            if has_en_words or not has_other_latin:
                 detected.add('en')
 
         return detected
@@ -283,27 +466,34 @@ class BotService:
     def check_persona_and_niche(self, tweet_text: str, author: str = "", dom_lang: str = "", translated_from: str = "") -> tuple[bool, str]:
         """
         账号人群画像与赛道严格过滤：
-        1. 语言检查：默认仅中文，过滤日文/韩文等外语异国推文；
+        1. 语言检查：严格匹配目标推文语种，且若提取出的实际正文以未勾选的语种（如中文/日语/韩语）为主，即使原帖带外语标签或被自动翻译也严格拦截；
         2. 赛道过滤：严禁在女性美妆护肤、化妆品、卸妆、医美带货等非目标赛道发评。
         """
-        # A. 语言检查（针对目标推文语种过滤，支持多选：en, zh, ja, ko, ru, es 或 all）
+        lang_names = {
+            "zh": "中文", "en": "英语", "ja": "日语",
+            "ko": "韩语", "ru": "俄语", "es": "西班牙语", "pt": "葡萄牙语",
+            "fr": "法语", "de": "德语",
+            "other": "其他小语种(泰/阿/印等)"
+        }
+        # A. 语言检查（针对目标推文语种过滤，支持多选或 all）
         target_lang_setting = getattr(config, "TARGET_LANGUAGE", "all").strip().lower()
+        all_langs = {"zh", "en", "ja", "ko", "ru", "es", "pt", "fr", "de"}
         if target_lang_setting == "all" or not target_lang_setting:
-            allowed_langs = {"zh", "en", "ja", "ko", "ru", "es", "pt"}
+            allowed_langs = set(all_langs)
         else:
             allowed_langs = {x.strip().lower() for x in target_lang_setting.split(",") if x.strip()}
 
-        all_langs = {"zh", "en", "ja", "ko", "ru", "es", "pt"}
         if "all" not in allowed_langs and allowed_langs != all_langs:
+            allowed_desc = "、".join([lang_names.get(l, l) for l in allowed_langs])
+            dominant_script = self._get_dominant_non_latin_script(tweet_text)
+            if dominant_script and dominant_script not in allowed_langs:
+                dom_name = lang_names.get(dominant_script, dominant_script)
+                return False, f"推文实际正文为【{dom_name}】（含原帖误标或X自动翻译未还原），不在设定的目标推文语种【{allowed_desc}】中"
+
             detected_langs = self.detect_tweet_languages(tweet_text, dom_lang=dom_lang, translated_from=translated_from)
             matched = detected_langs.intersection(allowed_langs)
             if not matched:
-                lang_names = {
-                    "zh": "中文", "en": "英文", "ja": "日文",
-                    "ko": "韩文", "ru": "俄文", "es": "西班牙文", "pt": "葡萄牙文"
-                }
                 detected_desc = "/".join([lang_names.get(l, l) for l in detected_langs]) or "其他小语种"
-                allowed_desc = "、".join([lang_names.get(l, l) for l in allowed_langs])
                 return False, f"推文语种识别为【{detected_desc}】，不在设定的目标推文语种【{allowed_desc}】中"
 
         # B. 女性美妆/护肤品/化妆品赛道过滤（针对用户痛点）
@@ -312,10 +502,12 @@ class BotService:
             cosmetic_keywords = [
                 "化妆品", "护肤", "卸妆", "美妆", "口红", "唇膏", "眼影", "粉底", "遮瑕", "面膜",
                 "抗衰老", "美白", "去角质", "洗面奶", "腮红", "睫毛膏", "防晒霜", "眼霜", "水乳",
-                "抗老", "肤质", "彩妆", "香水", "美甲", "玻尿酸", "医美", "スキンケア", "コスメ", "メイク"
+                "抗老", "肤质", "彩妆", "香水", "美甲", "玻尿酸", "医美", "スキンケア", "コスメ", "メイク",
+                "makeup", "skincare", "cosmetics", "lipstick", "concealer", "eyeshadow", "mascara", "sephora", "loreal", "l'oreal"
             ]
+            tweet_low = tweet_text.lower()
             for kw in cosmetic_keywords:
-                if kw.lower() in tweet_text.lower():
+                if kw in tweet_low:
                     return False, f"命中不相关垂直赛道【女性美妆/护肤品: {kw}】，不符合账号画像"
 
         return True, ""
@@ -892,35 +1084,7 @@ class BotService:
                     continue
 
                 # 针对 Twitter 原生机翻功能：若页面被 Twitter 自动翻译为中文，检测来源并点击“显示原文”还原
-                inner_text = tweet.inner_text()
-                translated_from = ""
-                m_trans = re.search(r'(?:翻译自|由)\s*([^\s\n]+?)(?:\s*翻译)?', inner_text)
-                if m_trans:
-                    orig_lang_name = m_trans.group(1).strip()
-                    if any(k in orig_lang_name for k in ["英", "English"]):
-                        translated_from = "en"
-                    elif any(k in orig_lang_name for k in ["葡", "Portuguese"]):
-                        translated_from = "pt"
-                    elif any(k in orig_lang_name for k in ["西", "Spanish"]):
-                        translated_from = "es"
-                    elif any(k in orig_lang_name for k in ["日", "Japanese"]):
-                        translated_from = "ja"
-                    elif any(k in orig_lang_name for k in ["韩", "朝", "Korean"]):
-                        translated_from = "ko"
-                    elif any(k in orig_lang_name for k in ["俄", "Russian"]):
-                        translated_from = "ru"
-
-                try:
-                    show_orig_btn = tweet.locator("button[aria-label*='显示原文'], button:has-text('显示原文'), button[aria-label*='Show original'], button:has-text('Show original')").first
-                    if show_orig_btn.count() > 0 and show_orig_btn.is_visible():
-                        show_orig_btn.click()
-                        time.sleep(0.5)
-                except Exception:
-                    pass
-
-                text_el = tweet.locator("div[data-testid='tweetText']").first
-                tweet_text = text_el.inner_text().strip() if text_el.count() else ""
-                dom_lang = text_el.get_attribute("lang") or "" if text_el.count() else ""
+                inner_text, tweet_text, dom_lang, translated_from = self._prepare_tweet_content(tweet)
                 if not tweet_text or len(tweet_text) < 5:
                     continue
 
@@ -1093,171 +1257,32 @@ class BotService:
             if self.stop_requested:
                 return 0
 
-            # 本轮扫描推文防重集合与指标统计，防止在滚屏时重复扫描同一条推文并刷屏日志
             seen_in_round = set()
-            skipped_due_to_age = 0
-            skipped_due_to_lang = 0
             max_age = getattr(config, "MAX_TWEET_AGE_MINUTES", 20)
+            target_lang_setting = getattr(config, "TARGET_LANGUAGE", "all").strip().lower()
+            allowed_langs = {x.strip().lower() for x in target_lang_setting.split(",") if x.strip()} if target_lang_setting != "all" else {"zh"}
+            has_zh_allowed = ("all" in target_lang_setting) or ("zh" in allowed_langs) or not target_lang_setting
 
-            # 滚动检查寻找一条非建政的正常推文（最多翻滚 6 屏）
-            for scroll_round in range(10):
-                if self.stop_requested:
-                    return 0
+            res, stats = self._process_feed_articles(
+                page,
+                seen_in_round=seen_in_round,
+                source_label="时间线",
+                max_scrolls=8,
+            )
+            if res != 0:
+                return res
 
-                tweet_elements = page.locator("article").all()
-                if not tweet_elements:
-                    time.sleep(2)
-                    continue
-
-                for tweet in tweet_elements:
-                    if self.stop_requested:
-                        return 0
-
-                    if self.get_today_count() >= config.DAILY_LIMIT:
-                        self.log(f"今日已达成 {config.DAILY_LIMIT} 条上限！", "success")
-                        return -1
-
-                    status_link = tweet.locator("a[href*='/status/']").first
-                    if not status_link.count():
-                        continue
-
-                    href = status_link.get_attribute("href")
-                    if not href or "/status/" not in href:
-                        continue
-
-                    parts = href.split("/status/")
-                    tweet_id = parts[1].split("?")[0].split("/")[0]
-
-                    # 本轮去重：避免多轮滚屏时重复评估同一篇推文而刷屏日志
-                    if tweet_id in seen_in_round:
-                        continue
-                    seen_in_round.add(tweet_id)
-
-                    if self.is_replied(tweet_id):
-                        continue
-
-                    # 排除推广广告
-                    inner_text = tweet.inner_text()
-                    if "Promoted" in inner_text or "推广" in inner_text or "Ad" in inner_text:
-                        continue
-
-                    # 针对 Twitter 原生机翻功能：若页面被 Twitter 自动翻译为中文，检测来源并点击“显示原文”还原
-                    translated_from = ""
-                    m_trans = re.search(r'(?:翻译自|由)\s*([^\s\n]+?)(?:\s*翻译)?', inner_text)
-                    if m_trans:
-                        orig_lang_name = m_trans.group(1).strip()
-                        if any(k in orig_lang_name for k in ["英", "English"]):
-                            translated_from = "en"
-                        elif any(k in orig_lang_name for k in ["西", "Spanish"]):
-                            translated_from = "es"
-                        elif any(k in orig_lang_name for k in ["日", "Japanese"]):
-                            translated_from = "ja"
-                        elif any(k in orig_lang_name for k in ["韩", "朝", "Korean"]):
-                            translated_from = "ko"
-                        elif any(k in orig_lang_name for k in ["俄", "Russian"]):
-                            translated_from = "ru"
-
-                    try:
-                        show_orig_btn = tweet.locator("button[aria-label*='显示原文'], button:has-text('显示原文'), button[aria-label*='Show original'], button:has-text('Show original')").first
-                        if show_orig_btn.count() > 0 and show_orig_btn.is_visible():
-                            show_orig_btn.click()
-                            time.sleep(0.5)
-                    except Exception:
-                        pass
-
-                    text_el = tweet.locator("div[data-testid='tweetText']").first
-                    tweet_text = text_el.inner_text().strip() if text_el.count() else ""
-                    dom_lang = text_el.get_attribute("lang") or "" if text_el.count() else ""
-                    if not tweet_text or len(tweet_text) < 5:
-                        continue
-
-                    author = href.strip("/").split("/status/")[0]
-
-                    # 敏感词与屏蔽关键词前置拦截（坚决不碰建政）
-                    blocked_kw = self.is_political_or_sensitive(tweet_text, inner_text, author)
-                    if blocked_kw:
-                        self.log(f"主页推文涉及建政/敏感词【{blocked_kw}】，已自动跳过: @{author}", "warning")
-                        continue
-
-                    # 账号人群画像与赛道过滤（严格过滤异国外文及女性美妆护肤推文）
-                    matched_persona, persona_reason = self.check_persona_and_niche(tweet_text, author, dom_lang=dom_lang, translated_from=translated_from)
-                    if not matched_persona:
-                        if "不在设定的目标推文语种" in persona_reason:
-                            skipped_due_to_lang += 1
-                        self.log(f"🎯 人群画像拦截：{persona_reason}，已自动跳过: @{author}", "info")
-                        continue
-
-                    # 大 V 认证过滤 (仅回复拥有蓝标/金标官方认证的大 V 账号)
-                    if getattr(config, "ONLY_VERIFIED_USERS", False):
-                        is_verified = tweet.locator("svg[data-testid='icon-verified']").count() > 0
-                        if not is_verified:
-                            self.log(f"⚪ 博主 @{author} 为非认证普通账号，已自动跳过（开启了仅评大 V 模式）", "info")
-                            continue
-
-                    # 潜力热帖追踪与早鸟抢评动量判定 (发酵前抢先抢占黄金沙发)
-                    metrics = self.extract_tweet_metrics(tweet)
-                    age_min = self.get_tweet_age_minutes(tweet)
-                    is_matched, stage_tag, stage_reason = self.check_viral_momentum(metrics, age_min)
-
-                    if not is_matched:
-                        self.log(f"{stage_tag}：{stage_reason}，已自动跳过: @{author}", "info")
-                        continue
-
-                    full_tweet_url = f"https://x.com{href}" if href.startswith("/") else href
-                    self.record_hot_post(tweet_id, author, tweet_text, full_tweet_url, metrics, replied=False, stage_tag=stage_tag)
-
-                    self.log(f"🎯 命中时间线潜力热帖 [{stage_tag}] [@{author}]: {tweet_text[:35]}... ({stage_reason})", "success")
-
-                    self.current_action = "AI 正在分析并生成短评..."
-                    reply = llm_client.generate_reply(tweet_text)
-                    if not reply or not reply.strip():
-                        err_msg = llm_client.get_last_error()
-                        if "建政" in err_msg or "政治" in err_msg:
-                            self.log(f"🚫 AI 话题识别：推文涉及建政/时政话题，放弃发评并直接换下一个推文: @{author}", "info")
-                        elif "画像" in err_msg or "SKIP_NICHE" in err_msg:
-                            self.log(f"🎯 AI 审查：推文话题（女性美妆/外语广告）不符合账号人群画像，放弃发评换下一个: @{author}", "info")
-                        elif err_msg:
-                            self.log(f"AI 未能生成短评（{err_msg}），严格遵循不兜底原则，已自动换下一个: @{author}", "info")
-                        else:
-                            self.log(f"AI 未能生成有效短评，已自动换下一个: @{author}", "info")
-                        time.sleep(1.5)
-                        continue
-
-                    success = self.reply_to_tweet(page, full_tweet_url, reply)
-
-                    if success:
-                        self.record_hot_post(tweet_id, author, tweet_text, full_tweet_url, metrics, replied=True, stage_tag=stage_tag)
-                        self.mark_replied(tweet_id, author, tweet_text, reply, full_tweet_url)
-                        done = self.get_today_count()
-                        self.log(f"今日进度更新: {done}/{config.DAILY_LIMIT} 条", "success")
-
-                        sleep_time = random.randint(config.MIN_DELAY_SECONDS, config.MAX_DELAY_SECONDS)
-                        self.current_action = f"冷却休眠 ({sleep_time}s)"
-                        self.log(f"安全防风控休眠 {sleep_time} 秒 (~{round(sleep_time/60, 1)}分钟)...", "info")
-
-                        for _ in range(sleep_time):
-                            if self.stop_requested:
-                                break
-                            time.sleep(1)
-
-                        self._consecutive_home_empty_rounds = 0
-                        return 1
-
-                # 模拟轻度滚屏加载更多新鲜时间线
-                try:
-                    page.mouse.wheel(0, 1100)
-                    time.sleep(2)
-                except Exception:
-                    pass
+            skipped_due_to_age = stats.get("skipped_age", 0)
+            skipped_due_to_lang = stats.get("skipped_lang", 0)
 
             # 若本轮未发评，且有多条推文因抢沙发时限被跳过，给出智能优化建议
             if skipped_due_to_age > 0:
-                self.log(f"💡 诊断提示：本轮时间线上有 {skipped_due_to_age} 条推文发布时间超过 {max_age} 分钟（Twitter 首页常展示数小时前的旧推荐）。若想提升发评频率，建议在设置中适度放宽抢沙发时限（如 30~60 分钟），或在【🎯 监控账号管理】中添加大 V 使用定向抢首发模式。", "info")
+                self.log(f"💡 诊断提示：本轮时间线上有 {skipped_due_to_age} 条推文发布时间超过 {max_age} 分钟（Twitter 首页常展示数小时前的旧推荐）。", "info")
 
             if skipped_due_to_lang > 0 and not has_zh_allowed:
                 empty_rounds = getattr(self, "_consecutive_home_empty_rounds", 0)
-                if empty_rounds in (1, 3, 6, 12):
-                    self.log(f"💡 运营提示：本轮主页时间线上有 {skipped_due_to_lang} 条推文因语种为中文被跳过（因当前设置仅评外语）。主页时间线受账号历史关注影响，若想稳定高频回复英文，建议将评论模式切换为【🎯 仅监控指定博主】并在监控清单中添加英文博主！", "info")
+                if empty_rounds in (0, 2, 5):
+                    self.log(f"💡 发现主页含 {skipped_due_to_lang} 条中文推送已被拦截，将立即切换至 X 目标语种热帖区主动搜寻！", "info")
 
         except Exception as e:
             if self._is_browser_closed_error(e):
@@ -1269,127 +1294,1203 @@ class BotService:
         self._consecutive_home_empty_rounds += 1
         return 0
 
-    def check_reply_visibility_on_tweet(self, page, tweet_url: str, reply_text: str) -> dict:
-        """
-        P0 防坑自检 & P3 互动数据复盘:
-        访问已回复的推文页面，检测我们的评论是否被正常公开展示、被折叠 (probable spam)，
-        同时抓取点赞数、二次回复数、浏览量。
-        """
-        res = {
-            "visibility": "normal",
-            "likes": 0,
-            "replies_count": 0,
-            "views": 0
-        }
-        if not tweet_url:
-            return res
+    def _process_feed_articles(self, page, seen_in_round: set, source_label: str = "时间线", max_scrolls: int = 8) -> tuple[int, dict]:
+        """共享推文流扫描引擎：依次去重、去机翻、语种与画像过滤、动量判定、AI 生成并发送回复"""
+        stats = {"skipped_age": 0, "skipped_lang": 0}
+        for _scroll_round in range(max_scrolls):
+            if self.stop_requested:
+                return 0, stats
 
-        try:
-            page.goto(tweet_url, timeout=30000)
-            page.wait_for_load_state("domcontentloaded")
-            time.sleep(3)
+            tweet_elements = page.locator("article").all()
+            if not tweet_elements:
+                time.sleep(2)
+                continue
 
-            page.evaluate("window.scrollBy(0, 500)")
-            time.sleep(1.5)
+            for tweet in tweet_elements:
+                if self.stop_requested:
+                    return 0, stats
 
-            page_text = page.content().lower()
-            spam_indicators = ["probable spam", "可能存在垃圾内容", "offensive content", "冒犯性内容", "show more replies"]
-            has_spam_warning = any(ind in page_text for ind in spam_indicators)
+                if self.get_today_count() >= config.DAILY_LIMIT:
+                    self.log(f"今日已达成 {config.DAILY_LIMIT} 条上限！", "success")
+                    return -1, stats
 
-            search_prefix = reply_text[:12] if len(reply_text) >= 12 else reply_text
-            articles = page.locator("article").all()
-            matched_article = None
-
-            for art in articles[1:]:
-                try:
-                    art_text = art.inner_text()
-                    if search_prefix in art_text:
-                        matched_article = art
-                        break
-                except Exception:
+                status_link = tweet.locator("a[href*='/status/']").first
+                if not status_link.count():
                     continue
 
-            if matched_article:
-                res["visibility"] = "normal"
-                try:
-                    like_loc = matched_article.locator("button[data-testid='like'], button[data-testid='unlike']")
-                    if like_loc.count() > 0:
-                        txt = like_loc.first.inner_text() or like_loc.first.get_attribute("aria-label") or ""
-                        res["likes"] = parse_twitter_metric(txt)
+                href = status_link.get_attribute("href")
+                if not href or "/status/" not in href:
+                    continue
 
-                    reply_loc = matched_article.locator("button[data-testid='reply']")
-                    if reply_loc.count() > 0:
-                        txt = reply_loc.first.inner_text() or reply_loc.first.get_attribute("aria-label") or ""
-                        res["replies_count"] = parse_twitter_metric(txt)
+                parts = href.split("/status/")
+                tweet_id = parts[1].split("?")[0].split("/")[0]
+                if tweet_id in seen_in_round:
+                    continue
+                seen_in_round.add(tweet_id)
 
-                    view_loc = matched_article.locator("a[href*='/analytics']")
-                    if view_loc.count() > 0:
-                        txt = view_loc.first.inner_text() or view_loc.first.get_attribute("aria-label") or ""
-                        res["views"] = parse_twitter_metric(txt)
-                except Exception:
-                    pass
+                if self.is_replied(tweet_id):
+                    continue
+
+                # 精确过滤推广广告（避免误伤包含 'Ad' 字母的英文正常单词如 Adobe / Android）
+                inner_text_peek = tweet.inner_text()
+                if re.search(r"(?m)^\s*(?:Ad|Promoted|Sponsored|推广|广告)\s*$", inner_text_peek):
+                    continue
+
+                inner_text, tweet_text, dom_lang, translated_from = self._prepare_tweet_content(tweet)
+                if not tweet_text or len(tweet_text) < 5:
+                    continue
+
+                author = href.strip("/").split("/status/")[0]
+
+                blocked_kw = self.is_political_or_sensitive(tweet_text, inner_text, author)
+                if blocked_kw:
+                    self.log(f"{source_label}推文涉及建政/敏感词【{blocked_kw}】，已自动跳过: @{author}", "warning")
+                    continue
+
+                matched_persona, persona_reason = self.check_persona_and_niche(
+                    tweet_text, author, dom_lang=dom_lang, translated_from=translated_from
+                )
+                if not matched_persona:
+                    if "不在设定的目标推文语种" in persona_reason:
+                        stats["skipped_lang"] += 1
+                    self.log(f"🎯 人群画像拦截：{persona_reason}，已自动跳过: @{author}", "info")
+                    continue
+
+                if getattr(config, "ONLY_VERIFIED_USERS", False):
+                    is_verified = tweet.locator("svg[data-testid='icon-verified']").count() > 0
+                    if not is_verified:
+                        self.log(f"⚪ 博主 @{author} 为非认证普通账号，已自动跳过（开启了仅评大 V 模式）", "info")
+                        continue
+
+                metrics = self.extract_tweet_metrics(tweet)
+                age_min = self.get_tweet_age_minutes(tweet)
+                is_matched, stage_tag, stage_reason = self.check_viral_momentum(metrics, age_min)
+                if not is_matched:
+                    if stage_tag == "⌛ 超出时限":
+                        stats["skipped_age"] += 1
+                    self.log(f"{stage_tag}：{stage_reason}，已自动跳过: @{author}", "info")
+                    continue
+
+                full_tweet_url = f"https://x.com{href}" if href.startswith("/") else href
+                self.record_hot_post(tweet_id, author, tweet_text, full_tweet_url, metrics, replied=False, stage_tag=stage_tag)
+                self.log(f"🎯 命中{source_label}潜力热帖 [{stage_tag}] [@{author}]: {tweet_text[:35]}... ({stage_reason})", "success")
+
+                self.current_action = "AI 正在分析并生成短评..."
+                reply = llm_client.generate_reply(tweet_text)
+                if not reply or not reply.strip():
+                    err_msg = llm_client.get_last_error()
+                    if "建政" in err_msg or "政治" in err_msg:
+                        self.log(f"🚫 AI 话题识别：推文涉及建政/时政话题，放弃发评并直接换下一个推文: @{author}", "info")
+                    elif "画像" in err_msg or "SKIP_NICHE" in err_msg:
+                        self.log(f"🎯 AI 审查：推文话题（女性美妆/外语广告）不符合账号人群画像，放弃发评换下一个: @{author}", "info")
+                    elif err_msg:
+                        self.log(f"AI 未能生成短评（{err_msg}），严格遵循不兜底原则，已自动换下一个: @{author}", "info")
+                    else:
+                        self.log(f"AI 未能生成有效短评，已自动换下一个: @{author}", "info")
+                    time.sleep(1.5)
+                    continue
+
+                success = self.reply_to_tweet(page, full_tweet_url, reply)
+                if success:
+                    self.record_hot_post(tweet_id, author, tweet_text, full_tweet_url, metrics, replied=True, stage_tag=stage_tag)
+                    self.mark_replied(tweet_id, author, tweet_text, reply, full_tweet_url)
+                    done = self.get_today_count()
+                    self.log(f"今日进度更新: {done}/{config.DAILY_LIMIT} 条", "success")
+
+                    sleep_time = random.randint(config.MIN_DELAY_SECONDS, config.MAX_DELAY_SECONDS)
+                    self.current_action = f"冷却休眠 ({sleep_time}s)"
+                    self.log(f"安全防风控休眠 {sleep_time} 秒 (~{round(sleep_time/60, 1)}分钟)...", "info")
+
+                    for _ in range(sleep_time):
+                        if self.stop_requested:
+                            break
+                        time.sleep(1)
+
+                    self._consecutive_home_empty_rounds = 0
+                    return 1, stats
+
+            try:
+                page.mouse.wheel(0, 1100)
+                time.sleep(2)
+            except Exception:
+                pass
+
+        return 0, stats
+
+    _DISCOVERY_TOPIC_POOLS = {
+        "en": [
+            "(AI OR OpenAI OR Gemini OR Claude OR ChatGPT OR LLM)",
+            "(startup OR SaaS OR coding OR software OR developer OR app)",
+            "(tech OR Apple OR Nvidia OR Google OR Tesla OR iPhone OR Mac)",
+            "(business OR founder OR remote OR career OR work OR product)",
+            "(science OR space OR robotics OR gaming OR internet)",
+        ],
+        "pt": [
+            "(IA OR tecnologia OR software OR startup OR dev OR app)",
+            "(trabalho OR empresa OR dinheiro OR internet OR Brasil)",
+            "(vida OR humor OR carreira OR produto OR dica)",
+        ],
+        "es": [
+            "(IA OR tecnologia OR software OR startup OR app OR codigo)",
+            "(trabajo OR dinero OR empresa OR internet OR vida)",
+        ],
+        "ru": [
+            "(ИИ OR нейросеть OR технологии OR стартап OR код)",
+            "(работа OR бизнес OR разработка OR интернет)",
+        ],
+        "ja": [
+            "(AI OR 生成AI OR 開発 OR エンジニア OR アプリ OR テクノロジー)",
+            "(仕事 OR ガジェット OR スタートアップ OR iPhone OR サービス)",
+        ],
+        "ko": [
+            "(AI OR 개발 OR 스타트업 OR 테크 OR 아이폰 OR 서비스)",
+            "(회사 OR 직장 OR 생산성 OR 앱)",
+        ],
+        "zh": [
+            "(AI OR 大模型 OR 程序员 OR 科技 OR 产品 OR 创业)",
+            "(职场 OR 互联网 OR 效率 OR 数码)",
+        ],
+        "fr": [
+            "(IA OR technologie OR startup OR logiciel OR dev OR app)",
+            "(travail OR entreprise OR argent OR internet OR France OR vie)",
+        ],
+        "de": [
+            "(KI OR Technologie OR Software OR Startup OR Entwickler OR App)",
+            "(Arbeit OR Wirtschaft OR Internet OR Leben OR Technik)",
+        ],
+    }
+
+    def _build_discovery_search_candidates(self) -> list[tuple[str, str, str]]:
+        """根据 TARGET_LANGUAGE、REPLY_LANGUAGE、认证/热度阈值构建轮转跨语种 X 搜索计划 [(lang_code, url, desc), ...]"""
+        raw_target = getattr(config, "TARGET_LANGUAGE", "all").strip().lower()
+        reply_lang = getattr(config, "REPLY_LANGUAGE", "zh").strip().lower()
+        supported = ["en", "pt", "es", "fr", "de", "ru", "ja", "ko", "zh"]
+
+        if not raw_target or raw_target == "all":
+            enabled = [reply_lang] if reply_lang in self._DISCOVERY_TOPIC_POOLS else ["en", "zh"]
+        else:
+            enabled = [x.strip().lower() for x in raw_target.split(",") if x.strip().lower() in self._DISCOVERY_TOPIC_POOLS]
+            if not enabled:
+                enabled = [reply_lang] if reply_lang in self._DISCOVERY_TOPIC_POOLS else ["en"]
+
+        # 若同时选中多个语种，将主回复语种穿插优先排列，兼顾高出评率与多语种覆盖
+        weighted_langs = []
+        if reply_lang in enabled and len(enabled) > 1:
+            for code in [c for c in enabled if c != reply_lang]:
+                weighted_langs.extend([reply_lang, code])
+        else:
+            weighted_langs = list(enabled)
+
+        cursor = getattr(self, "_discovery_cursor", 0)
+        self._discovery_cursor = cursor + 1
+
+        only_verified = bool(getattr(config, "ONLY_VERIFIED_USERS", False))
+        enable_hot = bool(getattr(config, "ENABLE_HOT_POST_FILTER", True))
+        viral_preset = getattr(config, "VIRAL_PRESET", "early").strip().lower()
+        min_hot = max(1, int(getattr(config, "MIN_HOT_LIKES", 15)))
+        early_min = max(1, int(getattr(config, "VIRAL_EARLY_MIN_LIKES", 2)))
+
+        if not enable_hot:
+            base_faves, f_mode = 2, "live"
+        elif viral_preset == "mature":
+            # 成熟爆款轮流检索 live(偏新鲜>=20赞) 与 top(当日高热>=min_hot)
+            if cursor % 2 == 0:
+                base_faves, f_mode = min(max(12, min_hot // 2), 35), "live"
             else:
-                if has_spam_warning:
-                    res["visibility"] = "folded"
-                else:
-                    res["visibility"] = "normal"
+                base_faves, f_mode = min(max(20, min_hot), 50), "top"
+        else:
+            base_faves, f_mode = min(max(2, early_min), 15), "live"
+
+        candidates = []
+        # 每次最多准备 4 条不同语种/话题/热度梯度的备选搜索（首条没出立即秒切下一条，不傻等）
+        for offset in range(min(4, max(len(weighted_langs), 2))):
+            lang_code = weighted_langs[(cursor + offset) % len(weighted_langs)]
+            topics = self._DISCOVERY_TOPIC_POOLS.get(lang_code) or self._DISCOVERY_TOPIC_POOLS["en"]
+            topic_expr = topics[(cursor // max(1, len(weighted_langs)) + offset) % len(topics)]
+            fave_floor = base_faves if offset < 2 else max(2, min(base_faves // 3, early_min))
+            cur_f_mode = f_mode if offset < 2 else "live"
+
+            parts = [topic_expr, f"lang:{lang_code}", f"min_faves:{fave_floor}"]
+            if only_verified:
+                parts.append("filter:blue_verified")
+            parts.append("-filter:replies")
+            query = " ".join(parts)
+            url = f"https://x.com/search?q={urllib.parse.quote(query)}&src=typed_query&f={cur_f_mode}"
+            desc = f"lang:{lang_code} · min_faves:{fave_floor} · {cur_f_mode}"
+            candidates.append((lang_code, url, desc))
+
+        return candidates
+
+    def scan_discovery_feed(self, page) -> int:
+        """直切 X 对应语种热帖搜索区，主动寻找符合设定的高热外语/目标语种推文进行评论"""
+        candidates = self._build_discovery_search_candidates()
+        seen_in_round = set()
+
+        try:
+            for idx, (lang_code, search_url, desc) in enumerate(candidates):
+                if self.stop_requested or getattr(self, "_browser_needs_restart", False):
+                    return 0
+
+                self.current_action = f"跨语种雷达搜寻 [{desc}]"
+                self.log(f"🚀 直切目标语区搜索 ({idx + 1}/{len(candidates)}): {desc}", "info")
+
+                try:
+                    page.goto(search_url, timeout=30000)
+                    page.wait_for_load_state("domcontentloaded")
+                except Exception as nav_err:
+                    self.log(f"搜索页加载波动: {nav_err}", "warning")
+                    continue
+
+                if "login" in page.url or "onboarding" in page.url or "i/flow" in page.url:
+                    self.log("⚠️ 检测到尚未登录 Twitter！请在控制台点击【🔑 登录 Twitter】授权", "warning")
+                    return 0
+
+                try:
+                    page.wait_for_selector("article", timeout=10000)
+                    time.sleep(1.2)
+                except Exception:
+                    self.log(f"当前检索条件 [{desc}] 暂无新帖，秒切下一组目标语区...", "info")
+                    continue
+
+                res, _stats = self._process_feed_articles(
+                    page,
+                    seen_in_round=seen_in_round,
+                    source_label=f"语区雷达({lang_code})",
+                    max_scrolls=4,
+                )
+                if res != 0:
+                    return res
+
         except Exception as e:
             if self._is_browser_closed_error(e):
                 self._browser_needs_restart = True
                 self.log(f"⚠️ 浏览器连接断开: {e}，即将自动自愈重启", "warning")
+                return -2
+            self.log(f"跨语种热帖搜索异常: {e}", "error")
+
+        return 0
+
+    def _extract_replies_from_graphql_payload(self, data, out_by_id: dict, my_handle: str = ""):
+        """从 UserRepliesTimeline / UserTweetsAndReplies / TweetDetail GraphQL 载荷中提取回复节点与精确互动指标"""
+        my_low = (my_handle or "").strip().lower().lstrip("@")
+
+        def _walk(obj):
+            if isinstance(obj, dict):
+                node = obj
+                is_vis_wrapped = False
+                if node.get("__typename") == "TweetWithVisibilityResults" and isinstance(node.get("tweet"), dict):
+                    is_vis_wrapped = bool(node.get("tweetInterstitial") or node.get("softInterventionPivot"))
+                    node = node["tweet"]
+
+                leg = node.get("legacy")
+                if isinstance(leg, dict) and ("full_text" in leg or "favorite_count" in leg):
+                    if not leg.get("retweeted_status_result"):
+                        tid = str(leg.get("id_str") or node.get("rest_id") or "").strip()
+                        if tid:
+                            user_res = ((node.get("core") or {}).get("user_results") or {}).get("result") or {}
+                            u_core = user_res.get("core") or {}
+                            u_leg = user_res.get("legacy") or {}
+                            author = (u_core.get("screen_name") or u_leg.get("screen_name") or "").strip().lstrip("@")
+                            if not my_low or (author and author.lower() == my_low):
+                                note_text = ""
+                                try:
+                                    note_text = (
+                                        ((node.get("note_tweet") or {}).get("note_tweet_results") or {})
+                                        .get("result", {})
+                                        .get("text", "")
+                                    )
+                                except Exception:
+                                    note_text = ""
+                                full_text = (note_text or leg.get("full_text") or "").strip()
+                                in_reply_to = str(leg.get("in_reply_to_status_id_str") or "").strip()
+                                try:
+                                    likes = int(leg.get("favorite_count") or 0)
+                                    replies_count = int(leg.get("reply_count") or 0)
+                                    views = int((node.get("views") or {}).get("count") or 0)
+                                except Exception:
+                                    likes = replies_count = views = 0
+                                created_raw = leg.get("created_at", "")
+                                raw_time, _ = self._parse_twitter_created_at(created_raw)
+                                raw_ts = self._parse_any_timestamp(raw_time or created_raw)
+                                prev = out_by_id.get(tid)
+                                if not prev or likes >= prev.get("likes", 0):
+                                    out_by_id[tid] = {
+                                        "tid": tid,
+                                        "author": author,
+                                        "in_reply_to_status_id": in_reply_to,
+                                        "full_text": full_text,
+                                        "likes": likes,
+                                        "replies_count": replies_count,
+                                        "views": views,
+                                        "raw_time": raw_time,
+                                        "raw_ts": raw_ts,
+                                        "is_spam_wrapped": is_vis_wrapped,
+                                    }
+                    return
+
+                for k, v in obj.items():
+                    if k in ("quoted_status_result", "retweeted_status_result"):
+                        continue
+                    _walk(v)
+            elif isinstance(obj, list):
+                for item in obj:
+                    _walk(item)
+
+        _walk(data)
+
+    def _parse_viewer_payload(self, data: dict) -> tuple:
+        """从 Twitter viewerQuery GraphQL 响应提取 (handle, is_premium, valid)"""
+        if not isinstance(data, dict):
+            return "", False, False
+        viewer = (data.get("data") or {}).get("viewer") or {}
+        if not isinstance(viewer, dict) or not viewer:
+            return "", False, False
+        ur = (viewer.get("user_results") or {}).get("result") or {}
+        core = ur.get("core") or {}
+        legacy = ur.get("legacy") or {}
+        handle = (core.get("screen_name") or legacy.get("screen_name") or "").strip().lstrip("@")
+        verif = bool((ur.get("verification") or {}).get("is_blue_verified") or ur.get("is_blue_verified"))
+        claims = [
+            r.get("rest_id")
+            for c in (viewer.get("claims") or [])
+            if isinstance(c, dict)
+            for r in (c.get("resources") or [])
+            if isinstance(r, dict)
+        ]
+        has_prem_claim = any(
+            "twitter_blue" in str(x)
+            or "subscriptions_feature_" in str(x)
+            or "subscriptions_long_video" in str(x)
+            or str(x) == "feature/tweet_edit"
+            for x in claims
+        )
+        valid = bool(handle or ur or claims)
+        return handle, bool(verif or has_prem_claim), valid
+
+    def _save_account_membership(self, handle: str = "", is_premium: bool | None = None, ct0: str = ""):
+        """更新内存与 .env 中的账号 Handle 与会员状态"""
+        updates = {}
+        clean_handle = (handle or "").strip().lstrip("@")
+        if clean_handle:
+            self._my_handle_cache = clean_handle
+            config.TWITTER_ACCOUNT_HANDLE = clean_handle
+            updates["TWITTER_ACCOUNT_HANDLE"] = clean_handle
+        if is_premium is not None:
+            flag = bool(is_premium)
+            self._is_premium_cache = flag
+            config.TWITTER_IS_PREMIUM = flag
+            updates["TWITTER_IS_PREMIUM"] = "true" if flag else "false"
+        if ct0 and ct0.strip():
+            config.TWITTER_CT0 = ct0.strip()
+            updates["TWITTER_CT0"] = config.TWITTER_CT0
+        if updates:
+            try:
+                config.persist_env_vars(updates)
+            except Exception:
+                pass
+        self._membership_checked_at = time.time()
+
+    def _attach_viewer_listener(self, page):
+        """在 Playwright 页面上静默挂载 viewerQuery / UserByScreenName 监听器，自动更新会员状态"""
+        if not page or getattr(page, "_membership_listener_attached", False):
+            return
+        try:
+            def _on_resp(resp):
+                u = resp.url
+                if "viewerQuery" in u and "json" in (resp.headers.get("content-type") or "").lower():
+                    try:
+                        h, prem, valid = self._parse_viewer_payload(resp.json())
+                        if valid:
+                            self._save_account_membership(handle=h, is_premium=prem)
+                    except Exception:
+                        pass
+            page.on("response", _on_resp)
+            setattr(page, "_membership_listener_attached", True)
+        except Exception:
+            pass
+
+    def _detect_membership_via_http(self) -> tuple:
+        """毫秒级通过 Twitter GraphQL viewerQuery 判断当前账号是否开通 X Premium 会员"""
+        import requests as req_lib
+        auth_token = (getattr(config, "TWITTER_AUTH_TOKEN", "") or "").strip()
+        if not auth_token:
+            return False, "", False, "未配置 auth_token"
+
+        ct0 = (getattr(config, "TWITTER_CT0", "") or "").strip()
+        bearer = "AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA"
+        url = "https://api.x.com/graphql/MI3lNBwpRLeVYwc3E9Tltw/viewerQuery"
+        params = {"variables": json.dumps({"__relay_internal__pv__appviewerisloggedinprovider": True})}
+
+        configured_proxies = config.get_requests_proxies(url)
+        route_list = [configured_proxies] if configured_proxies else [{}, None]
+
+        for route_proxies in route_list:
+            sess = req_lib.Session()
+            if route_proxies is not None:
+                sess.trust_env = False
+                sess.proxies = dict(route_proxies)
+            else:
+                sess.trust_env = True
+            sess.cookies.set("auth_token", auth_token, domain=".x.com")
+            if ct0:
+                sess.cookies.set("ct0", ct0, domain=".x.com")
+            headers = {
+                "Authorization": f"Bearer {bearer}",
+                "x-twitter-auth-type": "OAuth2Session",
+                "x-twitter-active-user": "yes",
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36",
+            }
+            if ct0:
+                headers["x-csrf-token"] = ct0
+            try:
+                resp = sess.get(url, headers=headers, params=params, timeout=12)
+                fresh_ct0 = sess.cookies.get("ct0") or ct0
+                if resp.status_code == 403 and fresh_ct0 and fresh_ct0 != headers.get("x-csrf-token"):
+                    headers["x-csrf-token"] = fresh_ct0
+                    resp = sess.get(url, headers=headers, params=params, timeout=12)
+                if resp.status_code == 200:
+                    h, prem, valid = self._parse_viewer_payload(resp.json())
+                    if valid:
+                        self._save_account_membership(handle=h, is_premium=prem, ct0=fresh_ct0 if fresh_ct0 != ct0 else "")
+                        return True, h, prem, ""
+                elif resp.status_code in (401, 403):
+                    return False, "", False, "Twitter 凭据已失效或被风控，请重新登录"
+            except Exception as err:
+                last_err = str(err)
+                continue
+            finally:
+                try:
+                    sess.close()
+                except Exception:
+                    pass
+        return False, "", False, "GraphQL 接口未能直接识别"
+
+    def _detect_membership_via_browser(self) -> tuple:
+        """无头浏览器兜底：打开 x.com/home 拦截 viewerQuery 或查自己主页认证蓝标"""
+        if self.is_running:
+            return (
+                bool(self._my_handle_cache),
+                self._my_handle_cache,
+                bool(getattr(config, "TWITTER_IS_PREMIUM", False)),
+                "",
+            )
+        auth_token = (getattr(config, "TWITTER_AUTH_TOKEN", "") or "").strip()
+        ct0 = (getattr(config, "TWITTER_CT0", "") or "").strip()
+        if not auth_token and not os.path.exists(getattr(config, "PROFILE_DIR", "")):
+            return False, "", False, "尚未登录 Twitter 账号"
+
+        captured = {"valid": False, "handle": "", "is_premium": False}
+        try:
+            with sync_playwright() as p:
+                browser = None
+                if auth_token:
+                    browser = config.launch_browser_with_fallback(p, headless=True)
+                    ctx = browser.new_context(
+                        viewport={"width": 1280, "height": 800},
+                        user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36",
+                    )
+                    cookies = [{"name": "auth_token", "value": auth_token, "domain": ".x.com", "path": "/", "secure": True, "httpOnly": True}]
+                    if ct0:
+                        cookies.append({"name": "ct0", "value": ct0, "domain": ".x.com", "path": "/", "secure": True})
+                    ctx.add_cookies(cookies)
+                else:
+                    ctx = config.launch_persistent_context_with_fallback(
+                        p,
+                        user_data_dir=config.PROFILE_DIR,
+                        headless=True,
+                        viewport={"width": 1280, "height": 800},
+                    )
+                page = ctx.pages[0] if ctx.pages else ctx.new_page()
+
+                def _on_resp(resp):
+                    u = resp.url
+                    if "viewerQuery" in u and "json" in (resp.headers.get("content-type") or "").lower():
+                        try:
+                            h, prem, valid = self._parse_viewer_payload(resp.json())
+                            if valid:
+                                captured.update({"valid": True, "handle": h, "is_premium": prem})
+                        except Exception:
+                            pass
+
+                page.on("response", _on_resp)
+                page.goto("https://x.com/home", timeout=30000, wait_until="domcontentloaded")
+                for _ in range(25):
+                    if captured["valid"]:
+                        break
+                    page.wait_for_timeout(300)
+
+                handle = captured["handle"] or self._resolve_my_handle(page)
+                is_prem = captured["is_premium"]
+
+                if not captured["valid"] and handle:
+                    page.goto(f"https://x.com/{handle}", timeout=25000, wait_until="domcontentloaded")
+                    try:
+                        page.wait_for_selector("div[data-testid='UserName']", timeout=10000)
+                    except Exception:
+                        pass
+                    uname_el = page.locator("div[data-testid='UserName']").first
+                    if uname_el.count() > 0:
+                        is_prem = uname_el.locator("svg[data-testid='icon-verified']").count() > 0
+                        captured["valid"] = True
+
+                try:
+                    ctx.close()
+                except Exception:
+                    pass
+                if browser:
+                    try:
+                        browser.close()
+                    except Exception:
+                        pass
+
+                if captured["valid"] or handle:
+                    self._save_account_membership(handle=handle, is_premium=is_prem)
+                    return True, handle, is_prem, ""
+                return False, "", False, "未能读取当前登录账号主页（请检查凭据或代理连通性）"
+        except Exception as err:
+            return False, "", False, f"检测异常: {err}"
+
+    def detect_account_membership(self, use_browser_fallback: bool = True, force: bool = False) -> dict:
+        """自动判断当前绑定的 Twitter(X) 账号是否为 X Premium 会员（决定是否受 280 字符限制）"""
+        with self._membership_lock:
+            now = time.time()
+            if (
+                not force
+                and self._membership_checked_at > 0
+                and (now - self._membership_checked_at) < 300
+                and self._my_handle_cache
+            ):
+                return {
+                    "success": True,
+                    "is_premium": bool(getattr(config, "TWITTER_IS_PREMIUM", False)),
+                    "account_handle": self._my_handle_cache,
+                    "source": "cache",
+                }
+
+            ok, handle, is_prem, err = self._detect_membership_via_http()
+            source = "api"
+            if not ok and use_browser_fallback:
+                ok, handle, is_prem, err = self._detect_membership_via_browser()
+                source = "browser"
+
+            if ok:
+                if is_prem:
+                    self.log(f"👑 已自动识别 X Premium 会员账号 @{handle or '当前号'}，已解除 280 字符限制！", "success")
+                else:
+                    self.log(f"⚪ 已自动识别普通 X 账号 @{handle or '当前号'}，保留 280 字符上限保护。", "info")
+                return {
+                    "success": True,
+                    "is_premium": bool(is_prem),
+                    "account_handle": handle,
+                    "source": source,
+                }
+
+            return {
+                "success": False,
+                "is_premium": bool(getattr(config, "TWITTER_IS_PREMIUM", False)),
+                "account_handle": getattr(config, "TWITTER_ACCOUNT_HANDLE", ""),
+                "error": err or "暂时无法识别账号会员状态",
+            }
+
+    def _resolve_my_handle(self, page) -> str:
+        """从已登录的 Twitter 页面中识别当前账号 Handle"""
+        if self._my_handle_cache:
+            return self._my_handle_cache
+        try:
+            cur_url = page.url or ""
+            if "x.com" not in cur_url and "twitter.com" not in cur_url:
+                page.goto("https://x.com/home", timeout=30000)
+                page.wait_for_load_state("domcontentloaded")
+            try:
+                page.wait_for_selector(
+                    "a[data-testid='AppTabBar_Profile_Link'], div[data-testid='SideNav_AccountSwitcher_Button']",
+                    timeout=10000,
+                )
+            except Exception:
+                pass
+
+            prof = page.locator("a[data-testid='AppTabBar_Profile_Link']").first
+            if prof.count() > 0:
+                href = (prof.get_attribute("href") or "").strip("/")
+                if href and "/" not in href and href.lower() not in ("home", "explore", "notifications", "messages", "i"):
+                    self._my_handle_cache = href
+                    return href
+
+            acc = page.locator("div[data-testid='SideNav_AccountSwitcher_Button']").first
+            if acc.count() > 0:
+                txt = acc.inner_text() or ""
+                m = re.search(r"@([A-Za-z0-9_]+)", txt)
+                if m:
+                    self._my_handle_cache = m.group(1)
+                    return self._my_handle_cache
+        except Exception as e:
+            self.log(f"识别当前账号 Handle 失败: {e}", "warning")
+        return ""
+
+    def _sync_analytics_from_my_profile_replies(self, page) -> dict:
+        """
+        通过访问自己主页的【回复】信息流 (/with_replies) 拦截 UserRepliesTimeline / UserTweetsAndReplies GraphQL，
+        一次性批量同步全量已发布评论的真实获赞、二次回复和曝光数据。
+        """
+        my_handle = self._resolve_my_handle(page)
+        if not my_handle:
+            return {"matched_ids": set(), "handle": "", "scraped_count": 0, "error": "未能识别当前 Twitter 账号，请检查登录授权状态"}
+
+        history = self.get_history()
+        replied_dict = history.get("replied_ids", {})
+        if not replied_dict:
+            return {"matched_ids": set(), "handle": my_handle, "scraped_count": 0, "error": ""}
+
+        oldest_history_ts = 0.0
+        by_reply_tid = {}
+        for tid, data in replied_dict.items():
+            rtid = (data.get("reply_tweet_id") or "").strip()
+            if rtid:
+                by_reply_tid[rtid] = tid
+            ts_val = self._parse_any_timestamp(data.get("timestamp"))
+            if ts_val > 0 and (oldest_history_ts == 0.0 or ts_val < oldest_history_ts):
+                oldest_history_ts = ts_val
+
+        gql_replies = {}
+        saw_gql = [False]
+        latest_batch_max_ts = [0.0]
+
+        def on_response(resp):
+            u = resp.url
+            if "/graphql/" in u and any(k in u for k in ("UserRepliesTimeline", "UserTweetsAndReplies", "UserTweets")):
+                try:
+                    if hasattr(page, "is_closed") and page.is_closed():
+                        return
+                    if "json" in (resp.headers.get("content-type") or "").lower():
+                        body = resp.json()
+                        saw_gql[0] = True
+                        batch = {}
+                        self._extract_replies_from_graphql_payload(body, batch, my_handle=my_handle)
+                        if batch:
+                            gql_replies.update(batch)
+                            reply_ts_vals = [
+                                self._parse_any_timestamp(v.get("raw_ts") or v.get("raw_time"))
+                                for v in batch.values()
+                                if v.get("in_reply_to_status_id")
+                            ]
+                            ts_vals = reply_ts_vals or (
+                                [
+                                    self._parse_any_timestamp(v.get("raw_ts") or v.get("raw_time"))
+                                    for v in batch.values()
+                                ]
+                                if "Replies" in u
+                                else []
+                            )
+                            ts_vals = [t for t in ts_vals if t > 0]
+                            if ts_vals:
+                                latest_batch_max_ts[0] = max(ts_vals)
+                except Exception:
+                    pass
+
+        def _count_matched():
+            matched = set()
+            for rnode in gql_replies.values():
+                pt = rnode.get("in_reply_to_status_id", "")
+                if pt and pt in replied_dict:
+                    matched.add(pt)
+                elif rnode["tid"] in by_reply_tid:
+                    matched.add(by_reply_tid[rnode["tid"]])
+            return matched
+
+        def _scan_dom_articles():
+            my_low = my_handle.lower().lstrip("@")
+            try:
+                for art in page.locator("article").all():
+                    try:
+                        status_links = art.locator("a[href*='/status/']").all()
+                        rtid = ""
+                        for sl in status_links:
+                            href = sl.get_attribute("href") or ""
+                            m = re.search(rf"/{re.escape(my_low)}/status/(\d+)", href, re.IGNORECASE)
+                            if m:
+                                rtid = m.group(1)
+                                break
+                        if not rtid or rtid in gql_replies:
+                            continue
+                        txt_el = art.locator("div[data-testid='tweetText']").first
+                        ftext = txt_el.inner_text().strip() if txt_el.count() > 0 else ""
+                        likes = 0
+                        replies_c = 0
+                        views_c = 0
+                        like_loc = art.locator("button[data-testid='like'], button[data-testid='unlike']")
+                        if like_loc.count() > 0:
+                            likes = parse_twitter_metric(like_loc.first.inner_text() or like_loc.first.get_attribute("aria-label") or "")
+                        reply_loc = art.locator("button[data-testid='reply']")
+                        if reply_loc.count() > 0:
+                            replies_c = parse_twitter_metric(reply_loc.first.inner_text() or reply_loc.first.get_attribute("aria-label") or "")
+                        view_loc = art.locator("a[href*='/analytics']")
+                        if view_loc.count() > 0:
+                            views_c = parse_twitter_metric(view_loc.first.inner_text() or view_loc.first.get_attribute("aria-label") or "")
+                        gql_replies[rtid] = {
+                            "tid": rtid,
+                            "author": my_handle,
+                            "in_reply_to_status_id": "",
+                            "full_text": ftext,
+                            "likes": likes,
+                            "replies_count": replies_c,
+                            "views": views_c,
+                            "raw_time": "",
+                            "raw_ts": 0.0,
+                            "is_spam_wrapped": False,
+                        }
+                    except Exception:
+                        continue
+            except Exception:
+                pass
+
+        sync_error = ""
+        page.on("response", on_response)
+        try:
+            profile_url = f"https://x.com/{my_handle}/with_replies"
+            self.log(f"🔍 正在访问 @{my_handle} 主页【回复】流批量拉取全量真实互动数据...", "info")
+            page.goto(profile_url, timeout=35000)
+            page.wait_for_load_state("domcontentloaded")
+            try:
+                page.wait_for_selector("article", timeout=12000)
+            except Exception:
+                pass
+            time.sleep(2.0)
+
+            cur_url = page.url or ""
+            if "login" in cur_url or "onboarding" in cur_url or "i/flow" in cur_url:
+                sync_error = "Twitter 登录态已失效或触发登录墙，请重新配置 Cookie"
+                self.log(f"⚠️ 拉取 @{my_handle} 互动数据时触发登录墙 ({cur_url})", "warning")
+                return {"matched_ids": set(), "handle": my_handle, "scraped_count": 0, "error": sync_error}
+
+            if not saw_gql[0] or not gql_replies:
+                _scan_dom_articles()
+
+            stale_rounds = 0
+            prev_count = len(gql_replies)
+            for _ in range(50):
+                if self.stop_requested:
+                    break
+                if len(_count_matched()) >= len(replied_dict):
+                    break
+                cur_batch_max = latest_batch_max_ts[0]
+                if cur_batch_max == 0.0 and gql_replies:
+                    all_ts = [
+                        self._parse_any_timestamp(v.get("raw_ts") or v.get("raw_time"))
+                        for v in gql_replies.values()
+                    ]
+                    all_ts = [t for t in all_ts if t > 0]
+                    cur_batch_max = min(all_ts) if all_ts else 0.0
+                if oldest_history_ts > 0 and cur_batch_max > 0 and cur_batch_max < (oldest_history_ts - 86400):
+                    break
+
+                try:
+                    page.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
+                except Exception:
+                    break
+                time.sleep(1.8)
+                if not saw_gql[0]:
+                    _scan_dom_articles()
+                cur_count = len(gql_replies)
+                if cur_count == prev_count:
+                    stale_rounds += 1
+                    if stale_rounds == 1:
+                        try:
+                            page.evaluate("window.scrollBy(0, -300)")
+                            time.sleep(0.3)
+                            page.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
+                            time.sleep(1.2)
+                            cur_count = len(gql_replies)
+                        except Exception:
+                            pass
+                    if cur_count > prev_count:
+                        stale_rounds = 0
+                        prev_count = cur_count
+                        continue
+                    if stale_rounds >= 4:
+                        break
+                else:
+                    stale_rounds = 0
+                    prev_count = cur_count
+
+            if not gql_replies:
+                _scan_dom_articles()
+        except Exception as e:
+            if self._is_browser_closed_error(e):
+                self._browser_needs_restart = True
+            sync_error = str(e)
+            self.log(f"拉取 @{my_handle} 主页回复流异常: {e}", "warning")
+        finally:
+            try:
+                page.remove_listener("response", on_response)
+            except Exception:
+                pass
+
+        matched_ids = set()
+        if gql_replies:
+            with self._history_io_lock:
+                fresh_history = self.get_history()
+                fresh_replied = fresh_history.get("replied_ids", {})
+                now_iso = datetime.now().isoformat()
+
+                fresh_text_index = {}
+                for tid, data in fresh_replied.items():
+                    n_rt = self._normalize_reply_match_text(data.get("reply_text", ""))
+                    if len(n_rt) >= 10:
+                        fresh_text_index.setdefault(n_rt[:22], []).append(tid)
+
+                def _reply_match_score(hist_reply: str, cand_reply: str) -> int:
+                    nh = self._normalize_reply_match_text(hist_reply)
+                    nc = self._normalize_reply_match_text(cand_reply)
+                    if not nh or not nc:
+                        return 0
+                    if nh == nc:
+                        return 3
+                    if len(nh) >= 8 and nh[:16] in nc:
+                        return 2
+                    if len(nc) >= 8 and nc[:16] in nh:
+                        return 1
+                    return 0
+
+                matched_best = {}
+                for rnode in gql_replies.values():
+                    target_tid = ""
+                    pt = rnode.get("in_reply_to_status_id", "")
+                    if pt and pt in fresh_replied:
+                        target_tid = pt
+                    elif rnode["tid"] in by_reply_tid and by_reply_tid[rnode["tid"]] in fresh_replied:
+                        target_tid = by_reply_tid[rnode["tid"]]
+                    else:
+                        n_gt = self._normalize_reply_match_text(rnode.get("full_text", ""))
+                        if len(n_gt) >= 10:
+                            cands = fresh_text_index.get(n_gt[:22], [])
+                            if len(cands) == 1:
+                                target_tid = cands[0]
+
+                    if not target_tid:
+                        continue
+
+                    score = _reply_match_score(fresh_replied[target_tid].get("reply_text", ""), rnode.get("full_text", ""))
+                    likes_val = int(rnode.get("likes") or 0)
+                    prev_best = matched_best.get(target_tid)
+                    if prev_best and (score, likes_val) < prev_best:
+                        continue
+                    matched_best[target_tid] = (score, likes_val)
+
+                    d = fresh_replied[target_tid]
+                    d["likes"] = likes_val
+                    d["replies_count"] = int(rnode.get("replies_count") or 0)
+                    d["views"] = max(int(d.get("views") or 0), int(rnode.get("views") or 0))
+                    d["reply_tweet_id"] = rnode["tid"]
+                    d["reply_url"] = f"https://x.com/{my_handle}/status/{rnode['tid']}"
+                    d["metrics_updated_at"] = now_iso
+                    if rnode.get("is_spam_wrapped"):
+                        d["visibility"] = "folded"
+                        d["visibility_verified"] = True
+                        d["last_checked"] = now_iso
+                    elif (d["likes"] > 0 or d["replies_count"] > 0) and self._get_effective_visibility(d) in ("unchecked", "unknown"):
+                        d["visibility"] = "normal"
+                        d["visibility_verified"] = True
+                        d["last_checked"] = now_iso
+                    matched_ids.add(target_tid)
+
+                if matched_ids:
+                    self.save_history(fresh_history)
+
+        return {"matched_ids": matched_ids, "handle": my_handle, "scraped_count": len(gql_replies), "error": sync_error}
+
+    def check_reply_visibility_on_tweet(
+        self, page, tweet_url: str, reply_text: str, target_tweet_id: str = "", reply_tweet_id: str = ""
+    ) -> dict:
+        """
+        P0 防坑自检 & P3 互动数据复盘:
+        访问已回复的推文页面，结合 TweetDetail GraphQL 与 DOM 检测评论是否被正常公开展示或折叠，
+        同时抓取点赞数、二次回复数、浏览量。未定位到评论时不再误报 normal/folded 或把点赞清零。
+        """
+        res = {
+            "found": False,
+            "visibility": "unknown",
+            "likes": 0,
+            "replies_count": 0,
+            "views": 0,
+            "reply_tweet_id": reply_tweet_id or "",
+        }
+        if not tweet_url:
+            return res
+
+        gql_nodes = {}
+
+        def on_response(resp):
+            if "/graphql/" in resp.url and "TweetDetail" in resp.url:
+                try:
+                    if hasattr(page, "is_closed") and page.is_closed():
+                        return
+                    if "json" in (resp.headers.get("content-type") or "").lower():
+                        self._extract_replies_from_graphql_payload(resp.json(), gql_nodes, my_handle=self._my_handle_cache)
+                except Exception:
+                    pass
+
+        page.on("response", on_response)
+        try:
+            page.goto(tweet_url, timeout=30000)
+            page.wait_for_load_state("domcontentloaded")
+            try:
+                page.wait_for_selector("article", timeout=10000)
+            except Exception:
+                pass
+            time.sleep(2.0)
+
+            if not self._my_handle_cache:
+                try:
+                    prof = page.locator("a[data-testid='AppTabBar_Profile_Link']").first
+                    if prof.count() > 0:
+                        href = (prof.get_attribute("href") or "").strip("/")
+                        if href and "/" not in href and href.lower() not in ("home", "explore", "notifications", "messages", "i"):
+                            self._my_handle_cache = href
+                except Exception:
+                    pass
+
+            my_low = (self._my_handle_cache or "").strip().lower().lstrip("@")
+            norm_reply = self._normalize_reply_match_text(reply_text)
+            search_prefix = norm_reply[:12] if len(norm_reply) >= 12 else norm_reply
+            matched_article = None
+            matched_gql = None
+            has_spam_warning = False
+            is_unavailable_page = False
+            spam_indicators = [
+                "probable spam",
+                "show probable spam",
+                "可能存在垃圾内容",
+                "查看可能存在的垃圾内容",
+                "offensive content",
+                "冒犯性内容",
+                "show additional replies, including those that may contain offensive content",
+                "显示更多回复，包括可能包含冒犯性内容的回复",
+            ]
+            unavailable_indicators = [
+                "hmm...this page doesn’t exist",
+                "hmm...this page doesn't exist",
+                "this post was deleted",
+                "this post is from a suspended account",
+                "此帖子已删除",
+                "此页面不存在",
+            ]
+
+            for step in range(3):
+                if step > 0:
+                    try:
+                        page.evaluate("window.scrollBy(0, 800)")
+                    except Exception:
+                        pass
+                    time.sleep(1.2)
+
+                try:
+                    main_loc = page.locator("main").first
+                    if main_loc.count() > 0:
+                        visible_text = main_loc.inner_text().lower()
+                    else:
+                        visible_text = page.locator("body").inner_text().lower()
+                    if any(ind in visible_text for ind in unavailable_indicators):
+                        is_unavailable_page = True
+                    if not is_unavailable_page and any(ind in visible_text for ind in spam_indicators):
+                        has_spam_warning = True
+                except Exception:
+                    pass
+
+                for node in gql_nodes.values():
+                    node_author = (node.get("author") or "").strip().lower().lstrip("@")
+                    if my_low and node_author and node_author != my_low:
+                        continue
+                    if reply_tweet_id and node["tid"] == reply_tweet_id:
+                        matched_gql = node
+                        break
+                    if target_tweet_id and node.get("in_reply_to_status_id") == target_tweet_id:
+                        n_txt = self._normalize_reply_match_text(node.get("full_text", ""))
+                        text_hit = False
+                        if not norm_reply:
+                            text_hit = bool(my_low and node_author == my_low)
+                        elif n_txt:
+                            text_hit = (
+                                (n_txt == norm_reply)
+                                or (len(search_prefix) >= 8 and search_prefix in n_txt)
+                                or (len(n_txt) >= 8 and n_txt in norm_reply)
+                                or (len(norm_reply) < 8 and bool(my_low and node_author == my_low) and norm_reply in n_txt)
+                            )
+                        if text_hit:
+                            matched_gql = node
+                            break
+                    if search_prefix and len(search_prefix) >= 8 and node["tid"] != target_tweet_id:
+                        n_txt = self._normalize_reply_match_text(node.get("full_text", ""))
+                        if n_txt and search_prefix in n_txt:
+                            matched_gql = node
+                            break
+
+                articles = page.locator("article").all()
+                for idx, art in enumerate(articles):
+                    try:
+                        if target_tweet_id and art.locator(f"a[href*='/status/{target_tweet_id}'] time").count() > 0:
+                            continue
+                        if not target_tweet_id and idx == 0:
+                            continue
+                        if reply_tweet_id and art.locator(f"a[href*='/status/{reply_tweet_id}']").count() > 0:
+                            matched_article = art
+                            break
+                        if search_prefix:
+                            if len(search_prefix) < 6:
+                                if not my_low or art.locator(f"a[href='/{my_low}' i]").count() == 0:
+                                    continue
+                            art_text = self._normalize_reply_match_text(art.inner_text())
+                            if art_text and search_prefix in art_text:
+                                matched_article = art
+                                break
+                    except Exception:
+                        continue
+
+                if matched_gql or matched_article or is_unavailable_page:
+                    break
+
+            if matched_gql or matched_article:
+                res["found"] = True
+                res["visibility"] = "folded" if (matched_gql and matched_gql.get("is_spam_wrapped")) else "normal"
+                g_likes = int(matched_gql.get("likes") or 0) if matched_gql else 0
+                g_replies = int(matched_gql.get("replies_count") or 0) if matched_gql else 0
+                g_views = int(matched_gql.get("views") or 0) if matched_gql else 0
+                if matched_gql and matched_gql.get("tid"):
+                    res["reply_tweet_id"] = matched_gql["tid"]
+
+                d_likes = d_replies = d_views = 0
+                if matched_article:
+                    try:
+                        like_loc = matched_article.locator("button[data-testid='like'], button[data-testid='unlike']")
+                        if like_loc.count() > 0:
+                            txt = like_loc.first.inner_text() or like_loc.first.get_attribute("aria-label") or ""
+                            d_likes = parse_twitter_metric(txt)
+
+                        reply_loc = matched_article.locator("button[data-testid='reply']")
+                        if reply_loc.count() > 0:
+                            txt = reply_loc.first.inner_text() or reply_loc.first.get_attribute("aria-label") or ""
+                            d_replies = parse_twitter_metric(txt)
+
+                        view_loc = matched_article.locator("a[href*='/analytics']")
+                        if view_loc.count() > 0:
+                            txt = view_loc.first.inner_text() or view_loc.first.get_attribute("aria-label") or ""
+                            d_views = parse_twitter_metric(txt)
+                    except Exception:
+                        pass
+
+                res["likes"] = max(g_likes, d_likes)
+                res["replies_count"] = max(g_replies, d_replies)
+                res["views"] = max(g_views, d_views)
+            else:
+                res["visibility"] = "folded" if (has_spam_warning and not is_unavailable_page) else "unknown"
+        except Exception as e:
+            if self._is_browser_closed_error(e):
+                self._browser_needs_restart = True
+                self.log(f"⚠️ 浏览器连接断开: {e}，即将自动自愈重启", "warning")
+        finally:
+            try:
+                page.remove_listener("response", on_response)
+            except Exception:
+                pass
 
         return res
 
-    def run_health_check(self, page, limit: int = 3) -> dict:
+    def run_health_check(self, page, limit: int = 5) -> dict:
         """
-        P0 批量防坑自检：抽检最近 limit 条已评推文，检查账号是否遭遇 shadowban 或折叠
+        P0 批量防坑自检：优先抽检尚未检测或久未检测的已评推文，真实核验公开展示率
         """
         history = self.get_history()
         replied_dict = history.get("replied_ids", {})
         if not replied_dict:
             self.log("[防坑自检] 暂无已发布的评论历史记录，无需自检", "info")
-            return {"total": 0, "normal": 0, "health_rate": 100}
+            return {"total": 0, "normal": 0, "health_rate": None}
 
-        sorted_items = sorted(
-            replied_dict.items(),
-            key=lambda item: item[1].get("timestamp", ""),
-            reverse=True
-        )
-        sample = [x for x in sorted_items if x[1].get("tweet_url")][:limit]
+        if not self._my_handle_cache:
+            self._resolve_my_handle(page)
+
+        now_dt = datetime.now()
+
+        def _sort_key(item):
+            tid, d = item
+            eff_vis = self._get_effective_visibility(d)
+            ts = d.get("timestamp", "")
+            age_ok = True
+            try:
+                if ts and (now_dt - datetime.fromisoformat(ts)).total_seconds() < 120:
+                    age_ok = False
+            except Exception:
+                pass
+            if eff_vis == "unchecked" and age_ok:
+                prio = 0
+            elif eff_vis == "unknown" and age_ok:
+                prio = 1
+            elif eff_vis == "unchecked":
+                prio = 2
+            else:
+                prio = 3
+            chk_ts = d.get("last_checked") or ""
+            return (prio, chk_ts if prio in (1, 3) else "", tid)
+
+        candidates = [x for x in replied_dict.items() if x[1].get("tweet_url")]
+        candidates.sort(key=_sort_key)
+        sample = candidates[:limit]
         if not sample:
             self.log("[防坑自检] 历史记录中未包含完整推文 URL，自检跳过", "info")
-            return {"total": 0, "normal": 0, "health_rate": 100}
+            return {"total": 0, "normal": 0, "health_rate": None}
 
-        self.log(f"🛡️ 启动 P0 防坑可见度自检，正在抽查最近 {len(sample)} 条已发短评...", "info")
+        self.log(f"🛡️ 启动 P0 防坑可见度自检，正在核验 {len(sample)} 条已发短评...", "info")
         normal_count = 0
+        verified_count = 0
         for tid, data in sample:
             url = data.get("tweet_url")
             author = data.get("author", "博主")
             reply_text = data.get("reply_text", "")
+            rtid = data.get("reply_tweet_id", "")
             self.log(f"正在核验推文: @{author} ({url})...", "info")
-            chk = self.check_reply_visibility_on_tweet(page, url, reply_text)
+            chk = self.check_reply_visibility_on_tweet(page, url, reply_text, target_tweet_id=tid, reply_tweet_id=rtid)
 
-            data["visibility"] = chk["visibility"]
-            data["likes"] = max(data.get("likes", 0), chk["likes"])
-            data["replies_count"] = max(data.get("replies_count", 0), chk["replies_count"])
-            data["views"] = max(data.get("views", 0), chk["views"])
-            data["last_checked"] = datetime.now().isoformat()
+            with self._history_io_lock:
+                fresh_history = self.get_history()
+                d = fresh_history.get("replied_ids", {}).get(tid)
+                if d:
+                    now_chk = datetime.now().isoformat()
+                    if chk["visibility"] in ("normal", "folded"):
+                        d["visibility"] = chk["visibility"]
+                        d["visibility_verified"] = True
+                        d["last_checked"] = now_chk
+                    else:
+                        if self._get_effective_visibility(d) == "unchecked":
+                            d["visibility"] = "unknown"
+                        d["last_checked"] = now_chk
+                    if chk.get("found"):
+                        d["likes"] = max(int(d.get("likes") or 0), chk["likes"])
+                        d["replies_count"] = max(int(d.get("replies_count") or 0), chk["replies_count"])
+                        d["views"] = max(int(d.get("views") or 0), chk["views"])
+                        if chk.get("reply_tweet_id"):
+                            d["reply_tweet_id"] = chk["reply_tweet_id"]
+                    self.save_history(fresh_history)
 
             if chk["visibility"] == "normal":
                 normal_count += 1
+                verified_count += 1
                 self.log(f" 自检结果 [@{author}]: 正常公开展示 (获赞: {chk['likes']}, 二次互动: {chk['replies_count']})", "success")
             elif chk["visibility"] == "folded":
+                verified_count += 1
                 self.log(f"⚠️ 自检预警 [@{author}]: 评论疑似被 Twitter 系统折叠（Probable Spam），建议提高发评间隔与文案多样性！", "warning")
-            time.sleep(2)
+            else:
+                self.log(f"ℹ️ 自检结果 [@{author}]: 原推评论区较多或推文不可访问，暂未在前排定位到本条回复（不计入异常）", "info")
+            time.sleep(1.5)
 
-        self.save_history(history)
-        rate = round((normal_count / len(sample)) * 100, 1)
-        self.log(f"🛡️ 防坑自检完成！抽检 {len(sample)} 条，正常公开展示率: {rate}%", "success" if rate >= 80 else "warning")
-        return {"total": len(sample), "normal": normal_count, "health_rate": rate}
+        rate = round((normal_count / verified_count) * 100, 1) if verified_count > 0 else None
+        if rate is not None:
+            self.log(f"🛡️ 防坑自检完成！有效核验 {verified_count}/{len(sample)} 条，正常公开展示率: {rate}%", "success" if rate >= 80 else "warning")
+        else:
+            self.log(f"🛡️ 防坑自检完成！本次 {len(sample)} 条均在热帖深层评论区暂未定位，建议点击【刷新互动数据】从个人主页同步", "info")
+        return {"total": verified_count, "normal": normal_count, "health_rate": rate}
 
-    def refresh_interaction_analytics(self, page, limit: int = 10) -> int:
+    def refresh_interaction_analytics(self, page, limit: int = 12) -> int:
         """
-        P3 效果复盘：批量回访最近已发布的神评，拉取最新的点赞数、回复数和曝光数据
+        P3 效果复盘：先通过自己主页 /with_replies 一次性同步全量真实赞/评/曝光，
+        再对未覆盖到的历史记录回访补充拉取。
         """
         history = self.get_history()
         replied_dict = history.get("replied_ids", {})
@@ -1397,32 +2498,74 @@ class BotService:
             self.log("[效果复盘] 暂无可复盘的评论数据", "info")
             return 0
 
-        sorted_items = sorted(
-            replied_dict.items(),
-            key=lambda item: item[1].get("timestamp", ""),
-            reverse=True
-        )
-        sample = [x for x in sorted_items if x[1].get("tweet_url")][:limit]
-        self.log(f"🔄 启动 P3 效果复盘，正在回访最近 {len(sample)} 条神评互动数据...", "info")
+        self.log("🔄 启动 P3 效果复盘，开始全量同步神评互动数据...", "info")
+        self._last_analytics_error = ""
+        sync_res = self._sync_analytics_from_my_profile_replies(page)
+        matched_ids = sync_res.get("matched_ids", set())
+        sync_err = sync_res.get("error", "")
+        if sync_err and not matched_ids:
+            self._last_analytics_error = sync_err
+            self._last_analytics_sync_at = datetime.now().isoformat()
+            self._last_analytics_message = ""
+            self.log(f"⚠️ 效果复盘中断: {sync_err}", "warning")
+            return 0
 
-        refreshed = 0
-        for tid, data in sample:
+        if matched_ids:
+            self.log(f"✅ 已从个人主页【回复】流批量同步 {len(matched_ids)} 条评论的真实获赞与二次回复数据！", "success")
+
+        fresh_history = self.get_history()
+        fresh_replied = fresh_history.get("replied_ids", {})
+        now_dt = datetime.now()
+        remaining = []
+        for tid, data in fresh_replied.items():
+            if tid in matched_ids or not data.get("tweet_url"):
+                continue
+            age_secs = 999999.0
+            ts_val = self._parse_any_timestamp(data.get("timestamp"))
+            if ts_val > 0:
+                age_secs = now_dt.timestamp() - ts_val
+            if age_secs < 300:
+                continue
+            remaining.append((data.get("metrics_updated_at") or "", tid, data))
+        remaining.sort(key=lambda x: x[0])
+
+        extra_refreshed = 0
+        for _, tid, data in remaining[:limit]:
             url = data.get("tweet_url")
-            author = data.get("author", "未知")
             reply_text = data.get("reply_text", "")
-            chk = self.check_reply_visibility_on_tweet(page, url, reply_text)
+            rtid = data.get("reply_tweet_id", "")
+            chk = self.check_reply_visibility_on_tweet(page, url, reply_text, target_tweet_id=tid, reply_tweet_id=rtid)
+            with self._history_io_lock:
+                cur_h = self.get_history()
+                d = cur_h.get("replied_ids", {}).get(tid)
+                if d:
+                    now_chk = datetime.now().isoformat()
+                    d["metrics_updated_at"] = now_chk
+                    if chk.get("found"):
+                        d["likes"] = chk["likes"]
+                        d["replies_count"] = chk["replies_count"]
+                        d["views"] = max(int(d.get("views") or 0), chk["views"])
+                        d["visibility"] = chk["visibility"]
+                        d["visibility_verified"] = True
+                        d["last_checked"] = now_chk
+                        if chk.get("reply_tweet_id"):
+                            d["reply_tweet_id"] = chk["reply_tweet_id"]
+                    elif self._get_effective_visibility(d) == "unchecked":
+                        d["visibility"] = chk["visibility"]
+                        d["last_checked"] = now_chk
+                    self.save_history(cur_h)
+            if chk.get("found"):
+                extra_refreshed += 1
+            time.sleep(1.0)
 
-            data["likes"] = chk["likes"]
-            data["replies_count"] = chk["replies_count"]
-            data["views"] = chk["views"]
-            data["visibility"] = chk["visibility"]
-            data["last_checked"] = datetime.now().isoformat()
-            refreshed += 1
-            time.sleep(1.5)
-
-        self.save_history(history)
-        self.log(f" 效果复盘完成！已同步更新 {refreshed} 条神评互动数据", "success")
-        return refreshed
+        final_replied = self.get_history().get("replied_ids", {})
+        sum_likes = sum(int(v.get("likes") or 0) for v in final_replied.values())
+        sum_replies = sum(int(v.get("replies_count") or 0) for v in final_replied.values())
+        total_updated = len(matched_ids) + extra_refreshed
+        self._last_analytics_sync_at = datetime.now().isoformat()
+        self._last_analytics_message = f"已同步 {total_updated}/{len(final_replied)} 条（{sum_likes} 赞 / {sum_replies} 回复）"
+        self.log(f"🎉 效果复盘完成！本次同步更新 {total_updated} 条，当前总获赞 {sum_likes} / 网友回复 {sum_replies}", "success")
+        return total_updated
 
     def check_notifications_and_followup(self, page):
         """
@@ -1523,7 +2666,20 @@ class BotService:
                         continue
 
                     self.log(f"发现网友回复，准备进行第 {curr_count + 1}/{max_followup} 次二阶接梗: \"{target_text[:35]}...\"", "info")
-                    reply_prompt = f"有推特网友对我刚才的推特神评回复了内容：“{target_text[:70]}”。请作为真实活人博主输出一句简短、接地气、有梗的真人互动接梗（不超过35字，严禁建政）："
+                    orig_snippet = (txt or "").strip()[:60]
+                    cur_reply_lang = getattr(config, "REPLY_LANGUAGE", "zh").lower()
+                    if cur_reply_lang != "zh":
+                        reply_prompt = (
+                            f"My earlier comment: \"{orig_snippet}\"\n"
+                            f"User's reply to me: \"{target_text[:140]}\"\n"
+                            "Write one short, natural, witty follow-up banter reply matching the configured reply language ONLY. Do not restate what they said, avoid AI clichés, no politics:"
+                        )
+                    else:
+                        reply_prompt = (
+                            f"我刚才发的评论是：“{orig_snippet}”。\n"
+                            f"网友最新回复我：“{target_text[:100]}”。\n"
+                            "请以真实活人博主口吻直接接梗回怼或顺着聊一句（严禁复述网友刚说过的话，严禁“不是…而是…”或“说实话/讲真”开头，不超过35字，严禁建政）："
+                        )
                     followup_comment = llm_client.generate_reply(reply_prompt)
 
                     if followup_comment:
@@ -1553,60 +2709,53 @@ class BotService:
             else:
                 self.log(f"二阶跟帖巡检异常: {e}", "warning")
 
-    def _run_standalone_action(self, action_name: str, action_func):
-        """支持在工作线程运行中复用 page，或者在停止时启动独立临时浏览器执行"""
+    def _run_standalone_action(self, action_name: str, action_func, status_attr: str = ""):
+        """支持在停止时复用持久化 profile 或 cookie 启动独立无头浏览器执行，并安全维护运行标志"""
+        if status_attr and getattr(self, status_attr, False):
+            return False
+        if status_attr:
+            setattr(self, status_attr, True)
+
         def _exec():
-            if (
-                self.is_running
-                and threading.current_thread() == getattr(self, "thread", None)
-                and hasattr(self, "_active_page")
-                and self._active_page
-                and self._is_browser_healthy(getattr(self, "_active_context", None), self._active_page)
-            ):
-                try:
-                    action_func(self._active_page)
-                except Exception as e:
-                    self.log(f"{action_name} 执行异常: {e}", "error")
-            else:
-                try:
-                    self.log(f"正在调起后台浏览器执行: {action_name}...", "info")
-                    with sync_playwright() as p:
-                        try:
-                            browser = p.chromium.launch(channel=config.BROWSER_CHANNEL, headless=True)
-                        except Exception:
-                            browser = p.chromium.launch(headless=True)
-                        context = browser.new_context(
-                            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
-                        )
-                        auth_token = getattr(config, "TWITTER_AUTH_TOKEN", "").strip()
-                        if auth_token:
-                            context.add_cookies([{
-                                "name": "auth_token",
-                                "value": auth_token,
-                                "domain": ".x.com",
-                                "path": "/",
-                                "secure": True,
-                                "httpOnly": True
-                            }])
-                        page = context.new_page()
-                        action_func(page)
-                        browser.close()
-                except Exception as e:
-                    self.log(f"{action_name} 临时浏览器执行失败: {e}", "error")
+            try:
+                if (
+                    self.is_running
+                    and threading.current_thread() == getattr(self, "thread", None)
+                    and hasattr(self, "_active_page")
+                    and self._active_page
+                    and self._is_browser_healthy(getattr(self, "_active_context", None), self._active_page)
+                ):
+                    try:
+                        action_func(self._active_page)
+                    except Exception as e:
+                        self.log(f"{action_name} 执行异常: {e}", "error")
+                else:
+                    try:
+                        self.log(f"正在调起后台浏览器执行: {action_name}...", "info")
+                        self._execute_in_scrape_page(action_func)
+                    except Exception as e:
+                        self.log(f"{action_name} 临时浏览器执行失败: {e}", "error")
+            finally:
+                if status_attr:
+                    setattr(self, status_attr, False)
 
         th = threading.Thread(target=_exec, daemon=True)
         th.start()
         return True
 
     def trigger_health_check(self) -> bool:
-        return self._run_standalone_action("防坑自检", lambda p: self.run_health_check(p, limit=3))
+        return self._run_standalone_action(
+            "防坑自检", lambda p: self.run_health_check(p, limit=12), status_attr="is_checking_health"
+        )
 
     def trigger_refresh_analytics(self) -> bool:
-        return self._run_standalone_action("复盘互动数据", lambda p: self.refresh_interaction_analytics(p, limit=8))
+        return self._run_standalone_action(
+            "复盘互动数据", lambda p: self.refresh_interaction_analytics(p, limit=12), status_attr="is_refreshing_analytics"
+        )
 
     def get_analytics_overview(self) -> dict:
         """
-        P3 汇总神评获赞、二次回复、账号可见度健康率、爆款金榜 Top 5 与引流博主榜
+        P3 汇总神评获赞、二次回复、曝光、账号可见度健康率、同步状态、爆款金榜 Top 5 与引流博主榜
         """
         history = self.get_history()
         replied_dict = history.get("replied_ids", {})
@@ -1614,29 +2763,48 @@ class BotService:
         total_replied = len(replied_dict)
         total_likes = 0
         total_second_replies = 0
+        total_views = 0
         max_likes = 0
         normal_count = 0
-        checked_count = 0
+        folded_count = 0
+        metrics_synced_count = 0
+        latest_metrics_ts = 0.0
+        latest_metrics_iso = ""
+        has_stale_unsynced = False
+        now_ts = time.time()
 
         author_likes = {}
         all_items = []
 
         for tid, data in replied_dict.items():
-            l = data.get("likes", 0)
-            r = data.get("replies_count", 0)
-            v = data.get("views", 0)
-            vis = data.get("visibility", "normal")
+            l = int(data.get("likes") or 0)
+            r = int(data.get("replies_count") or 0)
+            v = int(data.get("views") or 0)
+            vis = self._get_effective_visibility(data)
             author = data.get("author", "未知")
+            m_at = (data.get("metrics_updated_at") or "").strip()
 
             total_likes += l
             total_second_replies += r
+            total_views += v
             if l > max_likes:
                 max_likes = l
 
-            if "last_checked" in data:
-                checked_count += 1
-                if vis == "normal":
-                    normal_count += 1
+            if m_at:
+                metrics_synced_count += 1
+                m_ts = self._parse_any_timestamp(m_at)
+                if m_ts > latest_metrics_ts:
+                    latest_metrics_ts = m_ts
+                    latest_metrics_iso = m_at
+            else:
+                post_ts = self._parse_any_timestamp(data.get("timestamp"))
+                if post_ts == 0.0 or (now_ts - post_ts) > 120:
+                    has_stale_unsynced = True
+
+            if vis == "normal":
+                normal_count += 1
+            elif vis == "folded":
+                folded_count += 1
 
             author_likes[author] = author_likes.get(author, 0) + l
 
@@ -1646,6 +2814,7 @@ class BotService:
                 "tweet_text": data.get("tweet_text", ""),
                 "reply_text": data.get("reply_text", ""),
                 "tweet_url": data.get("tweet_url", ""),
+                "reply_url": data.get("reply_url", ""),
                 "likes": l,
                 "replies_count": r,
                 "views": v,
@@ -1653,18 +2822,33 @@ class BotService:
                 "timestamp": data.get("timestamp", "")
             })
 
+        checked_count = normal_count + folded_count
         top_comments = sorted(all_items, key=lambda x: (x["likes"], x["replies_count"]), reverse=True)[:5]
         top_authors = sorted(author_likes.items(), key=lambda x: x[1], reverse=True)[:5]
         top_authors_list = [{"author": a, "likes": l} for a, l in top_authors]
-        health_rate = round((normal_count / checked_count * 100), 1) if checked_count > 0 else 100.0
+        health_rate = round((normal_count / checked_count * 100), 1) if checked_count > 0 else None
+
+        last_synced_at = getattr(self, "_last_analytics_sync_at", "") or latest_metrics_iso
+        last_sync_ts = max(latest_metrics_ts, self._parse_any_timestamp(last_synced_at))
+        needs_sync = bool(total_replied > 0 and (has_stale_unsynced or last_sync_ts == 0.0 or (now_ts - last_sync_ts) > 1800))
 
         return {
             "total_replied": total_replied,
             "total_likes": total_likes,
             "total_second_replies": total_second_replies,
+            "total_views": total_views,
             "max_likes": max_likes,
             "health_rate": health_rate,
             "checked_count": checked_count,
+            "normal_count": normal_count,
+            "folded_count": folded_count,
+            "metrics_synced_count": metrics_synced_count,
+            "last_synced_at": last_synced_at,
+            "last_sync_message": getattr(self, "_last_analytics_message", ""),
+            "last_sync_error": getattr(self, "_last_analytics_error", ""),
+            "needs_sync": needs_sync,
+            "is_refreshing": self.is_refreshing_analytics,
+            "is_checking_health": self.is_checking_health,
             "top_comments": top_comments,
             "top_authors": top_authors_list,
             "hot_posts": self.get_recent_hot_posts()
@@ -1733,9 +2917,10 @@ class BotService:
         if browser_context is None:
             for attempt in range(3):
                 try:
-                    browser_context = p.chromium.launch_persistent_context(
-                        user_data_dir=config.PROFILE_DIR,
-                        channel=config.BROWSER_CHANNEL,
+                    browser_context = config.launch_persistent_context_with_fallback(
+                        p,
+                        config.PROFILE_DIR,
+                        log_fn=self.log,
                         headless=config.HEADLESS,
                         user_agent=real_ua,
                         viewport={"width": 1280, "height": 800},
@@ -1797,6 +2982,7 @@ class BotService:
                 self.log(f"注入 Cookie 失败: {ck_err}", "warning")
 
         page = browser_context.pages[0] if browser_context.pages else browser_context.new_page()
+        self._attach_viewer_listener(page)
         self._active_page = page
         self._active_context = browser_context
         return browser_context, page
@@ -1898,16 +3084,25 @@ class BotService:
                                 time.sleep(1)
                             continue
 
-                        mode = getattr(config, "COMMENT_MODE", "mixed")
+                        mode = getattr(config, "COMMENT_MODE", "mixed").strip().lower()
                         replied_in_round = 0
 
-                        if mode == "foryou":
-                            # 模式 1: 仅主页推荐流
+                        target_lang_cfg = getattr(config, "TARGET_LANGUAGE", "all").strip().lower()
+                        allowed_set = {x.strip().lower() for x in target_lang_cfg.split(",") if x.strip()} if target_lang_cfg != "all" else {"zh"}
+                        has_zh_allowed = ("all" in target_lang_cfg) or ("zh" in allowed_set) or not target_lang_cfg
+
+                        if mode == "discover":
+                            # 模式 1: 纯目标语种全网主动搜寻（直切对应语区热帖流，不受主页历史关注束缚）
+                            res = self.scan_discovery_feed(page)
+                            if res == 1:
+                                replied_in_round += 1
+                        elif mode == "foryou":
+                            # 模式 2: 仅主页推荐流
                             res = self.scan_home_feed(page)
                             if res == 1:
                                 replied_in_round += 1
                         elif mode == "targets":
-                            # 模式 2: 仅监控列表博主
+                            # 模式 3: 仅监控列表博主
                             targets = []
                             if os.path.exists(config.TARGETS_FILE):
                                 with open(config.TARGETS_FILE, "r", encoding="utf-8") as f:
@@ -1932,13 +3127,13 @@ class BotService:
                                 if res == 1:
                                     replied_in_round += 1
                         else:
-                            # 模式 3 (默认): 监控博主优先 + 日常主页时间线回复 (mixed)
+                            # 模式 4 (默认 mixed): 监控博主优先 -> 非中文自动优先直切 X 语区寻帖 / 中文或混合回退跨区寻帖
                             targets = []
                             if os.path.exists(config.TARGETS_FILE):
                                 with open(config.TARGETS_FILE, "r", encoding="utf-8") as f:
                                     targets = json.load(f)
 
-                            # 1. 优先扫描监控目标账号 (targets.json)，若有新推文优先抢沙发神评
+                            # 1. 优先扫描监控目标账号 (targets.json)
                             for t in targets:
                                 if self.stop_requested or getattr(self, "_browser_needs_restart", False):
                                     break
@@ -1950,11 +3145,27 @@ class BotService:
                                 if res == 1:
                                     replied_in_round += 1
 
-                            # 2. 日常回复核心：从自己的主页时间线 (Home Timeline) 抓取推文发评
+                            # 2. 日常寻帖：若未勾选中文，优先直接切到目标语种搜索区抓取热点，告别主页中文刷屏空等！
                             if not self.stop_requested and not getattr(self, "_browser_needs_restart", False) and self.get_today_count() < config.DAILY_LIMIT:
-                                res = self.scan_home_feed(page)
-                                if res == 1:
-                                    replied_in_round += 1
+                                if not has_zh_allowed:
+                                    res = self.scan_discovery_feed(page)
+                                    if res == 1:
+                                        replied_in_round += 1
+                                    elif res == 0 and not self.stop_requested and not getattr(self, "_browser_needs_restart", False):
+                                        # 兜底顺带巡检一次主页时间线
+                                        if getattr(self, "_discovery_cursor", 0) % 3 == 0:
+                                            h_res = self.scan_home_feed(page)
+                                            if h_res == 1:
+                                                replied_in_round += 1
+                                else:
+                                    res = self.scan_home_feed(page)
+                                    if res == 1:
+                                        replied_in_round += 1
+                                    elif res == 0 and not self.stop_requested and not getattr(self, "_browser_needs_restart", False):
+                                        # 主页未命中合适热帖时，当轮立即切换到全网热帖雷达补搜
+                                        d_res = self.scan_discovery_feed(page)
+                                        if d_res == 1:
+                                            replied_in_round += 1
 
                         # 若触发了浏览器重启标志，跳过后续动作并立即进入下一轮自愈
                         if getattr(self, "_browser_needs_restart", False):
@@ -1967,6 +3178,27 @@ class BotService:
                                 self.check_notifications_and_followup(page)
                             except Exception:
                                 pass
+
+                        # P3 互动数据自动复盘: 每 30 分钟从个人主页 /with_replies 全量同步赞/评/曝光
+                        if not self.stop_requested and not self.is_refreshing_analytics:
+                            now_t = time.time()
+                            if now_t - getattr(self, "_last_auto_analytics_sync", 0) > 1800:
+                                try:
+                                    hist_replied = self.get_history().get("replied_ids", {})
+                                    if hist_replied:
+                                        sync_res = self._sync_analytics_from_my_profile_replies(page)
+                                        matched_cnt = len(sync_res.get("matched_ids") or ())
+                                        if sync_res.get("error"):
+                                            self._last_analytics_error = sync_res["error"]
+                                        elif matched_cnt > 0:
+                                            self._last_analytics_error = ""
+                                            self._last_analytics_sync_at = datetime.now().isoformat()
+                                            sum_l = sum(int(v.get("likes") or 0) for v in self.get_history().get("replied_ids", {}).values())
+                                            self._last_analytics_message = f"自动同步 {matched_cnt}/{len(hist_replied)} 条（累计 {sum_l} 赞）"
+                                            self.log(f"📊 [效果复盘] 已自动同步 {matched_cnt} 条评论互动数据（累计获赞 {sum_l}）", "success")
+                                except Exception:
+                                    pass
+                                self._last_auto_analytics_sync = now_t
 
                         # P0 防坑自检: 定期轻量自检（每 45 分钟巡查一次最近已发评论的展示状态）
                         if getattr(config, "ENABLE_HEALTH_CHECK", True) and not self.stop_requested:
@@ -1983,9 +3215,9 @@ class BotService:
                             continue
 
                         if not self.stop_requested and replied_in_round == 0:
-                            idle_wait = random.randint(120, 200)
-                            self.current_action = f"本轮未扫描到合适推文，等待 {idle_wait}s 刷新"
-                            self.log(f"本轮未发现可评论的新推文，等待 {idle_wait} 秒后重新轮询...", "info")
+                            idle_wait = random.randint(25, 45) if mode in ("mixed", "discover") else random.randint(120, 200)
+                            self.current_action = f"本轮未扫描到合适推文，等待 {idle_wait}s 切换下一组寻帖"
+                            self.log(f"本轮暂未命中符合门槛的新推文，短暂休整 {idle_wait} 秒后立即换区继续搜寻...", "info")
                             for _ in range(idle_wait):
                                 if self.stop_requested or getattr(self, "_browser_needs_restart", False):
                                     break
@@ -2417,7 +3649,13 @@ class BotService:
                 temp_page.close()
 
         with sync_playwright() as p:
-            launch_args = ["--disable-blink-features=AutomationControlled", "--no-sandbox"]
+            launch_args = [
+                "--disable-blink-features=AutomationControlled",
+                "--no-sandbox",
+                "--disable-features=Translate",
+                "--disable-translate",
+                "--lang=en-US",
+            ]
             auth_token = getattr(config, "TWITTER_AUTH_TOKEN", "").strip()
             ct0 = getattr(config, "TWITTER_CT0", "").strip()
             browser = None
@@ -2426,9 +3664,10 @@ class BotService:
 
             if not auth_token and not self.is_running and os.path.exists(getattr(config, "PROFILE_DIR", "")):
                 try:
-                    context = p.chromium.launch_persistent_context(
-                        user_data_dir=config.PROFILE_DIR,
-                        channel=getattr(config, "BROWSER_CHANNEL", "chrome"),
+                    context = config.launch_persistent_context_with_fallback(
+                        p,
+                        config.PROFILE_DIR,
+                        log_fn=self.log,
                         headless=True,
                         user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
                         viewport={"width": 1280, "height": 800},
@@ -2439,19 +3678,17 @@ class BotService:
                     context = None
 
             if context is None:
-                for ch in [getattr(config, "BROWSER_CHANNEL", "chrome"), "chrome", "msedge"]:
-                    try:
-                        browser = p.chromium.launch(channel=ch, headless=True, args=launch_args)
-                        break
-                    except Exception:
-                        continue
-                if not browser:
-                    browser = p.chromium.launch(headless=True, args=launch_args)
+                browser = config.launch_browser_with_fallback(p, log_fn=self.log, headless=True, args=launch_args)
 
                 context = browser.new_context(
                     user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
                     viewport={"width": 1280, "height": 800},
+                    locale="en-US",
                 )
+                try:
+                    context.add_init_script("document.documentElement.setAttribute('translate', 'no');")
+                except Exception:
+                    pass
 
             if auth_token:
                 cookies = [
@@ -2477,8 +3714,8 @@ class BotService:
                 elif browser:
                     browser.close()
 
-    def get_imitation_tweets(self, author: str = "", sort_by: str = "likes", keyword: str = "", time_range: str = "all", source: str = "all") -> list:
-        """获取仿写推文列表，支持按博主、来源(all/monitored/discover)、时间范围(all/24h/7d/30d)、关键词与 7 种排序策略筛选"""
+    def get_imitation_tweets(self, author: str = "", sort_by: str = "likes", keyword: str = "", time_range: str = "all", source: str = "all", channel: str = "all") -> list:
+        """获取仿写语料列表，支持按来源(all/x_monitored/x_discover/youtube/tiktok/reddit)、二级频道、时间范围、关键词与多维排序筛选"""
         tweets_file = getattr(config, "IMITATION_TWEETS_FILE", "imitation_tweets.json")
         with self._imitation_io_lock:
             items = []
@@ -2501,10 +3738,27 @@ class BotService:
         normalized_items = []
         for raw_item in items:
             item = dict(raw_item)
-            a_low = (item.get("author") or "").strip().lower().lstrip("@")
-            t_low = (item.get("target_username") or "").strip().lower().lstrip("@")
-            is_mon = (a_low in monitored_handles) or (t_low in monitored_handles and item.get("source") != "discover")
-            item["source"] = "monitored" if is_mon else "discover"
+            raw_plat = (item.get("source_platform") or item.get("source") or "").strip().lower()
+            if raw_plat in ("youtube", "tiktok", "reddit"):
+                item["source_platform"] = raw_plat
+                item["source"] = raw_plat
+                ch_cur = (item.get("source_channel") or item.get("target_username") or raw_plat).strip()
+                if raw_plat == "tiktok" and ch_cur.startswith("TikTok 热门发现 · "):
+                    ch_cur = "TikTok 热门发现"
+                item["source_channel"] = ch_cur
+                item.setdefault("source_url", item.get("tweet_url") or "")
+            else:
+                a_low = (item.get("author") or "").strip().lower().lstrip("@")
+                t_low = (item.get("target_username") or "").strip().lower().lstrip("@")
+                is_mon = (a_low in monitored_handles) or (t_low in monitored_handles and item.get("source") != "discover")
+                item["source"] = "monitored" if is_mon else "discover"
+                item["source_platform"] = "x_monitored" if is_mon else "x_discover"
+                if not is_mon:
+                    item["source_channel"] = "X 全网热帖"
+                elif not item.get("source_channel"):
+                    tgt = (item.get("target_username") or item.get("author") or "").strip().lstrip("@")
+                    item["source_channel"] = f"@{tgt}" if tgt else "X 监控账号"
+                item.setdefault("source_url", item.get("tweet_url") or "")
             item.setdefault("quotes", 0)
             item.setdefault("bookmarks", 0)
             if "shares" not in item:
@@ -2514,12 +3768,16 @@ class BotService:
 
         filtered = normalized_items
 
-        # 1. 来源过滤 (all / monitored / discover)
+        # 1. 一级来源过滤 (all / x_monitored / x_discover / youtube / tiktok / reddit)
         src_clean = (source or "all").strip().lower()
-        if src_clean == "monitored":
-            filtered = [p for p in filtered if p.get("source") == "monitored"]
-        elif src_clean == "discover":
-            filtered = [p for p in filtered if p.get("source") != "monitored"]
+        src_alias = {"monitored": "x_monitored", "discover": "x_discover"}.get(src_clean, src_clean)
+        if src_alias and src_alias != "all":
+            filtered = [p for p in filtered if p.get("source_platform") == src_alias]
+
+        # 1.5 二级频道/版块过滤
+        if channel and channel.strip() and channel.strip().lower() != "all":
+            ch_low = channel.strip().lower()
+            filtered = [p for p in filtered if (p.get("source_channel") or "").strip().lower() == ch_low]
 
         # 2. 指定博主过滤
         if author and author.strip() and author.lower() != "all":
@@ -2543,8 +3801,10 @@ class BotService:
             filtered = [
                 p for p in filtered
                 if kw in p.get("tweet_text", "").lower()
+                or kw in p.get("title", "").lower()
                 or kw in p.get("author", "").lower()
                 or kw in p.get("author_name", "").lower()
+                or kw in p.get("source_channel", "").lower()
                 or kw in p.get("target_username", "").lower()
             ]
 
@@ -2637,8 +3897,17 @@ class BotService:
                             cur["videos"] = new_videos
                     if not cur.get("target_username") and item.get("target_username"):
                         cur["target_username"] = item["target_username"]
-                    if item.get("source") and (not cur.get("source") or item.get("source") == "monitored"):
+                    if item.get("source") and (not cur.get("source") or item.get("source") in ("monitored", "youtube", "tiktok", "reddit")):
                         cur["source"] = item["source"]
+                    for meta_k in ("source_platform", "source_channel", "source_url", "author_url", "title", "platform_metrics"):
+                        if item.get(meta_k) and (not cur.get(meta_k) or (meta_k == "source_channel" and str(cur.get(meta_k)).startswith("TikTok 热门发现 · "))):
+                            cur[meta_k] = item[meta_k]
+                    if isinstance(item.get("platform_metrics"), dict) and item["platform_metrics"]:
+                        cur["platform_metrics"] = item["platform_metrics"]
+                    if item.get("local_videos") and not cur.get("local_videos"):
+                        cur["local_videos"] = item["local_videos"]
+                    if item.get("local_images") and not cur.get("local_images"):
+                        cur["local_images"] = item["local_images"]
                     updated_count += 1
 
             # 最新新增推文放在最前面
@@ -3135,7 +4404,7 @@ class BotService:
             def _do_scrape_tweet(page):
                 nonlocal scraped_item
                 def on_resp_single(resp):
-                    if "/graphql/" in resp.url and "TweetDetail" in resp.url:
+                    if "/graphql/" in resp.url and any(k in resp.url for k in ("TweetDetail", "TweetResultByRestId")):
                         try:
                             if "json" in (resp.headers.get("content-type") or "").lower():
                                 self._extract_graphql_tweets_from_payload(resp.json(), gql_single)
@@ -3257,16 +4526,8 @@ class BotService:
             if not scraped_item:
                 try:
                     with sync_playwright() as p:
-                        browser = None
                         launch_args = ["--disable-blink-features=AutomationControlled", "--no-sandbox"]
-                        for ch in [getattr(config, "BROWSER_CHANNEL", "chrome"), "chrome", "msedge"]:
-                            try:
-                                browser = p.chromium.launch(channel=ch, headless=True, args=launch_args)
-                                break
-                            except Exception:
-                                continue
-                        if not browser:
-                            browser = p.chromium.launch(headless=True, args=launch_args)
+                        browser = config.launch_browser_with_fallback(p, log_fn=self.log, headless=True, args=launch_args)
     
                         context = browser.new_context(
                             user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
@@ -3341,6 +4602,227 @@ class BotService:
         with open(drafts_file, "w", encoding="utf-8") as f:
             json.dump(drafts, f, ensure_ascii=False, indent=2)
         return drafts
+
+    def get_imitation_tweet_by_id(self, tweet_id: str) -> Optional[dict]:
+        clean_id = str(tweet_id or "").strip()
+        if not clean_id:
+            return None
+        for item in self.get_imitation_tweets():
+            if str(item.get("id", "")) == clean_id or str(item.get("tweet_url", "")) == clean_id:
+                return item
+        return None
+
+    def update_imitation_item_media(self, tweet_id: str, local_videos: list = None, local_images: list = None) -> Optional[dict]:
+        """更新语料条目已缓存的本地视频/图片路径并持久化"""
+        tweets_file = getattr(config, "IMITATION_TWEETS_FILE", "imitation_tweets.json")
+        clean_id = str(tweet_id or "").strip()
+        if not clean_id:
+            return None
+        with self._imitation_io_lock:
+            if not os.path.exists(tweets_file):
+                return None
+            try:
+                with open(tweets_file, "r", encoding="utf-8") as f:
+                    items = json.load(f)
+            except Exception:
+                return None
+            updated = None
+            for cur in items:
+                if str(cur.get("id", "")) == clean_id or str(cur.get("tweet_url", "")) == clean_id:
+                    if local_videos:
+                        cur["local_videos"] = local_videos
+                    if local_images:
+                        cur["local_images"] = local_images
+                    updated = dict(cur)
+                    break
+            if updated is not None:
+                with open(tweets_file, "w", encoding="utf-8") as f:
+                    json.dump(items, f, ensure_ascii=False, indent=2)
+            return updated
+
+    def fetch_external_corpus(self, platform: str, time_range: str = "7d", max_count: int = 8, source_id: str = "") -> dict:
+        """从独立外部平台 (reddit / youtube / tiktok) 抓取语料入库"""
+        import corpus_sources
+        plat = (platform or "").strip().lower()
+        sources = corpus_sources.get_external_sources(platform=plat)
+        if source_id:
+            sources = [s for s in sources if s.get("id") == source_id]
+        if not sources:
+            return {"scraped_count": 0, "added_count": 0, "updated_count": 0, "added_ids": [], "error": f"尚未配置 {plat} 采集源"}
+
+        all_items = []
+        errors = []
+        for s in sources:
+            val = s.get("value") or ""
+            st = s.get("source_type") or "search"
+            min_score = int(s.get("min_score") or 0)
+            try:
+                if plat == "reddit":
+                    res = corpus_sources.fetch_reddit_source(val, source_type=st, time_range=time_range, min_score=min_score, max_count=max_count)
+                elif plat == "youtube":
+                    res = corpus_sources.fetch_youtube_source(val, source_type=st, time_range=time_range, max_count=max_count)
+                elif plat == "tiktok":
+                    res = corpus_sources.fetch_tiktok_source(val, source_type=st, max_count=max_count)
+                else:
+                    res = {"items": [], "error": f"不支持的平台: {plat}"}
+                items = res.get("items") or []
+                if items:
+                    all_items.extend(items)
+                    corpus_sources.update_external_source_count(s["id"], len(items))
+                elif res.get("error"):
+                    errors.append(f"{s.get('name', val)}: {res['error']}")
+            except Exception as e:
+                errors.append(f"{s.get('name', val)}: {e}")
+
+        if all_items:
+            save_res = self.save_imitation_tweets_detailed(all_items)
+            self.log(f"📡 [{plat.upper()}] 语料采集完成：扫描 {len(all_items)} 条，新增 {save_res['added_count']} 条！", "success")
+            return {
+                "scraped_count": len(all_items),
+                "added_count": save_res["added_count"],
+                "updated_count": save_res["updated_count"],
+                "added_ids": save_res["added_ids"],
+                "error": "; ".join(errors) if errors else "",
+            }
+        return {
+            "scraped_count": 0,
+            "added_count": 0,
+            "updated_count": 0,
+            "added_ids": [],
+            "error": "; ".join(errors) if errors else f"未能从 {plat} 提取到符合条件的语料",
+        }
+
+    def open_x_composer_with_media(self, text: str, file_paths: list) -> dict:
+        """
+        打开可视化的 X 发推编辑框，自动填入改写文案并上传本地原视频/原图片，
+        窗口保持打开供用户最后一眼确认后点击发布。
+        """
+        clean_text = (text or "").strip()
+        valid_files = [p for p in (file_paths or []) if p and os.path.exists(p)]
+        if not clean_text and not valid_files:
+            return {"success": False, "error": "文案和媒体文件不能同时为空"}
+
+        ready_evt = threading.Event()
+        result_box = {"success": False, "error": "", "message": ""}
+
+        def _composer_worker():
+            try:
+                with sync_playwright() as p:
+                    launch_args = [
+                        "--disable-blink-features=AutomationControlled",
+                        "--no-sandbox",
+                        "--disable-features=Translate",
+                        "--disable-translate",
+                    ]
+                    auth_token = getattr(config, "TWITTER_AUTH_TOKEN", "").strip()
+                    ct0 = getattr(config, "TWITTER_CT0", "").strip()
+                    browser = None
+                    context = None
+                    close_context_directly = False
+
+                    # 若后台运行中或存在持久化目录冲突，优先用无状态浏览器+Cookie免登，避免 ProcessSingleton 冲突
+                    if not auth_token and not self.is_running and os.path.exists(getattr(config, "PROFILE_DIR", "")):
+                        try:
+                            context = config.launch_persistent_context_with_fallback(
+                                p,
+                                config.PROFILE_DIR,
+                                log_fn=self.log,
+                                headless=False,
+                                viewport={"width": 1200, "height": 860},
+                                args=launch_args,
+                            )
+                            close_context_directly = True
+                        except Exception:
+                            context = None
+
+                    if context is None:
+                        browser = config.launch_browser_with_fallback(p, log_fn=self.log, headless=False, args=launch_args)
+                        context = browser.new_context(viewport={"width": 1200, "height": 860})
+
+                    if auth_token:
+                        cookies = [
+                            {"name": "auth_token", "value": auth_token, "domain": ".x.com", "path": "/", "secure": True, "httpOnly": True, "sameSite": "None"},
+                            {"name": "auth_token", "value": auth_token, "domain": ".twitter.com", "path": "/", "secure": True, "httpOnly": True, "sameSite": "None"},
+                        ]
+                        if ct0:
+                            cookies.extend([
+                                {"name": "ct0", "value": ct0, "domain": ".x.com", "path": "/", "secure": True, "httpOnly": False},
+                                {"name": "ct0", "value": ct0, "domain": ".twitter.com", "path": "/", "secure": True, "httpOnly": False},
+                            ])
+                        try:
+                            context.add_cookies(cookies)
+                        except Exception:
+                            pass
+
+                    page = context.pages[0] if (close_context_directly and context.pages) else context.new_page()
+                    page.goto("https://x.com/compose/post", timeout=35000)
+                    page.wait_for_load_state("domcontentloaded")
+                    time.sleep(1.5)
+
+                    cur_url = page.url or ""
+                    if "login" in cur_url or "i/flow" in cur_url:
+                        result_box["error"] = "Twitter 未登录或 Cookie 已失效，请在刚打开的窗口中登录或先在工作台右上角配置 Cookie"
+                        ready_evt.set()
+                    else:
+                        try:
+                            textarea = page.locator('[data-testid="tweetTextarea_0"]').first
+                            textarea.wait_for(state="visible", timeout=15000)
+                            if clean_text:
+                                textarea.click()
+                                time.sleep(0.3)
+                                try:
+                                    textarea.fill(clean_text)
+                                except Exception:
+                                    pass
+                                try:
+                                    val = textarea.inner_text().strip()
+                                    if not val:
+                                        page.keyboard.insert_text(clean_text)
+                                except Exception:
+                                    pass
+                                time.sleep(0.4)
+
+                            if valid_files:
+                                file_input = page.locator('input[data-testid="fileInput"], input[type="file"]').first
+                                file_input.set_input_files(valid_files)
+                                time.sleep(2.5)
+
+                            result_box["success"] = True
+                            result_box["message"] = (
+                                f"已打开 X 发推窗口并自动填入文案"
+                                + (f" + 上传 {len(valid_files)} 个原媒体文件，请在浏览器中确认后点击 Post！" if valid_files else "！")
+                            )
+                            ready_evt.set()
+                        except Exception as inner_e:
+                            result_box["error"] = f"打开发推框并填表失败: {inner_e}"
+                            ready_evt.set()
+
+                    # 保持可视化浏览器开启，直到用户关闭所有标签页
+                    while True:
+                        try:
+                            if not context.pages or all(pg.is_closed() for pg in context.pages):
+                                break
+                        except Exception:
+                            break
+                        time.sleep(1.0)
+
+                    try:
+                        if close_context_directly:
+                            context.close()
+                        elif browser:
+                            browser.close()
+                    except Exception:
+                        pass
+            except Exception as e:
+                result_box["error"] = f"启动 X 发推窗口异常: {e}"
+                ready_evt.set()
+
+        t = threading.Thread(target=_composer_worker, daemon=True)
+        t.start()
+        ready_evt.wait(timeout=45)
+        if not ready_evt.is_set():
+            return {"success": False, "error": "打开发推窗口超时，请检查代理或浏览器状态"}
+        return result_box
 
     def start(self) -> bool:
         with self.lock:

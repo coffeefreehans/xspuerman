@@ -7,6 +7,7 @@ import time
 import threading
 from typing import Dict, Any, Optional, List, Tuple
 from bs4 import BeautifulSoup
+import config
 
 CHALLENGE_KEYWORDS = [
     "系统正在检测当前网络环境",
@@ -64,18 +65,11 @@ def _fetch_html_via_playwright(url: str, timeout: int = 25) -> Tuple[Optional[st
         try:
             from playwright.sync_api import sync_playwright
             with sync_playwright() as p:
-                browser = None
-                try:
-                    browser = p.chromium.launch(
-                        channel="chrome",
-                        headless=True,
-                        args=["--disable-blink-features=AutomationControlled", "--no-sandbox"]
-                    )
-                except Exception:
-                    browser = p.chromium.launch(
-                        headless=True,
-                        args=["--disable-blink-features=AutomationControlled", "--no-sandbox"]
-                    )
+                browser = config.launch_browser_with_fallback(
+                    p,
+                    headless=True,
+                    args=["--disable-blink-features=AutomationControlled", "--no-sandbox"]
+                )
 
                 context = browser.new_context(
                     user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
@@ -350,7 +344,9 @@ def extract_content_from_url(url: str, timeout: int = 15) -> Dict[str, Any]:
     # === 阶段一：极速 HTTP 抓取 ===
     try:
         req = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        proxies = config.get_requests_proxies(url)
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler(proxies)) if proxies else urllib.request.build_opener()
+        with opener.open(req, timeout=timeout) as resp:
             content_type = resp.headers.get("Content-Type", "")
             raw_data = resp.read()
 
@@ -473,7 +469,9 @@ def _extract_twitter_content(username: str, tweet_id: str, original_url: str, ti
     try:
         api_url = f"https://api.fxtwitter.com/{username}/status/{tweet_id}"
         req = urllib.request.Request(api_url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        proxies = config.get_requests_proxies(api_url)
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler(proxies)) if proxies else urllib.request.build_opener()
+        with opener.open(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             tweet = data.get("tweet", {})
             text = tweet.get("text", "")
@@ -523,7 +521,9 @@ def _extract_twitter_content(username: str, tweet_id: str, original_url: str, ti
     try:
         oembed_url = f"https://publish.twitter.com/oembed?url={urllib.parse.quote(original_url)}"
         req = urllib.request.Request(oembed_url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        proxies = config.get_requests_proxies(oembed_url)
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler(proxies)) if proxies else urllib.request.build_opener()
+        with opener.open(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             html_chunk = data.get("html", "")
             soup = BeautifulSoup(html_chunk, "html.parser")

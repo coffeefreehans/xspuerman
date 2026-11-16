@@ -16,9 +16,10 @@ def run_login():
     print("[*] 请在弹出的浏览器中登录你的 Twitter (X) 账号...")
 
     with sync_playwright() as p:
-        browser_context = p.chromium.launch_persistent_context(
-            user_data_dir=config.PROFILE_DIR,
-            channel=config.BROWSER_CHANNEL,
+        browser_context = config.launch_persistent_context_with_fallback(
+            p,
+            config.PROFILE_DIR,
+            log_fn=print,
             headless=False,
             args=[
                 "--disable-blink-features=AutomationControlled",

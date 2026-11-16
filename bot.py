@@ -205,9 +205,10 @@ class ReplyBot:
         print("=" * 60)
 
         with sync_playwright() as p:
-            browser_context = p.chromium.launch_persistent_context(
-                user_data_dir=config.PROFILE_DIR,
-                channel=config.BROWSER_CHANNEL,
+            browser_context = config.launch_persistent_context_with_fallback(
+                p,
+                config.PROFILE_DIR,
+                log_fn=print,
                 headless=config.HEADLESS,
                 viewport={"width": 1280, "height": 800},
                 args=[

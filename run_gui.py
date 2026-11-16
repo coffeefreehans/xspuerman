@@ -132,6 +132,12 @@ def stop_tray_icon():
             _tray_icon = None
 
 def launch():
+    try:
+        import updater
+        updater.cleanup_old_update_artifacts()
+    except Exception:
+        pass
+
     # 命令行快速授权模式
     if "--login" in sys.argv:
         from login_helper import run_login
