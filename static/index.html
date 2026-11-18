@@ -1110,13 +1110,13 @@
         </div>
       </div>
 
-      <!-- Tab: AI 改写 (Twitter 爆款推文重构) -->
+      <!-- Tab: 发帖管理 (Twitter 推文重构与发布) -->
       <div v-show="activeTab === 'rewrite'" class="space-y-5">
         <!-- 顶部操作卡片 -->
         <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-4">
           <div class="border-b border-[#1f293d] pb-3 flex flex-wrap justify-between items-center gap-3">
             <h3 class="text-sm font-bold text-white flex items-center gap-2">
-              <span>✍️</span> 推文 AI 改写
+              <span>✍️</span> 推文发帖管理
             </h3>
             <div class="flex items-center gap-2">
               <span class="text-xs text-slate-400">示例：</span>
@@ -1126,8 +1126,8 @@
               <button @click="fillRewriteSample('biz')" class="px-2.5 py-1 text-xs rounded-lg bg-[#182030] hover:bg-[#202b40] text-amber-400 border border-[#2a3752] transition">
                 💡 商业洞察
               </button>
-              <button @click="fillRewriteSample('fun')" class="px-2.5 py-1 text-xs rounded-lg bg-[#182030] hover:bg-[#202b40] text-emerald-400 border border-[#2a3752] transition">
-                🤣 现实吐槽
+              <button @click="fillRewriteSample('tool')" class="px-2.5 py-1 text-xs rounded-lg bg-[#182030] hover:bg-[#202b40] text-emerald-400 border border-[#2a3752] transition">
+                🛠️ 开源工具
               </button>
               <button v-if="rewriteInput" @click="rewriteInput = ''; rewriteResults = []; rewriteFinalText = ''; activeRewriteVersionIdx = 0" class="px-2.5 py-1 text-xs rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 transition">
                 清空
@@ -1161,38 +1161,58 @@
           </div>
 
           <!-- 定制选项与参数 -->
-          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-3.5 p-3.5 bg-[#182030]/60 rounded-xl border border-[#232d42]">
-            <div class="lg:col-span-2">
-              <label class="text-xs text-slate-300 block mb-1.5 font-medium">🌐 输出语言</label>
-              <select v-model="rewriteLanguage"
-                      class="w-full bg-[#111622] border border-[#2a3752] hover:border-purple-500/50 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500 cursor-pointer">
-                <option value="zh">🇨🇳 中文 (默认)</option>
-                <option value="en">🇺🇸 英语 (English)</option>
-              </select>
-            </div>
+          <div class="p-3.5 bg-[#182030]/60 rounded-xl border border-[#232d42] space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <!-- 篇幅长度设置 (280, 500, 1000, 1500, >=1500) -->
+              <div class="flex flex-wrap items-center gap-2">
+                <label class="text-xs text-slate-300 font-medium flex items-center gap-1">
+                  <span>📏</span> 篇幅设置:
+                </label>
+                <div class="inline-flex rounded-lg bg-[#111622] p-0.5 border border-[#2a3752]">
+                  <button v-for="opt in lengthOptions" :key="opt.value"
+                          type="button"
+                          @click="rewriteTargetLength = opt.value"
+                          :class="rewriteTargetLength === opt.value
+                            ? 'bg-purple-600 text-white font-semibold shadow-sm'
+                            : 'text-slate-400 hover:text-slate-200'"
+                          class="px-2.5 py-1 text-xs rounded-md transition cursor-pointer">
+                    {{ opt.label }}
+                  </button>
+                </div>
+              </div>
 
-            <div class="lg:col-span-4">
-              <label class="text-xs text-slate-300 block mb-1.5 font-medium">✨ 附加元素</label>
-              <div class="flex flex-wrap items-center gap-3 pt-1.5">
+              <!-- 输出语言 -->
+              <div class="flex items-center gap-1.5">
+                <label class="text-xs text-slate-300 font-medium whitespace-nowrap">🌐 语言:</label>
+                <select v-model="rewriteLanguage"
+                        class="bg-[#111622] border border-[#2a3752] hover:border-purple-500/50 rounded-lg px-2.5 py-1 text-xs text-white focus:outline-none focus:border-purple-500 cursor-pointer">
+                  <option value="zh">🇨🇳 中文 (默认)</option>
+                  <option value="en">🇺🇸 英语 (English)</option>
+                </select>
+              </div>
+
+              <!-- 附加元素 -->
+              <div class="flex flex-wrap items-center gap-3">
+                <span class="text-xs text-slate-300 font-medium">✨ 附加:</span>
                 <label class="flex items-center space-x-1.5 text-xs text-slate-300 cursor-pointer">
                   <input type="checkbox" v-model="rewriteOptions.include_tags" class="rounded bg-[#111622] border-slate-700 text-purple-500 focus:ring-0">
-                  <span>#Tag话题</span>
+                  <span>#Tag</span>
                 </label>
                 <label class="flex items-center space-x-1.5 text-xs text-slate-300 cursor-pointer">
                   <input type="checkbox" v-model="rewriteOptions.include_emojis" class="rounded bg-[#111622] border-slate-700 text-purple-500 focus:ring-0">
-                  <span>视觉 Emoji</span>
+                  <span>Emoji</span>
                 </label>
                 <label class="flex items-center space-x-1.5 text-xs text-slate-300 cursor-pointer">
                   <input type="checkbox" v-model="rewriteOptions.include_cta" class="rounded bg-[#111622] border-slate-700 text-purple-500 focus:ring-0">
-                  <span>末尾互动 (CTA)</span>
+                  <span>末尾互动</span>
                 </label>
               </div>
             </div>
 
-            <div class="lg:col-span-6">
-              <label class="text-xs text-slate-300 block mb-1.5 font-medium">补充要求 (选填)</label>
-              <input v-model="rewriteCustom" placeholder="例如：增加第一人称经历、语气尖锐一点..."
-                     class="w-full bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500 placeholder-slate-500">
+            <!-- 补充要求 -->
+            <div>
+              <input v-model="rewriteCustom" placeholder="补充要求 (选填，例如：突出核心痛点与避坑点、客观对比优缺点...)"
+                     class="w-full bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-purple-500 placeholder-slate-500">
             </div>
           </div>
 
@@ -2539,26 +2559,45 @@
           <!-- 右侧核心区：顶部引擎控制 + 精简版本切换条 + 独享大空间最终编辑器 + 底部操作条 -->
           <div class="flex-1 min-w-0 flex flex-col overflow-hidden bg-[#111622]">
             <!-- 1. 顶部固定：AI 智能改写引擎 -->
-            <div class="flex-shrink-0 border-b border-[#1f293d] px-4 sm:px-5 py-2 bg-[#151c2c] space-y-1.5">
+            <div class="flex-shrink-0 border-b border-[#1f293d] px-4 sm:px-5 py-2 bg-[#151c2c] space-y-2">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex items-center gap-2">
                   <span class="text-xs font-bold text-white flex items-center gap-1.5">
                     <span>⚡</span> AI 改写
                   </span>
                 </div>
-                <div class="flex items-center gap-1.5">
-                  <label class="text-[11px] text-slate-300 font-medium whitespace-nowrap">🌐 输出语言</label>
-                  <select v-model="imitateLanguage"
-                          class="bg-[#111622] border border-[#2a3752] hover:border-amber-500/50 rounded-lg px-2.5 py-1 text-xs text-white focus:outline-none focus:border-amber-500 cursor-pointer">
-                    <option value="zh">🇨🇳 中文 (默认)</option>
-                    <option value="en">🇺🇸 英语 (English)</option>
-                  </select>
+                <div class="flex flex-wrap items-center gap-2.5">
+                  <!-- 篇幅字数选择器 -->
+                  <div class="flex items-center gap-1.5">
+                    <label class="text-[11px] text-slate-300 font-medium whitespace-nowrap">📏 篇幅:</label>
+                    <div class="inline-flex rounded-lg bg-[#111622] p-0.5 border border-[#2a3752]">
+                      <button v-for="opt in lengthOptions" :key="opt.value"
+                              type="button"
+                              @click="imitateTargetLength = opt.value"
+                              :class="imitateTargetLength === opt.value
+                                ? 'bg-amber-500 text-slate-950 font-bold shadow-sm'
+                                : 'text-slate-400 hover:text-slate-200'"
+                              class="px-2 py-0.5 text-[11px] rounded transition cursor-pointer">
+                        {{ opt.label }}
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- 输出语言 -->
+                  <div class="flex items-center gap-1">
+                    <label class="text-[11px] text-slate-300 font-medium whitespace-nowrap">🌐 语言:</label>
+                    <select v-model="imitateLanguage"
+                            class="bg-[#111622] border border-[#2a3752] hover:border-amber-500/50 rounded-lg px-2 py-0.5 text-xs text-white focus:outline-none focus:border-amber-500 cursor-pointer">
+                      <option value="zh">🇨🇳 中文</option>
+                      <option value="en">🇺🇸 英语</option>
+                    </select>
+                  </div>
                 </div>
               </div>
 
               <!-- 自定义指令输入框 + 生成按钮 -->
               <div class="flex gap-2">
-                <input type="text" v-model="imitateCustomInstruction" placeholder="可选输入额外改写要求 (例如: 增加第一人称经历、多点自嘲、针对年轻打工人...)"
+                <input type="text" v-model="imitateCustomInstruction" placeholder="可选输入额外改写要求 (例如: 突出开源协议与避坑点、客观专业...)"
                        class="flex-1 bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-500">
                 <button @click="generateImitateRewrite" :disabled="isGeneratingImitateRewrite"
                         class="bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 disabled:opacity-50 text-slate-950 font-bold text-xs px-4 py-1.5 rounded-lg transition shadow flex items-center gap-1 whitespace-nowrap">
@@ -2632,7 +2671,7 @@
                 </div>
 
                 <textarea v-model="imitateFinalText"
-                          placeholder="在此编辑推文内容，或点击上方 AI 改写生成方案..."
+                          placeholder="在此编辑推文内容，或点击上方生成 5 套方案..."
                           class="w-full flex-1 min-h-0 bg-[#0e1420] border border-[#2a3752] rounded-xl px-3.5 py-2.5 text-[13px] text-white leading-[1.55] focus:outline-none focus:border-amber-500 resize-none"></textarea>
 
                 <!-- Emoji 快捷输入栏 -->
@@ -2976,7 +3015,7 @@
           { id: 'console', name: '实时控制台', icon: '💻' },
           { id: 'targets', name: '采集源管理', icon: '🎯' },
           { id: 'imitation', name: '语料素材库', icon: '🔥' },
-          { id: 'rewrite', name: 'AI 改写', icon: '✍️' },
+          { id: 'rewrite', name: '发帖管理', icon: '✍️' },
           { id: 'sandbox', name: 'AI 评论', icon: '💬' },
           { id: 'history', name: '评论历史', icon: '📜' }
         ];
@@ -3113,6 +3152,25 @@
         const rewriteStyle = ref('all');
         const rewriteLanguage = ref('zh');
         const rewriteResultLanguage = ref('');
+        const LENGTH_OPTIONS = [
+          { value: '280', label: '280以内' },
+          { value: '500', label: '500以内' },
+          { value: '1000', label: '1000以内' },
+          { value: '1500', label: '1500以内' },
+          { value: '>=1500', label: '≥1500' }
+        ];
+        const lengthOptions = ref(LENGTH_OPTIONS);
+        const rewriteTargetLength = ref(localStorage.getItem('rewriteTargetLength') || '500');
+        const imitateTargetLength = ref(localStorage.getItem('rewriteTargetLength') || '500');
+
+        watch(rewriteTargetLength, (val) => {
+          try { localStorage.setItem('rewriteTargetLength', val); } catch (e) {}
+          if (imitateTargetLength.value !== val) imitateTargetLength.value = val;
+        });
+        watch(imitateTargetLength, (val) => {
+          try { localStorage.setItem('rewriteTargetLength', val); } catch (e) {}
+          if (rewriteTargetLength.value !== val) rewriteTargetLength.value = val;
+        });
         const rewriteOptions = ref({
           include_tags: true,
           include_emojis: true,
@@ -3146,8 +3204,8 @@
             rewriteInput.value = '今天早间，微软官方正式宣布已将 Copilot 全面整合进 Windows 11 底层内核，彻底取代了原本的传统任务栏搜索与小组件系统，首批面向全球用户灰度推送。';
           } else if (type === 'biz') {
             rewriteInput.value = '根据彭博社披露的最新财报，英伟达最新一代芯片的单颗利润率已经突破 85%，但硅谷大多数初创 AI 软件公司的毛利率却在从 70% 骤降至不足 20%，算力巨头正在吸干整个应用层的利润。';
-          } else if (type === 'fun') {
-            rewriteInput.value = '周一早晨 8 点半的地铁早高峰，所有人面无表情地挤在车厢里刷手机，突然看到一条热搜说人工智能将在三年内让人类每周只工作三天。车厢里甚至没有人笑一下，因为大家都知道，哪怕只工作三天，也轮不到自己准时下班。';
+          } else if (type === 'tool' || type === 'fun') {
+            rewriteInput.value = 'GitHub 上出现了一个名为 stickman-video-director 的开源项目，不到两周获得了 4.2k Star。它允许开发者仅凭一段文字脚本，全自动调用开源音视频管线生成火柴人解说动画，支持本地离线渲染且完全遵循 MIT 协议。';
           }
           rewriteError.value = '';
         };
@@ -3200,7 +3258,8 @@
                 include_cta: rewriteOptions.value.include_cta,
                 custom_instruction: rewriteCustom.value.trim(),
                 language: rewriteLanguage.value || 'zh',
-                is_premium: !!status.value.is_premium
+                is_premium: !!status.value.is_premium,
+                target_length: rewriteTargetLength.value || '500'
               })
             });
             const data = await res.json();
@@ -4210,7 +4269,8 @@
                 include_cta: true,
                 custom_instruction: imitateCustomInstruction.value.trim(),
                 language: imitateLanguage.value || 'zh',
-                is_premium: !!status.value.is_premium
+                is_premium: !!status.value.is_premium,
+                target_length: imitateTargetLength.value || '500'
               })
             });
             const data = await res.json();
@@ -5289,6 +5349,9 @@
           deleteHistoryItem,
           batchDeleteHistory,
           clearAllHistory,
+          lengthOptions,
+          rewriteTargetLength,
+          imitateTargetLength,
           rewriteInput,
           rewriteStyle,
           rewriteLanguage,

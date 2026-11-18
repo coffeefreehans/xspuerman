@@ -1117,6 +1117,47 @@ def _extract_versions_json(raw_output: str) -> list:
         return []
 
 
+def _resolve_length_target(target_len_str: str, is_premium: bool = True, custom_instruction: str = "") -> dict:
+    raw = str(target_len_str or "").strip().lower()
+    if raw in ["280", "short", "短推", "短"]:
+        tier = "280"
+        zh_rule = "【字数要求】：所有方案推文正文严格控制在 280 字符以内（<= 280 字符，绝对不得超过 280 字符，短小精练，零废话）。"
+        en_rule = "【LENGTH LIMIT】：Every post must strictly stay within 280 characters total (<= 280 chars, zero filler)."
+        is_long = False
+    elif raw in ["1000", "long", "长帖"]:
+        tier = "1000"
+        zh_rule = "【字数要求】：所有方案推文正文控制在 1000 字以内（<= 1000 字，根据素材事实自然阐述，讲透即止，无需刻意硬凑写满，但最高绝对不可超 1000 字）。"
+        en_rule = "【LENGTH LIMIT】：Every post must stay within 1000 words maximum (<= 1000 words, natural pacing, no artificial fluff)."
+        is_long = True
+    elif raw in ["1500", "column", "专栏"]:
+        tier = "1500"
+        zh_rule = "【字数要求】：所有方案推文正文控制在 1500 字以内（<= 1500 字，根据素材事实自然阐述，讲透即止，无需刻意硬凑写满，但最高绝对不可超 1500 字）。"
+        en_rule = "【LENGTH LIMIT】：Every post must stay within 1500 words maximum (<= 1500 words, no artificial fluff)."
+        is_long = True
+    elif raw in [">=1500", ">1500", "1500+", "2000", "超长", "mega"]:
+        tier = ">=1500"
+        zh_rule = "【字数要求】：所有方案推文正文展开为 1500 字以上的超长深度长文（>= 1500 字，充实展开事实细节与深度推演）。"
+        en_rule = "【LENGTH REQUIREMENT】：Every post should be an in-depth breakdown reaching 1500+ words."
+        is_long = True
+    else:  # "500" 默认
+        tier = "500"
+        zh_rule = "【字数要求】：所有方案推文正文控制在 500 字以内（<= 500 字，根据素材事实自然阐述，讲透即止，无需刻意硬凑写满，但最高绝对不可超 500 字）。"
+        en_rule = "【LENGTH LIMIT】：Every post must stay within 500 words maximum (<= 500 words, natural pacing, no artificial fluff)."
+        is_long = True
+
+    timeout_pass1 = 65 if tier in ["1000", "1500", ">=1500"] else 45
+    timeout_pass2 = 50 if tier in ["1000", "1500", ">=1500"] else 35
+
+    return {
+        "tier": tier,
+        "is_long": is_long,
+        "zh_rule": zh_rule,
+        "en_rule": en_rule,
+        "timeout_pass1": timeout_pass1,
+        "timeout_pass2": timeout_pass2,
+    }
+
+
 def _humanize_rewrite_versions(
     versions: list,
     original_text: str,
@@ -1126,6 +1167,7 @@ def _humanize_rewrite_versions(
     style: str,
     custom_instruction: str = "",
     is_premium: bool = False,
+    target_length: str = "500",
 ) -> tuple:
     """
     嵌入式 Humanizer 二次去味润色 Pass（严格对应 humanizer SKILL.md 四步审稿法）：
@@ -1144,14 +1186,20 @@ def _humanize_rewrite_versions(
         for idx, v in enumerate(versions)
     ]
 
-    has_long_drafts = any(len(str(v.get("content", ""))) > 260 for v in versions)
-    long_kw = ["长", "字", "篇", "详细", "展开", "深度", "拆解", "多写", "long", "expand", "detail"]
-    user_wants_long = bool(custom_instruction and any(k in custom_instruction.lower() for k in long_kw))
-    is_long_mode = bool(is_premium and (has_long_drafts or user_wants_long))
+    target = str(target_length or "500").strip().lower()
+    if target in ["280", "short", "短", "短推"]:
+        is_long_mode = False
+    elif target in ["500", "1000", "1500", ">=1500", ">1500", "1500+"]:
+        is_long_mode = True
+    else:
+        has_long_drafts = any(len(str(v.get("content", ""))) > 260 for v in versions)
+        long_kw = ["长", "字", "篇", "详细", "展开", "深度", "拆解", "多写", "long", "expand", "detail"]
+        user_wants_long = bool(custom_instruction and any(k in custom_instruction.lower() for k in long_kw))
+        is_long_mode = bool(is_premium and (has_long_drafts or user_wants_long))
 
     if lang == "en":
         if is_long_mode:
-            len_rule = f"Account is X Premium long-form mode (NO 280-char limit): keep detailed breakdowns, facts, and reasoning intact{f' satisfying user direction: {custom_instruction}' if custom_instruction else ''}; do NOT compress or trim down long-form posts."
+            len_rule = f"Account is X Premium long-form mode (target length tier: {target} words, NO 280-char limit): keep detailed breakdowns, facts, reasoning, and substantial length intact{f' satisfying user direction: {custom_instruction}' if custom_instruction else ''}; do NOT compress or trim down long-form posts."
             para_rule = "Maintain clean, readable multi-paragraph structure (at least 1 blank line \\n\\n between beats); do NOT collapse or cut paragraphs."
         elif is_premium:
             len_rule = "Account is X Premium (NO 280-char limit): keep every fact and concrete reasoning intact without squeezing into 280 chars, while cutting filler."
@@ -1188,13 +1236,13 @@ Constraints:
         )
     else:
         if is_long_mode:
-            len_rule = f"当前账号为 X Premium 会员长推/深度模式（无 280 字符限制）：严格保留长文事实、深度推演与充分篇幅{f'，切实执行用户要求：{custom_instruction}' if custom_instruction else ''}，严禁精简压缩回 200 字以内的短推！"
+            len_rule = f"当前账号为 X Premium 会员长推/深度模式（已明确设定目标篇幅为【{target}】字档位）：严格保留长文事实、深度推演与充分篇幅{f'，切实执行用户要求：{custom_instruction}' if custom_instruction else ''}，各版本均须保留应有体量，严禁大幅精简压缩回短推！"
             para_rule = "保持层次分明、呼吸感良好的自然段落（用 \\n\\n 空行分隔），切忌强行删减压缩篇幅"
         elif is_premium:
             len_rule = "当前账号为 X Premium 会员（无 280 字符限制）：保留充分的真实细节、逻辑与自然节奏，无需硬压到 280 字内，但也严禁凑字数说废话。"
             para_rule = "保留自然短段落并用 \\n\\n 空行分隔，不要挤成一整块"
         else:
-            len_rule = "单条正文不超过 240 字。" if style != "thread" else "保持简短有力的 X 节奏。"
+            len_rule = "单条正文不超过 240 字（受 280 字符物理上限约束）。" if style != "thread" else "保持简短有力的 X 节奏。"
             para_rule = "必须保留 2-3 个短段落并用 \\n\\n 空行分隔，不要挤成一整块"
         emoji_rule = "最多自然保留 1-2 个应景 Emoji，禁止滥用符号。" if include_emojis else "不使用任何 Emoji。"
         custom_line = f"\n额外核心约束（最高优先级）：{custom_instruction}" if custom_instruction else ""
@@ -1221,7 +1269,10 @@ Constraints:
             f"待去味润色的 5 条初稿：\n{json.dumps(draft_items, ensure_ascii=False)}"
         )
 
-    raw_polished, err_msg = _invoke_llm(humanizer_sys, humanizer_user, temperature=0.72, timeout=35)
+    pass2_timeout = 50 if is_long_mode else 35
+    raw_polished, err_msg = _invoke_llm(humanizer_sys, humanizer_user, temperature=0.72, timeout=pass2_timeout)
+    if err_msg or not raw_polished:
+        return versions, False
     if err_msg or not raw_polished:
         return versions, False
 
@@ -1258,12 +1309,13 @@ def rewrite_tweet(
     custom_instruction: str = "",
     language: str = "zh",
     is_premium: bool = None,
+    target_length: str = "500",
 ) -> dict:
     """
     智能推特爆款改写引擎 (Humanizer 双轮去味版)：
     Pass 1 按 5 种差异化人类创作者视角生成初稿；
     Pass 2 内置 Humanizer §1-§22 审稿润色 + 本地硬规则清洗，确保达到真人水准。
-    自动依据账号是否为 X Premium 会员决定是否受 280 字符限制（会员无 280 字符限制）。
+    自动依据账号是否为 X Premium 会员与目标篇幅（280, 500, 1000, 1500, >=1500）动态调整字数要求与深度。
     支持输出语言选择：'zh'（默认中文） / 'en'（英文）。
     """
     has_custom_key = config.LLM_API_KEY and config.LLM_API_KEY != "your_api_key_here" and not config.LLM_API_KEY.startswith("sk-xxxx")
@@ -1274,17 +1326,16 @@ def rewrite_tweet(
         is_premium = bool(getattr(config, "TWITTER_IS_PREMIUM", False))
     lang = _normalize_rewrite_language(language)
 
-    long_kw = ["长", "字", "篇", "详细", "展开", "深度", "拆解", "多写", "long", "expand", "detail"]
-    user_wants_long = bool(custom_instruction and any(k in custom_instruction.lower() for k in long_kw))
+    len_info = _resolve_length_target(target_length, is_premium, custom_instruction)
 
     if lang == "en":
         style_desc_map = {
-            "all": "Output 5 distinctly different authentic human creator angles (zero AI clichés):\n1. [🔥 First-Person Viral Hook] (Personal experience, authentic creator voice, high dwell time)\n2. [🤣 Sharp & Witty Roast] (Razor-sharp sarcasm, dry humor, authentic X tone)\n3. [🧠 Plain-English Breakdown] (Zero-fluff insider takeaway in uneven conversational prose)\n4. [👀 Story Twist & Intrigue] (Concrete micro-scene + unexpected reveal)\n5. [💬 Punchy CTA & Question] (Ultra-short polarizing hot take that sparks replies)",
-            "viral": "Focus on [🔥 First-Person Viral Hook]: specific observation first line, relatable creator lens, clean line breaks, raw human voice.",
-            "humor": "Focus on [🤣 Sharp & Witty Roast]: razor-sharp dry wit, relatable irony, natural X voice — never corny or robotic.",
-            "insight": "Focus on [🧠 Plain-English Breakdown]: strip corporate fluff, explain underlying incentives in plain English without bullet-label templates.",
-            "curiosity": "Focus on [👀 Story Twist & Intrigue]: open with a concrete micro-scene or dialogue, build tension, reveal a factual twist.",
-            "thread": "Focus on [💬 Punchy CTA & Question]: 2-3 punchy lines exposing a stark tension, ending on an open-ended debate question."
+            "all": "Output 5 distinctly different authentic human creator angles (zero marketing fluff & zero AI clichés):\n1. [🛠️ Tool Deep-Dive] (Concrete breakdown of how it works, the core pain point solved, and underlying mechanics)\n2. [💡 Contrarian Take] (Cutting through industry hype with sober skepticism, counter-intuitive insight, and independent thinking)\n3. [📌 TL;DR Summary] (3-5 line punchy briefing of core facts, specs, and essential takeaways with zero filler)\n4. [🧵 Playbook & Gotchas] (Hard-won practical advice, hidden traps, licensing notes, and best practices from a builder's perspective)\n5. [🤔 Open Dilemma] (A thoughtful trade-off or philosophical scenario that invites high-signal replies from peers)",
+            "viral": "Focus on [🛠️ Tool Deep-Dive]: concrete utility, solving a real bottleneck, clean breakdown, high bookmark value.",
+            "humor": "Focus on [💡 Contrarian Take]: sober skepticism poking holes in industry hype and groupthink.",
+            "insight": "Focus on [🛠️ Tool Deep-Dive]: unpack underlying mechanics and trade-offs in conversational prose.",
+            "curiosity": "Focus on [🧵 Playbook & Gotchas]: practical traps, edge cases, and actionable advice.",
+            "thread": "Focus on [🤔 Open Dilemma]: a genuine trade-off question that demands a thoughtful stance."
         }
         style_guide = style_desc_map.get(style, style_desc_map["all"])
 
@@ -1294,50 +1345,27 @@ def rewrite_tweet(
         else:
             elements.append("Do NOT use emojis; keep clean plain text.")
         if include_tags:
-            elements.append("Include 1-3 relevant English X hashtags in JSON 'tags' (e.g., #AI, #Tech, #BuildInPublic).")
+            elements.append("Include 1-3 relevant English X hashtags in JSON 'tags' (e.g., #Tech, #BuildInPublic, #Dev).")
         else:
             elements.append("Do NOT include any #hashtags anywhere in 'content', and set JSON 'tags' to [].")
         if include_cta:
             elements.append("End with a natural, conversational question or sharp angle that invites replies.")
         else:
             elements.append("Stop cleanly on the final concrete detail without tacking on dramatic slogans.")
-        if is_premium:
-            if user_wants_long:
-                elements.append(
-                    f"Account is X Premium (NO 280-char limit): strictly fulfill user's length/depth instruction: '{custom_instruction}'. "
-                    "Fully expand concrete scenes, breakdown details, and reasoning into 400-1000+ words across multiple clear paragraphs; do NOT squeeze into a short tweet."
-                )
-                en_ver3_style_name = "🧠 Deep-Dive Long Post"
-                en_ver3_content_hint = f"Conversational insider breakdown fully fulfilling user requirement ({custom_instruction}) with 400-1000+ words"
-                en_ver3_char_target = 650
-            else:
-                elements.append(
-                    "Account is X Premium (NO 280-char limit): expand Version 3 into a deep-dive long post (350-650 chars), while keeping others snappy (140-280 chars)."
-                )
-                en_ver3_style_name = "🧠 Deep-Dive Long Post"
-                en_ver3_content_hint = "Conversational insider takeaway with varied sentence length and rich details (350-650 chars)"
-                en_ver3_char_target = 450
-        elif style != "thread":
-            elements.append("Keep each tweet crisp: strictly <= 260 chars total (including tags) for X's 280-char limit.")
-            en_ver3_style_name = "🧠 Plain Breakdown"
-            en_ver3_content_hint = "Conversational insider takeaway with varied sentence length (no bold labels or triads)"
-            en_ver3_char_target = 210
-        else:
-            en_ver3_style_name = "🧠 Plain Breakdown"
-            en_ver3_content_hint = "Conversational insider takeaway with varied sentence length"
-            en_ver3_char_target = 210
+
+        elements.append(len_info["en_rule"])
         if custom_instruction:
             elements.append(f"Additional user direction (execute entirely in English, HIGHEST PRIORITY): {custom_instruction}")
 
         elements_text = "\n".join([f"- {e}" for e in elements])
-        en_tags_1 = json.dumps(["#Tech", "#Life"] if include_tags else [])
-        en_tags_2 = json.dumps(["#Roast", "#Irony"] if include_tags else [])
-        en_tags_3 = json.dumps(["#Insights", "#Strategy"] if include_tags else [])
-        en_tags_4 = json.dumps(["#Story", "#Truth"] if include_tags else [])
-        en_tags_5 = json.dumps(["#Debate", "#X"] if include_tags else [])
+        en_tags_1 = json.dumps(["#Tech", "#Tools"] if include_tags else [])
+        en_tags_2 = json.dumps(["#Insights", "#Thinking"] if include_tags else [])
+        en_tags_3 = json.dumps(["#TLDR", "#News"] if include_tags else [])
+        en_tags_4 = json.dumps(["#Dev", "#BestPractices"] if include_tags else [])
+        en_tags_5 = json.dumps(["#Discussion", "#X"] if include_tags else [])
 
-        system_prompt = f"""You are a top native English Twitter (X) creator and ghostwriter posting from your phone.
-Transform the user's source material into 5 distinct, authentically human original English X posts.
+        system_prompt = f"""You are a top native English tech builder, developer, and sharp observer posting on Twitter (X).
+Transform the user's source material into 5 high-signal, authentically human original English X posts (zero marketing fluff or AI clichés).
 
 [CRITICAL OUTPUT LANGUAGE RULE]:
 - Write 100% in natural, idiomatic English inside "content" and "tags" (zero Chinese characters even if the source is Chinese).
@@ -1361,53 +1389,48 @@ Output STRICTLY valid JSON matching this schema (no commentary outside JSON):
   "versions": [
     {{
       "id": 1,
-      "style_name": "🔥 First-Person Hook",
-      "funnel_stage": "Broad Relatability",
-      "hook": "Direct concrete opening without staged filler",
-      "algo_advantage": "High Dwell Time + genuine voice",
-      "content": "Natural first-person X post (clean line breaks, zero URLs/dashes/AI clichés)",
-      "tags": {en_tags_1},
-      "char_count": 180
+      "style_name": "🛠️ Tool Deep-Dive",
+      "funnel_stage": "Tool Deep-Dive & Teardown",
+      "hook": "Direct breakdown of underlying mechanics, pain point, and core utility",
+      "algo_advantage": "High Bookmarks + technical creator authority",
+      "content": "Conversational insider teardown explaining mechanics and utility cleanly",
+      "tags": {en_tags_1}
     }},
     {{
       "id": 2,
-      "style_name": "🤣 Sharp Roast",
-      "funnel_stage": "Social Viral",
-      "hook": "Dry irony cutting straight to the contradiction",
-      "algo_advantage": "Repost magnet + organic replies",
-      "content": "Dry, funny X post poking at the absurdity (zero dashes/AI clichés)",
-      "tags": {en_tags_2},
-      "char_count": 165
+      "style_name": "💡 Contrarian Take",
+      "funnel_stage": "Industry Reality & Skepticism",
+      "hook": "Cutting through hype with sober, counter-intuitive observation",
+      "algo_advantage": "High Quote Tweets + insider credibility",
+      "content": "Sharp, rational critique of industry narratives with zero PR fluff",
+      "tags": {en_tags_2}
     }},
     {{
       "id": 3,
-      "style_name": "{en_ver3_style_name}",
-      "funnel_stage": "Deep Authority",
-      "hook": "Exposing underlying incentives in plain English",
-      "algo_advantage": "High Bookmarks + niche trust",
-      "content": "{en_ver3_content_hint}",
-      "tags": {en_tags_3},
-      "char_count": {en_ver3_char_target}
+      "style_name": "📌 TL;DR Summary",
+      "funnel_stage": "High-Efficiency News/Update",
+      "hook": "3-5 lines delivering the essence, specs, and takeaway cleanly",
+      "algo_advantage": "Top completion rate & low-friction reads",
+      "content": "Punchy, scannable briefing with zero filler or throat-clearing",
+      "tags": {en_tags_3}
     }},
     {{
       "id": 4,
-      "style_name": "👀 Story Twist",
-      "funnel_stage": "Suspense & Narrative",
-      "hook": "Micro-scene opening leading to a factual reveal",
-      "algo_advantage": "High completion rate",
-      "content": "Vivid micro-story ending cleanly on the twist itself (no preachy closing moral)",
-      "tags": {en_tags_4},
-      "char_count": 195
+      "style_name": "🧵 Playbook & Gotchas",
+      "funnel_stage": "Actionable Best Practices",
+      "hook": "Hard-won lesson on configs, licensing, or hidden architectural pitfalls",
+      "algo_advantage": "Bookmark magnet + peer technical discussion",
+      "content": "Builder-to-builder practical advice and trade-offs worth knowing",
+      "tags": {en_tags_4}
     }},
     {{
       "id": 5,
-      "style_name": "💬 Punchy CTA",
-      "funnel_stage": "Reply Activation",
-      "hook": "Short concrete tension inviting a stance",
-      "algo_advantage": "Low friction + instant replies",
-      "content": "Tight 2-3 line post ending on a direct question for the replies",
-      "tags": {en_tags_5},
-      "char_count": 135
+      "style_name": "🤔 Open Dilemma",
+      "funnel_stage": "High-Signal Community Debate",
+      "hook": "Posing a genuine trade-off or philosophical scenario with no easy answer",
+      "algo_advantage": "Sparks thoughtful multi-tier replies",
+      "content": "Clean framing of two competing philosophies, asking smart builders for their take",
+      "tags": {en_tags_5}
     }}
   ]
 }}"""
@@ -1415,12 +1438,12 @@ Output STRICTLY valid JSON matching this schema (no commentary outside JSON):
         user_prompt = f"{en_user_extra}Rewrite the following source material into 5 distinct, genuinely human English X posts:\n\n{original_text}"
     else:
         style_desc_map = {
-            "all": "请输出 5 种完全不同视角的真实活人改写方案（彻底去除 AI 味与模板套话）：\n1. 【🔥 真实亲历版】（第一人称真实见闻或反应、接地气生活感）\n2. 【🤣 毒舌嘴替版】（辛辣冷幽默、精准戳破荒谬与双标）\n3. 【🧠 深度长帖拆解版】（内行拆解利益逻辑、长短句自然交错、长篇干货深度剖析）\n4. 【👀 故事反转版】（具体微场景切入、靠事实自身完成反转，收尾不喊口号）\n5. 【💬 极简引战版】（短狠直白、两极事实对撞加直接提问，拉满评论区讨论）",
-            "viral": "主打【🔥 真实亲历版】：直接用具体细节或第一人称反应开场，有生活质感与情绪共鸣",
-            "humor": "主打【🤣 毒舌嘴替版】：辛辣冷幽默吐槽现实矛盾，自然松弛不端着",
-            "insight": "主打【🧠 深度长帖拆解版】：用大白话直白讲透背后利益算盘或技术细节，充实展开真实原因与逻辑",
-            "curiosity": "主打【👀 故事反转版】：从具体微场景展开，靠事实翻转留人，不附带说教尾句",
-            "thread": "主打【💬 极简引战版】：2~3 句大白话直戳矛盾焦点并抛出自然讨论问题"
+            "all": "请输出 5 种完全不同视角的科技极客与深度创作者推文方案（彻底去除 AI 味与自媒体营销套话）：\n1. 【🛠️ 硬核干货版】（深度剖析项目底层逻辑、具体痛点与硬核突破，文末指路）\n2. 【💡 冷眼观察版】（内行冷静戳破行业炒作与盲从，犀利提出反常识真相）\n3. 【📌 极简省流版】（3~5 句话直陈最核心事实与关键数据，无废话直入主题）\n4. 【🧵 实战避坑版】（同行视角分享实操踩坑记录、配置盲区或协议/法律注意事项）\n5. 【🤔 开放思辨版】（抛出有门槛的真实两难抉择或思维实验，引发深度思考讨论）",
+            "viral": "主打【🛠️ 硬核干货版】：直接切入项目/工具解决的核心痛点与硬核原理，高收藏价值",
+            "humor": "主打【💡 冷眼观察版】：冷静内行视角戳破行业炒作，逻辑严密但言辞犀利",
+            "insight": "主打【🛠️ 硬核干货版】：用内行大白话拆透底层门道与技术细节，充实展开真实逻辑",
+            "curiosity": "主打【🧵 实战避坑版】：从真实踩坑细节切入，给出不可替代的实战建议",
+            "thread": "主打【🤔 开放思辨版】：抛出有门槛的场景抉择问题，激发高质量社区回复"
         }
         style_guide = style_desc_map.get(style, style_desc_map["all"])
 
@@ -1432,51 +1455,33 @@ Output STRICTLY valid JSON matching this schema (no commentary outside JSON):
         else:
             elements.append("不使用 Emoji，保持干净纯文本质感")
         if include_tags:
-            elements.append("在 JSON 'tags' 中给出 1-3 个精准中文话题标签（如 #科技 #职场），不要强行堆砌")
+            elements.append("在 JSON 'tags' 中给出 1-3 个精准中文话题标签（如 #科技 #开源 #效率工具），不要强行堆砌")
         else:
             elements.append("严禁在正文或 tags 中附带任何 #话题标签，JSON 中 tags 返回空数组 []")
         if include_cta:
             elements.append("结尾自然留一个能引发评论区站队或分享经历的具体问题")
         else:
             elements.append("讲完最后一个关键细节就干净收手，绝不硬憋提问或喊口号")
+
+        elements.append(len_info["zh_rule"])
         if custom_instruction:
             elements.append(f"用户额外指令约束（最高优先级）：{custom_instruction}")
 
         elements_text = "\n".join([f"- {e}" for e in elements])
-        zh_tags_1 = json.dumps(["#生活", "#现实"] if include_tags else [], ensure_ascii=False)
-        zh_tags_2 = json.dumps(["#神评", "#嘴替"] if include_tags else [], ensure_ascii=False)
-        zh_tags_3 = json.dumps(["#干货", "#行业"] if include_tags else [], ensure_ascii=False)
-        zh_tags_4 = json.dumps(["#反转", "#见闻"] if include_tags else [], ensure_ascii=False)
-        zh_tags_5 = json.dumps(["#热议", "#讨论"] if include_tags else [], ensure_ascii=False)
+        zh_tags_1 = json.dumps(["#开源", "#工具"] if include_tags else [], ensure_ascii=False)
+        zh_tags_2 = json.dumps(["#思考", "#行业"] if include_tags else [], ensure_ascii=False)
+        zh_tags_3 = json.dumps(["#省流", "#速报"] if include_tags else [], ensure_ascii=False)
+        zh_tags_4 = json.dumps(["#避坑", "#实战"] if include_tags else [], ensure_ascii=False)
+        zh_tags_5 = json.dumps(["#探讨", "#交流"] if include_tags else [], ensure_ascii=False)
 
-        if is_premium:
-            if user_wants_long:
-                zh_len_rule = (
-                    f"【用户最高优先级字数/篇幅指令】：用户明确指定了篇幅要求（“{custom_instruction}”）。"
-                    "必须彻底解除字符上限，按用户要求充分展开事实细节、数据与深度逻辑（单推 400~1000+ 字，多段落深度展开），绝不硬压或精简在 200 字以内！"
-                )
-                ver3_style_name = "🧠 深度长帖拆解版"
-                ver3_content_hint = f"严格落实用户指令【{custom_instruction}】的多段深度长推文（400~1000+字），层层剖析核心事实、底层利益逻辑与技术细节"
-                ver3_char_target = 650
-            else:
-                zh_len_rule = (
-                    "当前账号为 X Premium 会员（无 280 字符上限）：方案3默认按 350~700 字深度长帖展开完整事实与深层逻辑；其余方案保持 120~280 字短狠利落，长短兼具供挑选。"
-                )
-                ver3_style_name = "🧠 深度长帖拆解版"
-                ver3_content_hint = "像懂行老友当面拆解门道，自然分 3~5 段深入剖析真实原因与深层逻辑，充分展开细节（350~650字深度长帖）"
-                ver3_char_target = 480
-        else:
-            zh_len_rule = "单推严格控制在 80~220 字以内，绝不超 260 字（受普通账号 280 字符上限约束）"
-            ver3_style_name = "🧠 大白话硬核版"
-            ver3_content_hint = "像懂行老友当面拆解门道，自然段落陈述具体原因，不用三连清单也不用加粗标签"
-            ver3_char_target = 150
+        zh_len_rule = len_info["zh_rule"]
 
-        system_prompt = f"""你是一个常年用手机刷 Twitter/X 的真实中文博主。请把用户提供的素材改写成 5 套像真人随手敲出来、彻底摆脱 AI 味的高质量原创推文。
+        system_prompt = f"""你是一个常年在 Twitter/X 活跃的科技极客、独立开发者兼理性思考博主。请把用户提供的素材改写成 5 套高信息密度、专业内行、彻底摆脱 AI 味与自媒体营销套话的原创推文。
 
 【Humanizer 去 AI 味死命令（全篇严格执行）】：
-1. 【禁止铺垫起手（§4）】：绝不用“说实话，/讲真，/老实说，/试想一下，/今天刷到这个看傻了，/我第一反应是，”这种万能套路开头，直接甩出最抓人的具体数字、事件细节、人名或现场反应。
+1. 【禁止铺垫起手（§4）】：绝不用“说实话，/讲真，/老实说，/试想一下，/今天刷到这个看傻了，/我第一反应是，”这种万能套路开头，直接甩出最抓人的具体工具名、技术细节、硬核数字或关键突破。
 2. 【禁止“不是X而是Y”（§1）】：绝不写“这不仅是…更是…”、“不是…而是…”、“与其说…不如说…”，有什么观点直接明说。
-3. 【禁止装深沉总结与空洞口号（§2、§13）】：绝不在结尾写“值得深思”、“这才是真正的赢家”、“让我们拭目以待”、“时代变了”，讲到最后一个实锤事实或具体反转就收住。
+3. 【禁止装深沉总结与空洞口号（§2、§13）】：绝不在结尾写“值得深思”、“这才是真正的赢家”、“让我们拭目以待”、“时代变了”，讲到最后一个实锤细节或反转就收住。
 4. 【禁止破折号与强行排比（§6、§8）】：绝不用 `——`、`—`、`--`；禁止对仗工整的三段式排比和“第一/第二/第三”公文清单；长短句错落，段落间留空行（\\n\\n）。
 5. 【禁止 AI 高频词与格式化标签（§12、§19、§20）】：严禁 `**加粗**`、严禁 `- **核心逻辑：**` 这类标签列表；禁用“赋能、重塑、印证了、标志着、本质上、归根结底、耐人寻味、在当今快节奏社会、综上所述”。
 6. 【外链与字数】：正文绝不放 http/https 链接（如需指路只写“链接放评论区”）；{zh_len_rule}。
@@ -1492,53 +1497,48 @@ Output STRICTLY valid JSON matching this schema (no commentary outside JSON):
   "versions": [
     {{
       "id": 1,
-      "style_name": "🔥 真实亲历版",
-      "funnel_stage": "生活共鸣 · 第一人称",
-      "hook": "直接甩具体细节或贴身遭遇开场，不做假铺垫",
-      "algo_advantage": "高完读率与真实停留时长",
-      "content": "以真实第一人称口吻直写所见所感，有具体细节与留白换行（无破折号、无AI套话）",
-      "tags": {zh_tags_1},
-      "char_count": 120
+      "style_name": "🛠️ 硬核干货版",
+      "funnel_stage": "硬核干货 · 深度拆解",
+      "hook": "直接切入最核心功能、解决的具体痛点与技术原理",
+      "algo_advantage": "极高书签收藏率（Bookmark）与内行专业背书",
+      "content": "深度剖析项目底层逻辑与具体痛点突破，自然阐述，文末指路",
+      "tags": {zh_tags_1}
     }},
     {{
       "id": 2,
-      "style_name": "🤣 毒舌嘴替版",
-      "funnel_stage": "社交转发 · 冷幽默吐槽",
-      "hook": "直接戳破原事件最荒谬或双标的细节",
-      "algo_advantage": "高转发率 + 评论区接梗",
-      "content": "像朋友私下吐槽一样用冷幽默一针见血拆穿槽点，不喊口号不端架子",
-      "tags": {zh_tags_2},
-      "char_count": 110
+      "style_name": "💡 冷眼观察版",
+      "funnel_stage": "行业洞察 · 逆向思考",
+      "hook": "内行视角戳破行业炒作与盲从，讲出多数人没看到的另一面",
+      "algo_advantage": "高引用转发（Quote Tweet）与权威博主背书",
+      "content": "冷静克制、逻辑自洽、一针见血，不喊口号不端架子，展现独立见解与常识回归",
+      "tags": {zh_tags_2}
     }},
     {{
       "id": 3,
-      "style_name": "{ver3_style_name}",
-      "funnel_stage": "内行视角 · 深度拆解",
-      "hook": "用通俗大白话直击底层逻辑与核心细节",
-      "algo_advantage": "高书签收藏率 + 深度长帖停留",
-      "content": "{ver3_content_hint}",
-      "tags": {zh_tags_3},
-      "char_count": {ver3_char_target}
+      "style_name": "📌 极简省流版",
+      "funnel_stage": "核心事实 · 高效速览",
+      "hook": "3~5 句话直陈最核心事实、关键数据与突发变化",
+      "algo_advantage": "极高完读率（Completion Rate），冷启动推荐最快",
+      "content": "短狠利落，无废话铺垫，交代清事件、影响与关键数字，收尾即止",
+      "tags": {zh_tags_3}
     }},
     {{
       "id": 4,
-      "style_name": "👀 故事反转版",
-      "funnel_stage": "悬念推进 · 事实反转",
-      "hook": "从一个微小反常细节或对话切入",
-      "algo_advantage": "极低跳出率，完读率拉满",
-      "content": "画面感叙事推进并在末尾给出事实反转，反转说完即止，不加鸡汤点评",
-      "tags": {zh_tags_4},
-      "char_count": 130
+      "style_name": "🧵 实战避坑版",
+      "funnel_stage": "实操手册 · 避坑指南",
+      "hook": "以同行实操视角直接点出暗坑、配置盲区或协议/法律风险",
+      "algo_advantage": "高收藏率 + 评论区技术实战经验追问",
+      "content": "同行交流口吻，给出真实实操建议、注意事项或避坑经验，务实落地",
+      "tags": {zh_tags_4}
     }},
     {{
       "id": 5,
-      "style_name": "💬 极简引战版",
-      "funnel_stage": "观点对撞 · 评论激活",
-      "hook": "两极事实短平快对比",
-      "algo_advantage": "低阅读门槛，强引导回复讨论",
-      "content": "80-115字极简直白陈述反差事实，末尾抛出一个没标准答案的具体问题",
-      "tags": {zh_tags_5},
-      "char_count": 95
+      "style_name": "🤔 开放思辨版",
+      "funnel_stage": "两难选择 · 深度思辨",
+      "hook": "抛出一个有质量、有思考门槛的真实两难抉择或思维实验",
+      "algo_advantage": "激发高质量二级互动讨论链，推特判定为高价值长尾讨论帖",
+      "content": "不给廉价标准答案，清晰呈现两种思路/场景的碰撞，引导同行发表见解",
+      "tags": {zh_tags_5}
     }}
   ]
 }}"""
@@ -1547,7 +1547,7 @@ Output STRICTLY valid JSON matching this schema (no commentary outside JSON):
 
     try:
         model_name = config.LLM_MODEL if config.LLM_MODEL else "deepseek-chat"
-        raw_output, err_msg = _invoke_llm(system_prompt, user_prompt, temperature=0.85, timeout=45)
+        raw_output, err_msg = _invoke_llm(system_prompt, user_prompt, temperature=0.85, timeout=len_info["timeout_pass1"])
         if err_msg:
             return {"success": False, "error": f"模型接口响应异常: {err_msg}"}
 
@@ -1580,7 +1580,7 @@ Output STRICTLY valid JSON matching this schema (no commentary outside JSON):
         if not versions:
             return {"success": False, "error": "模型未返回可识别的改写推文，请稍后重试"}
 
-        # Pass 2: 嵌入式 Humanizer 批量审稿洗稿（移除残留 AI 破绽）
+        # Pass 2: 嵌入式 Humanizer 批量审稿洗稿（移除残留 AI 破绽，按篇幅档位保护深度）
         versions, pass2_applied = _humanize_rewrite_versions(
             versions=versions,
             original_text=original_text,
@@ -1590,6 +1590,7 @@ Output STRICTLY valid JSON matching this schema (no commentary outside JSON):
             style=style,
             custom_instruction=custom_instruction,
             is_premium=is_premium,
+            target_length=len_info["tier"],
         )
 
         clean_versions = []
@@ -1618,6 +1619,7 @@ Output STRICTLY valid JSON matching this schema (no commentary outside JSON):
 
         return {
             "success": True,
+            "target_length": len_info["tier"],
             "language": lang,
             "humanized": pass2_applied,
             "is_premium": bool(is_premium),
@@ -1626,7 +1628,7 @@ Output STRICTLY valid JSON matching this schema (no commentary outside JSON):
         }
 
     except requests.exceptions.Timeout:
-        return {"success": False, "error": "改写请求超时（模型响应超过 45 秒），请检查网络或模型服务状态"}
+        return {"success": False, "error": f"改写请求超时（模型响应超过 {len_info['timeout_pass1']} 秒），请检查网络或模型服务状态"}
     except requests.exceptions.ConnectionError:
         return {"success": False, "error": f"无法连接到模型服务: {config.LLM_BASE_URL}"}
     except Exception as e:

@@ -716,6 +716,7 @@ class TweetRewriteRequest(BaseModel):
     custom_instruction: str = ""
     language: str = "zh"
     is_premium: Optional[bool] = None
+    target_length: Optional[str] = "500"
 
 @app.post("/api/ai/rewrite")
 def api_rewrite_tweet(req: TweetRewriteRequest):
@@ -763,6 +764,7 @@ def api_rewrite_tweet(req: TweetRewriteRequest):
         custom_instruction=req.custom_instruction,
         language=req.language,
         is_premium=resolved_is_premium,
+        target_length=req.target_length or "500",
     )
     if not result.get("success"):
         raise HTTPException(status_code=500, detail=result.get("error", "AI改写失败，请检查模型配置"))
