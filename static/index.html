@@ -684,10 +684,12 @@
                 <span>📥</span> 链接导入 / 手动录入
               </button>
 
-              <button @click="fetchImitationTweets"
-                      title="重新加载当前语料列表"
-                      class="text-[11px] text-slate-500 hover:text-slate-300 hover:underline px-1.5 py-1 transition whitespace-nowrap">
-                刷新列表
+              <button @click="manualRefreshImitationList"
+                      :disabled="isRefreshingImitation"
+                      title="重新读取本地语料素材库数据（若需从推特等平台抓取新推文请点击「一键采集」）"
+                      class="bg-[#182030] hover:bg-[#202b40] active:bg-[#25324d] text-slate-300 hover:text-white border border-[#2a3752] hover:border-slate-500 text-xs px-2.5 py-1.5 rounded-xl transition flex items-center gap-1.5 shadow-sm whitespace-nowrap disabled:opacity-60">
+                <span :class="{ 'animate-spin': isRefreshingImitation }" class="inline-block transition-transform">🔄</span>
+                <span>{{ isRefreshingImitation ? '刷新中...' : '刷新列表' }}</span>
               </button>
             </div>
 
@@ -873,6 +875,11 @@
               <button @click="resetImitationFilters"
                       class="px-3 py-1.5 rounded-xl bg-[#182030] hover:bg-[#222d42] text-slate-300 border border-[#2a3752] transition">
                 重置筛选
+              </button>
+              <button @click="manualRefreshImitationList" :disabled="isRefreshingImitation"
+                      class="px-3 py-1.5 rounded-xl bg-[#182030] hover:bg-[#222d42] text-slate-300 border border-[#2a3752] transition flex items-center gap-1.5">
+                <span :class="{ 'animate-spin': isRefreshingImitation }">🔄</span>
+                <span>{{ isRefreshingImitation ? '刷新中...' : '刷新本地列表' }}</span>
               </button>
             </div>
           </div>
@@ -3833,12 +3840,60 @@
           return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
         };
 
+        const isRefreshingImitation = ref(false);
+
         const fetchImitationTweets = async () => {
           try {
             const res = await fetch(`/api/imitation/tweets?_t=${Date.now()}`, { cache: 'no-store' });
-            if (res.ok) imitationTweets.value = await res.json();
+            if (res.ok) {
+              const data = await res.json();
+              imitationTweets.value = Array.isArray(data) ? data : [];
+              return imitationTweets.value;
+            }
           } catch (e) {
             console.error('获取仿写推文失败:', e);
+          }
+          return [];
+        };
+
+        const manualRefreshImitationList = async () => {
+          if (isRefreshingImitation.value) return;
+          isRefreshingImitation.value = true;
+          try {
+            await Promise.all([
+              fetchImitationTweets(),
+              fetchTargets(),
+              fetchImitationTargets(),
+              fetchExternalSources(),
+              syncScrapeStatusOnMount(),
+            ]);
+            const total = (imitationTweets.value || []).length;
+            const shown = (filteredImitationTweets.value || []).length;
+            if (shown === 0 && total > 0) {
+              scrapeResultBanner.value = {
+                type: 'warning',
+                message: `已重新读取本地语料库（共 ${total} 条素材），但当前筛选条件（来源/时间/关键词/媒体）下展示为 0 条。若需查看请重置筛选。`
+              };
+            } else {
+              scrapeResultBanner.value = {
+                type: 'success',
+                message: `🎉 语料库列表刷新成功！当前已加载 ${total} 条素材${shown !== total ? `（筛选展示 ${shown} 条）` : ''}`
+              };
+            }
+          } catch (e) {
+            scrapeResultBanner.value = {
+              type: 'error',
+              message: `刷新失败: ${e}`
+            };
+          } finally {
+            setTimeout(() => {
+              isRefreshingImitation.value = false;
+            }, 350);
+            setTimeout(() => {
+              if (scrapeResultBanner.value && scrapeResultBanner.value.type === 'success') {
+                scrapeResultBanner.value = null;
+              }
+            }, 4000);
           }
         };
 
@@ -5409,6 +5464,8 @@
           importTweetForm,
           fetchImitationTargets,
           fetchImitationTweets,
+          isRefreshingImitation,
+          manualRefreshImitationList,
           addImitationTarget,
           deleteImitationTarget,
           fetchTargetTweets,
