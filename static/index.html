@@ -2748,7 +2748,7 @@
             </div>
 
             <!-- 3. 底部固定操作条 -->
-            <div class="flex-shrink-0 border-t border-[#1f293d] px-4 sm:px-5 py-2 bg-[#141b2a] flex flex-wrap items-center justify-end gap-2">
+            <div class="flex-shrink-0 border-t border-[#1f293d] px-4 sm:px-5 py-2.5 bg-[#141b2a] flex flex-wrap items-center justify-between gap-2">
               <div class="flex items-center gap-2 flex-wrap">
                 <button @click="copyText(imitateFinalText)" :disabled="!imitateFinalText.trim()"
                         class="bg-[#182030] hover:bg-[#232f48] disabled:opacity-40 text-slate-200 border border-[#2a3752] text-xs px-3.5 py-2 rounded-xl transition flex items-center gap-1.5">
@@ -2760,21 +2760,32 @@
                   <span>💾</span> 存为草稿
                 </button>
 
-                <button v-if="imitateAttachMedia && ((currentImitatingTweet.videos && currentImitatingTweet.videos.length > 0) || (currentImitatingTweet.images && currentImitatingTweet.images.length > 0))"
-                        @click="openXComposerWithMedia" :disabled="!imitateFinalText.trim() || isOpeningComposer"
-                        class="bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 disabled:opacity-40 text-slate-950 font-bold text-xs px-4 py-2 rounded-xl transition shadow flex items-center gap-1.5">
-                  <span v-if="isOpeningComposer" class="animate-spin">⏳</span>
-                  <span v-else>🚀</span>
-                  <span>{{ isOpeningComposer ? '正在上传原媒体到 X...' : ('带原' + (currentImitatingTweet.videos && currentImitatingTweet.videos.length > 0 ? '视频' : '图片') + '打开 X 发推框 ➜') }}</span>
+                <button v-if="currentImitatingTweet.local_videos && currentImitatingTweet.local_videos.length > 0"
+                        type="button"
+                        @click="revealMediaFile(currentImitatingTweet.local_videos[0].path)"
+                        class="bg-[#182030] hover:bg-[#232f48] text-emerald-300 border border-emerald-500/30 text-xs px-3 py-2 rounded-xl transition flex items-center gap-1.5"
+                        title="在系统资源管理器中定位已下载的本地原视频，方便直接拖拽进现有浏览器中发推">
+                  <span>📂</span> 定位视频文件
+                </button>
+              </div>
+
+              <div class="flex items-center gap-2 flex-wrap">
+                <!-- 选项 A：在现有日常浏览器打开发推（直接使用当前已登录账号，文案自动复制到剪贴板，原视频可直接拖入） -->
+                <button @click="openTwitterComposer" :disabled="!imitateFinalText.trim()"
+                        class="bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 disabled:opacity-40 text-white font-bold text-xs px-4 py-2 rounded-xl transition shadow flex items-center gap-1.5"
+                        title="在当前日常使用的浏览器中打开发推（使用已登录账号，文案已自动复制到剪贴板，原视频可直接拖入）">
+                  <span>🌐</span>
+                  <span>在现有浏览器打开发推 ➜</span>
                 </button>
 
-                <button @click="openTwitterComposer" :disabled="!imitateFinalText.trim()"
-                        :class="(imitateAttachMedia && ((currentImitatingTweet.videos && currentImitatingTweet.videos.length > 0) || (currentImitatingTweet.images && currentImitatingTweet.images.length > 0)))
-                          ? 'bg-[#182030] hover:bg-[#232f48] text-sky-300 border border-sky-500/30 font-medium'
-                          : 'bg-gradient-to-r from-sky-500 to-sky-600 hover:from-sky-400 hover:to-sky-500 text-white font-bold shadow'"
-                        class="disabled:opacity-40 text-xs px-3.5 py-2 rounded-xl transition flex items-center gap-1.5">
-                  <span>🐦</span>
-                  <span>{{ (imitateAttachMedia && ((currentImitatingTweet.videos && currentImitatingTweet.videos.length > 0) || (currentImitatingTweet.images && currentImitatingTweet.images.length > 0))) ? '仅文字跳转 X' : '一键前往 Twitter 发推 ➜' }}</span>
+                <!-- 选项 B：自动化填入并挂载原媒体发推 -->
+                <button v-if="imitateAttachMedia && ((currentImitatingTweet.videos && currentImitatingTweet.videos.length > 0) || (currentImitatingTweet.images && currentImitatingTweet.images.length > 0))"
+                        @click="openXComposerWithMedia" :disabled="!imitateFinalText.trim() || isOpeningComposer"
+                        class="bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 disabled:opacity-40 text-slate-950 font-bold text-xs px-4 py-2 rounded-xl transition shadow flex items-center gap-1.5"
+                        title="通过后台自动化内核启动发推窗口或接管 Chrome，自动填入文案并直接上传挂载原媒体">
+                  <span v-if="isOpeningComposer" class="animate-spin">⏳</span>
+                  <span v-else>🤖</span>
+                  <span>{{ isOpeningComposer ? '正在自动上传原媒体...' : ('自动挂载' + (currentImitatingTweet.videos && currentImitatingTweet.videos.length > 0 ? '原视频' : '媒体') + '发推 (自动化) ➜') }}</span>
                 </button>
               </div>
             </div>
@@ -4440,8 +4451,45 @@
           }
         };
 
+        const revealMediaFile = async (filePath) => {
+          if (!filePath) return;
+          try {
+            const res = await fetch('/api/media/reveal', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ path: filePath })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+              alert(data.detail || '打开文件目录失败');
+            }
+          } catch (e) {
+            alert('定位文件异常: ' + e);
+          }
+        };
+
         const openTwitterComposer = () => {
-          openTwitterIntent(imitateFinalText.value);
+          const text = (imitateFinalText.value || '').trim();
+          if (!text) return;
+
+          // 优先静默写入系统剪贴板
+          try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              navigator.clipboard.writeText(text);
+            }
+          } catch (e) {}
+
+          // 若附带原媒体且尚未缓存，后台触发缓存
+          if (imitateAttachMedia.value && currentImitatingTweet.value) {
+            const t = currentImitatingTweet.value;
+            const hasMedia = (t.videos && t.videos.length > 0) || (t.images && t.images.length > 0);
+            const isCached = isVideoCached(t) || (t.local_images && t.local_images.length > 0);
+            if (hasMedia && !isCached && !isCachingImitateMedia.value) {
+              cacheCurrentItemMedia();
+            }
+          }
+
+          openTwitterIntent(text);
         };
 
         const openExternalUrl = (url) => {
@@ -5586,6 +5634,7 @@
           applyRewriteVersion,
           saveImitateDraft,
           openTwitterComposer,
+          revealMediaFile,
           openMediaPreview,
           openExternalUrl,
           getVideoPlaySrc,

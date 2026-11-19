@@ -4787,9 +4787,33 @@ class BotService:
                     browser = None
                     context = None
                     close_context_directly = False
+                    is_cdp = False
 
-                    # 若后台运行中或存在持久化目录冲突，优先用无状态浏览器+Cookie免登，避免 ProcessSingleton 冲突
-                    if not auth_token and not self.is_running and os.path.exists(getattr(config, "PROFILE_DIR", "")):
+                    # 优先检测：是否可接管本地已运行的 Chrome (CDP 调试端口)
+                    cdp_candidate = getattr(config, "CDP_URL", "http://127.0.0.1:9222")
+                    should_try_cdp = getattr(config, "USE_CDP", False)
+                    if not should_try_cdp:
+                        try:
+                            import urllib.request
+                            with urllib.request.urlopen("http://127.0.0.1:9222/json/version", timeout=0.3) as resp:
+                                if resp.status == 200:
+                                    should_try_cdp = True
+                        except Exception:
+                            should_try_cdp = False
+
+                    if should_try_cdp:
+                        try:
+                            self.log(f"发推窗口：正在接管本地已运行的 Chrome ({cdp_candidate})...", "info")
+                            cdp_browser = p.chromium.connect_over_cdp(cdp_candidate)
+                            context = cdp_browser.contexts[0] if cdp_browser.contexts else cdp_browser.new_context()
+                            is_cdp = True
+                            self.log("发推窗口：成功接管现有 Chrome，将在新标签页中打开并挂载媒体！", "success")
+                        except Exception as cdp_err:
+                            self.log(f"发推窗口：接管本地 Chrome 失败 ({cdp_err})，自动使用独立窗口", "warning")
+                            context = None
+
+                    # 若未接管 CDP，且后台未运行，优先使用本地持久化 profile 启动
+                    if context is None and not auth_token and not self.is_running and os.path.exists(getattr(config, "PROFILE_DIR", "")):
                         try:
                             context = config.launch_persistent_context_with_fallback(
                                 p,
@@ -4807,7 +4831,7 @@ class BotService:
                         browser = config.launch_browser_with_fallback(p, log_fn=self.log, headless=False, args=launch_args)
                         context = browser.new_context(viewport={"width": 1200, "height": 860})
 
-                    if auth_token:
+                    if auth_token and not is_cdp:
                         cookies = [
                             {"name": "auth_token", "value": auth_token, "domain": ".x.com", "path": "/", "secure": True, "httpOnly": True, "sameSite": "None"},
                             {"name": "auth_token", "value": auth_token, "domain": ".twitter.com", "path": "/", "secure": True, "httpOnly": True, "sameSite": "None"},
@@ -4822,7 +4846,7 @@ class BotService:
                         except Exception:
                             pass
 
-                    page = context.pages[0] if (close_context_directly and context.pages) else context.new_page()
+                    page = context.new_page() if is_cdp else (context.pages[0] if (close_context_directly and context.pages) else context.new_page())
                     page.goto("https://x.com/compose/post", timeout=35000)
                     page.wait_for_load_state("domcontentloaded")
                     time.sleep(1.5)
@@ -4856,14 +4880,19 @@ class BotService:
                                 time.sleep(2.5)
 
                             result_box["success"] = True
+                            target_desc = "现有 Chrome 浏览器（新标签页）" if is_cdp else "自动化发推窗口"
                             result_box["message"] = (
-                                f"已打开 X 发推窗口并自动填入文案"
+                                f"已在{target_desc}打开并自动填入文案"
                                 + (f" + 上传 {len(valid_files)} 个原媒体文件，请在浏览器中确认后点击 Post！" if valid_files else "！")
                             )
                             ready_evt.set()
                         except Exception as inner_e:
                             result_box["error"] = f"打开发推框并填表失败: {inner_e}"
                             ready_evt.set()
+
+                    if is_cdp:
+                        # CDP 模式下是在用户自己的日常 Chrome 中新建标签页，完成填入后直接返回，不阻塞线程也不关闭浏览器
+                        return
 
                     # 保持可视化浏览器开启，直到用户关闭所有标签页
                     while True:

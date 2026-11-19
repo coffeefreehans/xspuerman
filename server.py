@@ -1234,6 +1234,31 @@ def serve_local_cached_media(media_kind: str, filename: str, request: Request, d
     return StreamingResponse(_iter_full(), status_code=200, headers=headers, media_type=media_type)
 
 
+class MediaRevealRequest(BaseModel):
+    path: str
+
+
+@app.post("/api/media/reveal")
+def api_reveal_media(req: MediaRevealRequest):
+    """在操作系统的资源管理器中定位并选中媒体文件"""
+    file_path = (req.path or "").strip()
+    if not file_path or not os.path.exists(file_path):
+        raise HTTPException(status_code=404, detail="本地媒体文件不存在或已被清除")
+
+    norm_path = os.path.normpath(os.path.abspath(file_path))
+    try:
+        if sys.platform == "win32":
+            subprocess.Popen(["explorer.exe", f"/select,{norm_path}"])
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", "-R", norm_path])
+        else:
+            subprocess.Popen(["xdg-open", os.path.dirname(norm_path)])
+        return {"status": "success", "message": f"已在资源管理器中定位: {os.path.basename(norm_path)}"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"打开文件目录失败: {e}")
+
+
+
 
 # -------------------------------------------------------------
 # 🎨 仿写管理系统 API 接口 (Imitation Management APIs)
