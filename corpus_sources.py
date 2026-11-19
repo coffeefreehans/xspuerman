@@ -59,34 +59,34 @@ DEFAULT_EXTERNAL_SOURCES = [
         "added_at": "2026-11-15 00:00",
     },
     {
-        "id": "ext_youtube_shorts_trending",
+        "id": "ext_youtube_trending",
         "platform": "youtube",
         "source_type": "trending",
         "value": "trending",
-        "name": "YouTube Shorts 热门榜",
-        "category": "全站热播 Shorts",
+        "name": "YouTube 热门榜",
+        "category": "全站热门视频",
         "min_score": 0,
         "items_count": 0,
         "added_at": "2026-11-15 00:00",
     },
     {
-        "id": "ext_youtube_shorts_veritasium",
+        "id": "ext_youtube_veritasium",
         "platform": "youtube",
         "source_type": "channel",
-        "value": "https://www.youtube.com/@Veritasium/shorts",
-        "name": "@Veritasium (Shorts)",
-        "category": "科普 / Shorts 短视频",
+        "value": "https://www.youtube.com/@Veritasium",
+        "name": "@Veritasium",
+        "category": "科普 / 深度视频",
         "min_score": 0,
         "items_count": 0,
         "added_at": "2026-11-15 00:00",
     },
     {
-        "id": "ext_youtube_shorts_ai",
+        "id": "ext_youtube_ai",
         "platform": "youtube",
         "source_type": "search",
         "value": "AI tool demo",
-        "name": "YT Shorts: AI Tool Demo",
-        "category": "AI / Shorts 短视频",
+        "name": "YouTube 搜索: AI Tool Demo",
+        "category": "AI / 科技视频",
         "min_score": 0,
         "items_count": 0,
         "added_at": "2026-11-15 00:00",
@@ -211,30 +211,30 @@ def _normalize_external_source_input(platform: str, value: str, source_type: str
 
     if plat == "youtube":
         val_low = val.lower().strip()
-        if st in ("trending", "popular", "hot") or val_low in ("trending", "popular", "hot", "discover", "热榜", "热门", "受欢迎榜", "#shorts", "#trending"):
+        if st in ("trending", "popular", "hot") or val_low in ("trending", "popular", "hot", "discover", "热榜", "热门", "受欢迎榜", "#trending"):
             if val_low in ("", "trending", "popular", "hot", "discover", "热榜", "热门", "受欢迎榜", "#trending"):
-                return "trending", "trending", "YouTube Shorts 热门榜"
+                return "trending", "trending", "YouTube 热门视频榜"
             tag = val.lstrip("#").strip()
-            disp = "全球热播 Shorts (#shorts)" if tag.lower() == "shorts" else f"Shorts 热门 #{tag}"
+            disp = f"YouTube 热门 #{tag}"
             return "trending", tag, disp
         ht_m = re.search(r"youtube\.com/hashtag/([A-Za-z0-9_.-]+)", val, re.I)
         if ht_m:
             tag = ht_m.group(1)
-            return "trending", tag, f"Shorts 热门 #{tag}"
+            return "trending", tag, f"YouTube 热门 #{tag}"
         if val.startswith("http://") or val.startswith("https://"):
-            if "/shorts/" in val:
+            if "/watch" in val or "/shorts/" in val:
                 return "url", val, val.split("youtube.com/")[-1][:36]
-            if "/shorts" in val or "/videos" in val or "/@" in val or "/channel/" in val or "/c/" in val:
+            if "/videos" in val or "/@" in val or "/channel/" in val or "/c/" in val:
                 handle_m = re.search(r"youtube\.com/(@[A-Za-z0-9_.-]+)", val)
-                disp = f"{handle_m.group(1)} (Shorts)" if handle_m else val.split("youtube.com/")[-1][:30]
-                norm_u = re.sub(r"/(videos|streams|playlists)/?$", "", val.rstrip("/"))
-                if not norm_u.endswith("/shorts"):
-                    norm_u = f"{norm_u}/shorts"
+                disp = f"{handle_m.group(1)}" if handle_m else val.split("youtube.com/")[-1][:30]
+                norm_u = re.sub(r"/(shorts|streams|playlists)/?$", "", val.rstrip("/"))
+                if not norm_u.endswith("/videos"):
+                    norm_u = f"{norm_u}/videos"
                 return "channel", norm_u, disp
             return "url", val, val[:36]
         if val.startswith("@"):
-            return "channel", f"https://www.youtube.com/{val}/shorts", f"{val} (Shorts)"
-        return "search", val, f"Shorts: {val}"
+            return "channel", f"https://www.youtube.com/{val}/videos", f"{val}"
+        return "search", val, f"YouTube 搜索: {val}"
 
     if plat == "tiktok":
         val_low = val.lower().strip()
@@ -1039,7 +1039,7 @@ def fetch_youtube_source(
     time_range: str = "7d",
     max_count: int = 8,
 ) -> dict:
-    """采集 YouTube Shorts（支持热门/受欢迎榜、频道 /shorts 标签页或 Shorts 搜索，支持并发提速与时间窗筛选）"""
+    """采集 YouTube 视频语料（支持热门/受欢迎视频、频道 /videos 标签页或关键词搜索，支持并发提速与时间窗筛选）"""
     clean_val = (value or "").strip()
     val_low = clean_val.lower()
     tr_low = (time_range or "all").lower()
@@ -1053,54 +1053,47 @@ def fetch_youtube_source(
 
     if is_trending:
         tag = clean_val.lstrip("#").strip()
-        # 按时间窗补充 YouTube 时效 Shorts 检索池，解决纯 hashtag 榜大量老视频在“最近30天/7天”被过滤的问题
         tr_sp_map = {"24h": "EgYIAhABGAE%3D", "7d": "EgYIAxABGAE%3D", "30d": "EgYIBBABGAE%3D"}
         tr_sp = tr_sp_map.get(tr_low, "")
         if not tag or tag.lower() in ("trending", "popular", "hot", "discover", "热榜", "热门", "受欢迎榜"):
-            channel_hint = "YouTube Shorts 热门榜"
+            channel_hint = "YouTube 热门视频榜"
+            pool_targets.extend([
+                "https://www.youtube.com/feed/trending",
+                f"ytsearch{min(max(max_count * 3, 30), 100)}:trending viral video",
+            ])
             if tr_sp:
-                pool_targets.extend([
-                    f"https://www.youtube.com/results?search_query=%23shorts&sp={tr_sp}",
-                    f"https://www.youtube.com/results?search_query=viral+shorts&sp={tr_sp}",
-                    "https://www.youtube.com/hashtag/trending/shorts",
-                    "https://www.youtube.com/hashtag/shorts/shorts",
-                ])
-            else:
-                pool_targets.extend([
-                    "https://www.youtube.com/hashtag/trending/shorts",
-                    "https://www.youtube.com/hashtag/shorts/shorts",
-                    "https://www.youtube.com/hashtag/viral/shorts",
-                ])
+                pool_targets.append(f"https://www.youtube.com/results?search_query=viral+trending+video&sp={tr_sp}")
             target = pool_targets[0]
-            fallback_target = "https://www.youtube.com/hashtag/shorts/shorts"
+            fallback_target = f"ytsearch{min(max(max_count * 3, 30), 100)}:trending video"
         else:
-            target = f"https://www.youtube.com/hashtag/{urllib.parse.quote(tag)}/shorts"
-            pool_targets.append(target)
+            channel_hint = f"YouTube 热门 #{tag}"
+            pool_targets.append(f"https://www.youtube.com/hashtag/{urllib.parse.quote(tag)}")
             if tr_sp:
-                pool_targets.append(f"https://www.youtube.com/results?search_query=%23{urllib.parse.quote(tag)}+%23shorts&sp={tr_sp}")
-            pool_targets.append("https://www.youtube.com/hashtag/shorts/shorts")
-            fallback_target = "https://www.youtube.com/hashtag/shorts/shorts"
-            channel_hint = "全球热播 Shorts (#shorts)" if tag.lower() == "shorts" else f"Shorts 热门 #{tag}"
+                pool_targets.append(f"https://www.youtube.com/results?search_query={urllib.parse.quote(tag)}&sp={tr_sp}")
+            target = pool_targets[0]
+            fallback_target = f"ytsearch{min(max(max_count * 3, 30), 100)}:{tag}"
     elif source_type == "search" and not clean_val.startswith("http"):
         is_search = True
         tr_sp_map = {"24h": "EgYIAhABGAE%3D", "7d": "EgYIAxABGAE%3D", "30d": "EgYIBBABGAE%3D"}
         sp_val = tr_sp_map.get(tr_low, "EgQQARgB")
-        q_enc = urllib.parse.quote(f"{clean_val} #shorts")
+        q_enc = urllib.parse.quote(clean_val)
         target = f"https://www.youtube.com/results?search_query={q_enc}&sp={sp_val}"
         pool_targets.append(target)
         if sp_val != "EgQQARgB":
             pool_targets.append(f"https://www.youtube.com/results?search_query={q_enc}&sp=EgQQARgB")
-        fallback_target = f"ytsearch{min(max(max_count * 3, 20), 60)}:{clean_val} #shorts"
+        fallback_target = f"ytsearch{min(max(max_count * 3, 30), 100)}:{clean_val}"
         channel_hint = clean_val
     elif clean_val.startswith("@"):
-        target = f"https://www.youtube.com/{clean_val}/shorts"
+        target = f"https://www.youtube.com/{clean_val}/videos"
         pool_targets.append(target)
-        fallback_target = ""
+        fallback_target = f"https://www.youtube.com/{clean_val}"
         channel_hint = clean_val
     else:
         norm_u = clean_val.rstrip("/")
-        if ("/@" in norm_u or "/channel/" in norm_u or "/c/" in norm_u) and "/shorts" not in norm_u and "/watch" not in norm_u:
-            norm_u = re.sub(r"/(videos|streams|playlists)$", "", norm_u) + "/shorts"
+        if ("/@" in norm_u or "/channel/" in norm_u or "/c/" in norm_u) and "/watch" not in norm_u:
+            norm_u = re.sub(r"/(shorts|streams|playlists)$", "", norm_u)
+            if not norm_u.endswith("/videos"):
+                norm_u = norm_u + "/videos"
         target = norm_u
         pool_targets.append(target)
         fallback_target = ""
@@ -1143,7 +1136,7 @@ def fetch_youtube_source(
             entries = []
 
     if not entries:
-        return {"items": [], "error": "YouTube Shorts 未返回内容，请检查代理或频道地址"}
+        return {"items": [], "error": f"YouTube 未返回内容，请检查代理或链接地址 ({channel_hint})"}
 
     # 并发提取详情（likes / upload_date / views / duration），将候选池元信息快速拉取入库
     cand_limit = min(len(entries), max(max_count * 4, 100) if (is_trending or cutoff_sec > 0) else (max_count * 2 + 20))
@@ -1152,12 +1145,9 @@ def fetch_youtube_source(
         vid_url = str(e.get("webpage_url") or e.get("url") or "").strip()
         vid_id = str(e.get("id") or "").strip()
         if vid_url and not vid_url.startswith("http"):
-            vid_url = f"https://www.youtube.com/shorts/{vid_url}"
-        elif "/shorts/" not in vid_url and vid_id and not is_search:
-            vid_url = f"https://www.youtube.com/shorts/{vid_id}"
-        flat_dur = int(e.get("duration") or 0)
-        if (is_search or is_trending) and flat_dur > 95 and "/shorts/" not in vid_url:
-            continue
+            vid_url = f"https://www.youtube.com/watch?v={vid_url}"
+        elif not vid_url and vid_id:
+            vid_url = f"https://www.youtube.com/watch?v={vid_id}"
         candidates.append((e, vid_url, vid_id))
 
     def _fetch_detail(entry_tuple: tuple[dict, str, str]) -> Optional[dict]:
@@ -1176,19 +1166,6 @@ def fetch_youtube_source(
         if not parsed:
             return None
 
-        dur_val = int((parsed.get("platform_metrics") or {}).get("duration") or 0)
-        actual_vid = str(full_entry.get("id") or vid_id or "").strip()
-        is_short_entry = "/shorts/" in (parsed.get("source_url") or "") or (0 < dur_val <= 95)
-        if (is_search or is_trending) and not is_short_entry:
-            return None
-        if actual_vid and ("/shorts/" in target or is_short_entry) and "/shorts/" not in parsed["source_url"]:
-            parsed["source_url"] = f"https://www.youtube.com/shorts/{actual_vid}"
-            parsed["tweet_url"] = parsed["source_url"]
-            if parsed.get("videos"):
-                parsed["videos"][0]["src"] = parsed["source_url"]
-                parsed["videos"][0]["download_url"] = parsed["source_url"]
-
-        parsed["platform_metrics"]["is_short"] = True
         if is_trending:
             parsed["source_channel"] = channel_hint
             parsed["target_username"] = channel_hint

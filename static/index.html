@@ -227,7 +227,7 @@
             <button @click="targetPlatformTab = 'youtube'"
                     :class="targetPlatformTab === 'youtube' ? 'bg-rose-500/20 text-rose-300 border-rose-500/40 font-bold' : 'bg-[#182030] text-slate-400 hover:text-slate-200 border-[#232d42]'"
                     class="px-3 py-1.5 rounded-xl border transition flex items-center gap-1.5">
-              <span>▶️</span> YouTube Shorts ({{ externalSourcesByPlatform('youtube').length }})
+              <span>▶️</span> YouTube ({{ externalSourcesByPlatform('youtube').length }})
             </button>
             <button @click="targetPlatformTab = 'tiktok'"
                     :class="targetPlatformTab === 'tiktok' ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40 font-bold' : 'bg-[#182030] text-slate-400 hover:text-slate-200 border-[#232d42]'"
@@ -261,7 +261,7 @@
             <div class="border-b border-[#1f293d] pb-3 flex flex-wrap items-center justify-between gap-2">
               <h3 class="text-sm font-bold text-white flex items-center gap-2">
                 <span v-if="targetPlatformTab === 'reddit'">👽 Reddit 热榜 / 版块 / 搜索采集源</span>
-                <span v-else-if="targetPlatformTab === 'youtube'">▶️ YouTube Shorts 热榜 / 频道 / 搜索采集源</span>
+                <span v-else-if="targetPlatformTab === 'youtube'">▶️ YouTube 热榜 / 频道 / 搜索采集源</span>
                 <span v-else>🎵 TikTok 发现热榜 / 账号 / 标签采集源</span>
               </h3>
               <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -277,11 +277,11 @@
                 </template>
                 <template v-else-if="targetPlatformTab === 'youtube'">
                   <button @click="quickFillExternalSource('youtube', 'trending', 'trending')"
-                          class="px-2 py-0.5 rounded bg-[#182030] hover:bg-rose-500/20 text-amber-300 border border-amber-500/40 transition">🔥 Shorts 热门榜</button>
-                  <button @click="quickFillExternalSource('youtube', 'trending', '#shorts')"
-                          class="px-2 py-0.5 rounded bg-[#182030] hover:bg-rose-500/20 text-rose-300 border border-[#2a3752] transition">📈 全球热播 (#shorts)</button>
-                  <button @click="quickFillExternalSource('youtube', 'trending', '#ai')"
-                          class="px-2 py-0.5 rounded bg-[#182030] hover:bg-rose-500/20 text-rose-300 border border-[#2a3752] transition">🤖 AI 热榜 (#ai)</button>
+                          class="px-2 py-0.5 rounded bg-[#182030] hover:bg-rose-500/20 text-amber-300 border border-amber-500/40 transition">🔥 YouTube 热门榜</button>
+                  <button @click="quickFillExternalSource('youtube', 'trending', 'viral video')"
+                          class="px-2 py-0.5 rounded bg-[#182030] hover:bg-rose-500/20 text-rose-300 border border-[#2a3752] transition">📈 全网热播视频</button>
+                  <button @click="quickFillExternalSource('youtube', 'search', 'AI tools')"
+                          class="px-2 py-0.5 rounded bg-[#182030] hover:bg-rose-500/20 text-rose-300 border border-[#2a3752] transition">🤖 AI 科技视频</button>
                   <button v-for="preset in ['@Veritasium', '@TwoMinutePapers', 'AI tool demo']" :key="preset"
                           @click="quickFillExternalSource('youtube', preset.startsWith('@') ? 'channel' : 'search', preset)"
                           class="px-2 py-0.5 rounded bg-[#182030] hover:bg-rose-500/20 text-rose-300 border border-[#2a3752] transition">{{ preset }}</button>
@@ -305,10 +305,10 @@
                         class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
                   <option v-if="targetPlatformTab === 'reddit'" value="popular">全站热榜 / 受欢迎榜</option>
                   <option v-if="targetPlatformTab === 'reddit'" value="subreddit">指定版块 (Subreddit)</option>
-                  <option v-if="targetPlatformTab === 'youtube'" value="trending">Shorts 热门 / 受欢迎榜</option>
+                  <option v-if="targetPlatformTab === 'youtube'" value="trending">全网热门 / 受欢迎视频</option>
                   <option v-if="targetPlatformTab === 'tiktok'" value="explore">热门发现榜 (Explore)</option>
                   <option v-if="targetPlatformTab === 'tiktok'" value="trending">受欢迎热榜 (按互动)</option>
-                  <option v-if="targetPlatformTab === 'youtube' || targetPlatformTab === 'tiktok'" value="channel">{{ targetPlatformTab === 'youtube' ? '指定频道 (/shorts)' : '指定创作者 @账号' }}</option>
+                  <option v-if="targetPlatformTab === 'youtube' || targetPlatformTab === 'tiktok'" value="channel">{{ targetPlatformTab === 'youtube' ? '指定频道 / 创作者' : '指定创作者 @账号' }}</option>
                   <option value="search">关键词 / 标签搜索</option>
                   <option v-if="targetPlatformTab !== 'reddit'" value="url">单条视频/列表链接</option>
                 </select>
@@ -319,11 +319,11 @@
                   {{ targetPlatformTab === 'reddit'
                       ? (newExternalSource.source_type === 'popular' ? '热榜入口 (r/popular 或 r/all) *' : '版块名 (如 r/LocalLLaMA) 或搜索词 *')
                       : (targetPlatformTab === 'youtube'
-                          ? (newExternalSource.source_type === 'trending' ? '热榜类型 (trending 或 #shorts / #ai) *' : '频道 @handle / 搜索关键词 *')
+                          ? (newExternalSource.source_type === 'trending' ? '热榜类型 (trending 或 话题词) *' : '频道 @handle / 搜索关键词 *')
                           : (['explore', 'trending'].includes(newExternalSource.source_type) ? '榜单类型 (explore 发现 / trending 互动热榜) *' : '创作者 @账号 / 关键词 *')) }}
                 </label>
                 <input v-model="newExternalSource.value"
-                       :placeholder="targetPlatformTab === 'reddit' ? 'r/popular、r/all 或 r/LocalLLaMA' : (targetPlatformTab === 'youtube' ? 'trending、#shorts、@Veritasium 或 AI tool demo' : 'explore、trending、@nasa 或 ai tools')"
+                       :placeholder="targetPlatformTab === 'reddit' ? 'r/popular、r/all 或 r/LocalLLaMA' : (targetPlatformTab === 'youtube' ? 'trending、@Veritasium 或 AI tool demo' : 'explore、trending、@nasa 或 ai tools')"
                        class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500">
               </div>
 
@@ -748,7 +748,7 @@
               <button @click="selectImitationSource('youtube')"
                       :class="imitationSourceFilter === 'youtube' ? 'bg-rose-500/20 text-rose-300 font-semibold border border-rose-500/30 shadow-sm' : 'text-slate-400 hover:text-slate-200'"
                       class="px-2.5 py-1 rounded-lg transition flex items-center gap-1">
-                <span>▶️</span> YouTube Shorts
+                <span>▶️</span> YouTube
               </button>
               <button @click="selectImitationSource('tiktok')"
                       :class="imitationSourceFilter === 'tiktok' ? 'bg-cyan-500/20 text-cyan-300 font-semibold border border-cyan-500/30 shadow-sm' : 'text-slate-400 hover:text-slate-200'"
@@ -2851,7 +2851,7 @@
           <div>
             <label class="text-xs text-slate-300 block mb-1.5 font-medium">跨平台帖子 / 视频 / 主页链接（X · Reddit · YouTube · TikTok）</label>
             <input type="text" v-model="importUrlInput" @keyup.enter="submitImportUrl"
-                   placeholder="支持 https://x.com/...、reddit.com/r/...、youtube.com/shorts/...、tiktok.com/@..."
+                   placeholder="支持 https://x.com/...、reddit.com/r/...、youtube.com/watch?v=...、tiktok.com/@..."
                    class="w-full bg-[#182030] border border-[#2a3752] rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-amber-500 placeholder-slate-500">
             <span class="text-[11px] text-slate-400 block mt-1.5 leading-relaxed">
               自动识别所属平台（X / Reddit / YouTube / TikTok）并独立归档来源与频道元数据，同时提取原视频/图片。
@@ -4149,7 +4149,7 @@
               const scopeMap = {
                 x_monitored: '正在采集 X 监控博主素材...',
                 x_discover: '正在采集 X 全网爆款热帖...',
-                youtube: '正在采集 YouTube Shorts/热榜视频...',
+                youtube: '正在采集 YouTube 热门与精选视频...',
                 tiktok: '正在采集 TikTok 发现/热门视频...',
                 reddit: '正在采集 Reddit 热榜/版块帖子...',
                 monitored: '正在抓取监控博主推文素材...',
