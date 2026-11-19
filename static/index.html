@@ -678,12 +678,6 @@
                 <option :value="150">150 条/源</option>
               </select>
 
-              <label class="flex items-center gap-1.5 text-[11px] text-slate-400 hover:text-amber-300 cursor-pointer select-none px-1"
-                     title="开启后，一键采集时将先清空当前选中的来源旧素材，仅保留最新抓取结果">
-                <input type="checkbox" v-model="clearBeforeFetch" class="rounded bg-[#182030] border-[#2a3752] text-amber-500 focus:ring-0">
-                <span>清空旧素材再采集</span>
-              </label>
-
               <button @click="showImportTweetModal = true"
                       title="粘贴 X / YouTube / TikTok / Reddit 链接或手动录入"
                       class="bg-[#182030] hover:bg-[#202b40] text-sky-400 border border-sky-500/30 text-xs px-3 py-1.5 rounded-xl transition flex items-center gap-1.5 shadow-sm whitespace-nowrap">
