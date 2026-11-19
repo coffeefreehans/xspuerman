@@ -678,6 +678,12 @@
                 <option :value="150">150 条/源</option>
               </select>
 
+              <label class="flex items-center gap-1.5 text-[11px] text-slate-400 hover:text-amber-300 cursor-pointer select-none px-1"
+                     title="开启后，一键采集时将先清空当前选中的来源旧素材，仅保留最新抓取结果">
+                <input type="checkbox" v-model="clearBeforeFetch" class="rounded bg-[#182030] border-[#2a3752] text-amber-500 focus:ring-0">
+                <span>清空旧素材再采集</span>
+              </label>
+
               <button @click="showImportTweetModal = true"
                       title="粘贴 X / YouTube / TikTok / Reddit 链接或手动录入"
                       class="bg-[#182030] hover:bg-[#202b40] text-sky-400 border border-sky-500/30 text-xs px-3 py-1.5 rounded-xl transition flex items-center gap-1.5 shadow-sm whitespace-nowrap">
@@ -690,6 +696,12 @@
                       class="bg-[#182030] hover:bg-[#202b40] active:bg-[#25324d] text-slate-300 hover:text-white border border-[#2a3752] hover:border-slate-500 text-xs px-2.5 py-1.5 rounded-xl transition flex items-center gap-1.5 shadow-sm whitespace-nowrap disabled:opacity-60">
                 <span :class="{ 'animate-spin': isRefreshingImitation }" class="inline-block transition-transform">🔄</span>
                 <span>{{ isRefreshingImitation ? '刷新中...' : '刷新列表' }}</span>
+              </button>
+
+              <button @click="showClearCorpusModal = true"
+                      title="清理或清空语料素材库中的陈旧历史数据"
+                      class="bg-[#182030] hover:bg-rose-500/10 active:bg-rose-500/20 text-rose-300/90 hover:text-rose-200 border border-rose-500/30 hover:border-rose-500/50 text-xs px-2.5 py-1.5 rounded-xl transition flex items-center gap-1.5 shadow-sm whitespace-nowrap">
+                <span>🗑️</span> 清理/清空
               </button>
             </div>
 
@@ -2823,6 +2835,78 @@
       </div>
     </div>
 
+    <!-- 🗑️ 清理/清空语料素材库 Modal -->
+    <div v-if="showClearCorpusModal" class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
+      <div class="bg-[#111622] border border-[#232f48] rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+        <div class="flex items-center justify-between border-b border-[#1f293d] pb-3">
+          <div class="flex items-center gap-2">
+            <span class="text-base text-rose-400">🗑️</span>
+            <h3 class="text-sm font-bold text-white">清理与管理语料素材库</h3>
+          </div>
+          <button @click="showClearCorpusModal = false" class="text-slate-400 hover:text-white text-lg font-mono">✕</button>
+        </div>
+
+        <div class="text-xs text-slate-400 leading-relaxed">
+          当前本地语料库共积累了 <span class="text-amber-400 font-mono font-bold">{{ imitationTweets.length }}</span> 条素材。
+          历史素材默认会一直持久保留。如需清理陈旧推文或希望清空重新采集，请选择清理方式：
+        </div>
+
+        <div class="space-y-2 pt-1">
+          <!-- 方式 1：清理 7 天前旧素材 -->
+          <button @click="executeClearCorpus('older_than_days', 7)" :disabled="isClearingCorpus"
+                  class="w-full text-left p-3 rounded-xl bg-[#182030] hover:bg-[#202b40] border border-[#2a3752] hover:border-amber-500/50 transition flex items-center justify-between group disabled:opacity-50">
+            <div>
+              <div class="text-xs font-semibold text-slate-200 group-hover:text-amber-300 flex items-center gap-1.5">
+                <span>🧹</span> 清理 7 天前过期旧素材
+              </div>
+              <div class="text-[11px] text-slate-400 mt-0.5">只保留最近 7 天内的新鲜素材，一键清除更早的历史陈旧推文</div>
+            </div>
+            <span class="text-slate-500 group-hover:text-amber-400 text-xs">执行 ➜</span>
+          </button>
+
+          <!-- 方式 2：清理 3 天前旧素材 -->
+          <button @click="executeClearCorpus('older_than_days', 3)" :disabled="isClearingCorpus"
+                  class="w-full text-left p-3 rounded-xl bg-[#182030] hover:bg-[#202b40] border border-[#2a3752] hover:border-amber-500/50 transition flex items-center justify-between group disabled:opacity-50">
+            <div>
+              <div class="text-xs font-semibold text-slate-200 group-hover:text-amber-300 flex items-center gap-1.5">
+                <span>⚡</span> 清理 3 天前旧素材（极速瘦身）
+              </div>
+              <div class="text-[11px] text-slate-400 mt-0.5">仅保留最近 3 天内的最新爆款，清除 3 天前素材</div>
+            </div>
+            <span class="text-slate-500 group-hover:text-amber-400 text-xs">执行 ➜</span>
+          </button>
+
+          <!-- 方式 3：清空当前选中的平台 -->
+          <button @click="executeClearCorpus('current_source')" :disabled="isClearingCorpus"
+                  class="w-full text-left p-3 rounded-xl bg-[#182030] hover:bg-[#202b40] border border-[#2a3752] hover:border-rose-500/50 transition flex items-center justify-between group disabled:opacity-50">
+            <div>
+              <div class="text-xs font-semibold text-slate-200 group-hover:text-rose-300 flex items-center gap-1.5">
+                <span>🎯</span> 仅清空当前来源【{{ getPlatformLabel(imitationSourceFilter) }}】
+              </div>
+              <div class="text-[11px] text-slate-400 mt-0.5">只清空当前平台筛选下的所有推文，保留其它平台的语料</div>
+            </div>
+            <span class="text-slate-500 group-hover:text-rose-400 text-xs">清空 ➜</span>
+          </button>
+
+          <!-- 方式 4：彻底清空全部素材 -->
+          <button @click="executeClearCorpus('all')" :disabled="isClearingCorpus"
+                  class="w-full text-left p-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 hover:border-rose-500/60 transition flex items-center justify-between group disabled:opacity-50">
+            <div>
+              <div class="text-xs font-semibold text-rose-300 flex items-center gap-1.5">
+                <span>⚠️</span> 彻底清空全部语料素材
+              </div>
+              <div class="text-[11px] text-rose-400/80 mt-0.5">清空本地所有平台的语料推文，干干净净重新采集</div>
+            </div>
+            <span class="text-rose-400 font-bold text-xs">全部清空 ➜</span>
+          </button>
+        </div>
+
+        <div class="flex items-center justify-end pt-2 border-t border-[#1f293d]">
+          <button @click="showClearCorpusModal = false" class="text-xs text-slate-400 hover:text-white px-3 py-1.5">关闭</button>
+        </div>
+      </div>
+    </div>
+
     <!-- 📥 录入对标推文素材 Modal (支持链接一键智能抓取与手工录入) -->
     <div v-if="showImportTweetModal" class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
       <div class="bg-[#111622] border border-[#232f48] rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
@@ -3756,6 +3840,46 @@
         const showMediaPreviewModal = ref(false);
         const mediaPreviewUrl = ref('');
         const showImportTweetModal = ref(false);
+        const showClearCorpusModal = ref(false);
+        const isClearingCorpus = ref(false);
+        const clearBeforeFetch = ref(false);
+
+        const executeClearCorpus = async (mode, days = 7) => {
+          let promptMsg = '';
+          if (mode === 'all') promptMsg = '确定要彻底清空全部平台的语料素材吗？此操作不可逆。';
+          else if (mode === 'current_source') promptMsg = `确定要清空【${getPlatformLabel(imitationSourceFilter.value)}】下的所有素材吗？`;
+          else if (mode === 'older_than_days') promptMsg = `确定要清理 ${days} 天前的历史陈旧素材吗？`;
+
+          if (promptMsg && !confirm(promptMsg)) return;
+
+          isClearingCorpus.value = true;
+          try {
+            const res = await fetch('/api/imitation/tweets/clear', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                mode: mode,
+                days: Number(days) || 7,
+                source: imitationSourceFilter.value || 'all'
+              })
+            });
+            const data = await res.json();
+            if (res.ok) {
+              showClearCorpusModal.value = false;
+              await fetchImitationTweets();
+              scrapeResultBanner.value = {
+                type: 'success',
+                message: `🎉 已成功清理 ${data.deleted_count || 0} 条历史素材，当前剩余 ${data.remaining_count || 0} 条。`
+              };
+            } else {
+              alert('清理失败: ' + (data.detail || data.error || '未知错误'));
+            }
+          } catch (e) {
+            alert('清理请求异常: ' + e);
+          } finally {
+            isClearingCorpus.value = false;
+          }
+        };
         const importModalTab = ref('url');
         const importUrlInput = ref('');
         const isImportingUrl = ref(false);
@@ -3869,10 +3993,30 @@
             ]);
             const total = (imitationTweets.value || []).length;
             const shown = (filteredImitationTweets.value || []).length;
-            if (shown === 0 && total > 0) {
+
+            let newestTs = 0;
+            for (const t of (imitationTweets.value || [])) {
+              const ts = parseTweetTimestamp(t);
+              if (ts > newestTs) newestTs = ts;
+            }
+            const hoursAgo = newestTs > 0 ? (Date.now() - newestTs) / 3600000 : 999;
+
+            if (total === 0) {
               scrapeResultBanner.value = {
                 type: 'warning',
-                message: `已重新读取本地语料库（共 ${total} 条素材），但当前筛选条件（来源/时间/关键词/媒体）下展示为 0 条。若需查看请重置筛选。`
+                message: '当前本地语料库为空。请点击旁边的「⚡ 一键采集」从各平台抓取最新素材！'
+              };
+            } else if (shown === 0) {
+              scrapeResultBanner.value = {
+                type: 'warning',
+                message: `本地共有 ${total} 条素材，但被当前筛选条件（来源/时间/关键词/媒体）过滤为 0 条。你可以尝试重置筛选查看全部。`
+              };
+            } else if (hoursAgo > 24) {
+              const daysAgo = Math.floor(hoursAgo / 24);
+              const timeTip = daysAgo >= 1 ? `${daysAgo} 天前` : `${Math.floor(hoursAgo)} 小时前`;
+              scrapeResultBanner.value = {
+                type: 'warning',
+                message: `已重新读取本地语料库（共 ${total} 条素材）。提示：本地旧素材默认永久保留不会自动删除（最晚素材录入于 ${timeTip}）。若需获取最新实时内容，请点击「⚡ 一键采集」；若需清理过时旧推文请点击「🗑️ 清理/清空」。`
               };
             } else {
               scrapeResultBanner.value = {
@@ -3889,11 +4033,6 @@
             setTimeout(() => {
               isRefreshingImitation.value = false;
             }, 350);
-            setTimeout(() => {
-              if (scrapeResultBanner.value && scrapeResultBanner.value.type === 'success') {
-                scrapeResultBanner.value = null;
-              }
-            }, 4000);
           }
         };
 
@@ -4076,7 +4215,8 @@
                 channel: imitationChannelFilter.value || 'all',
                 sort_by: imitationSortBy.value || 'likes',
                 keyword: (imitationKeyword.value || '').trim(),
-                max_count: scrapeMaxCount.value || 30
+                max_count: scrapeMaxCount.value || 30,
+                clear_before_fetch: Boolean(clearBeforeFetch.value)
               })
             });
             let data = {};
@@ -5466,6 +5606,10 @@
           fetchImitationTweets,
           isRefreshingImitation,
           manualRefreshImitationList,
+          showClearCorpusModal,
+          isClearingCorpus,
+          clearBeforeFetch,
+          executeClearCorpus,
           addImitationTarget,
           deleteImitationTarget,
           fetchTargetTweets,

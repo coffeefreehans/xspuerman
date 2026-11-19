@@ -3945,6 +3945,68 @@ class BotService:
             except Exception:
                 return False
 
+    def clear_imitation_tweets(self, mode: str = "all", days: int = 7, source: str = "all") -> dict:
+        """
+        清理或清空仿写语料素材库：
+        - mode == "all": 清空全部语料
+        - mode == "current_source": 清空指定平台来源 (source="x_monitored" / "x_discover" / "youtube" / "tiktok" / "reddit" 等)
+        - mode == "older_than_days": 清理 N 天前的过期陈旧素材（根据 raw_time / saved_at / created_at）
+        """
+        tweets_file = getattr(config, "IMITATION_TWEETS_FILE", "imitation_tweets.json")
+        with self._imitation_io_lock:
+            if not os.path.exists(tweets_file):
+                return {"deleted_count": 0, "remaining_count": 0}
+            try:
+                with open(tweets_file, "r", encoding="utf-8") as f:
+                    items = json.load(f)
+                if not isinstance(items, list):
+                    items = []
+                initial_count = len(items)
+                now_ts = time.time()
+                cutoff_ts = now_ts - (max(1, int(days or 7)) * 86400)
+
+                clean_mode = str(mode or "all").strip().lower()
+                clean_src = str(source or "all").strip().lower()
+
+                if clean_mode == "all":
+                    remaining = []
+                elif clean_mode in ("current_source", "source"):
+                    if clean_src in ("all", ""):
+                        remaining = []
+                    else:
+                        remaining = []
+                        for t in items:
+                            sp = (t.get("source_platform") or t.get("source") or "").strip().lower()
+                            if clean_src in ("x_monitored", "monitored") and sp in ("x_monitored", "monitored"):
+                                continue
+                            if clean_src in ("x_discover", "discover") and sp in ("x_discover", "discover"):
+                                continue
+                            if sp == clean_src:
+                                continue
+                            remaining.append(t)
+                elif clean_mode in ("older_than_days", "older_than", "days"):
+                    remaining = []
+                    for t in items:
+                        t_ts = self._parse_tweet_sort_ts(t)
+                        if t_ts > 0 and t_ts < cutoff_ts:
+                            continue
+                        remaining.append(t)
+                else:
+                    remaining = items
+
+                deleted_count = initial_count - len(remaining)
+                with open(tweets_file, "w", encoding="utf-8") as f:
+                    json.dump(remaining, f, ensure_ascii=False, indent=2)
+
+                self.log(f"已清理仿写语料库：已删除 {deleted_count} 条，剩余 {len(remaining)} 条 (模式: {clean_mode})", "info")
+                return {
+                    "deleted_count": deleted_count,
+                    "remaining_count": len(remaining),
+                }
+            except Exception as e:
+                self.log(f"清理语料素材库异常: {e}", "error")
+                return {"deleted_count": 0, "remaining_count": len(items) if 'items' in locals() else 0, "error": str(e)}
+
     def fetch_imitation_tweets_from_user_detailed(self, username: str, max_count: int = 10, time_range: str = "all") -> dict:
         """在浏览器中打开博主主页，结合 GraphQL 拦截与 DOM 抓取推文（含赞/评/引用/书签/分享/视播），支持时间范围筛选"""
         clean_user = username.strip().lstrip("@")

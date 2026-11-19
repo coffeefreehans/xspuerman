@@ -1275,6 +1275,12 @@ class FetchAllTweetsRequest(BaseModel):
     sort_by: Optional[str] = "likes"
     keyword: Optional[str] = ""
     max_count: Optional[int] = 10
+    clear_before_fetch: Optional[bool] = False
+
+class ClearImitationRequest(BaseModel):
+    mode: Optional[str] = "all"  # "all", "current_source", "older_than_days"
+    days: Optional[int] = 7
+    source: Optional[str] = "all"
 
 class ExternalSourceRequest(BaseModel):
     platform: str
@@ -1617,6 +1623,9 @@ def api_fetch_all_imitation_tweets(req: Optional[FetchAllTweetsRequest] = Body(d
             _scrape_tasks["last_updated"] = now_ts
 
         def _bg_fetch_all():
+            if req.clear_before_fetch:
+                bot_service.clear_imitation_tweets(mode="current_source", source=source)
+
             total_fetched = 0
             total_added = 0
             total_updated = 0
@@ -2009,6 +2018,21 @@ def api_delete_imitation_tweet(tweet_id: str):
     if success:
         return {"status": "success"}
     raise HTTPException(status_code=404, detail="未找到要删除的推文")
+
+@app.post("/api/imitation/tweets/clear")
+def api_clear_imitation_tweets(req: Optional[ClearImitationRequest] = Body(default=None)):
+    req = req or ClearImitationRequest()
+    res = bot_service.clear_imitation_tweets(
+        mode=req.mode or "all",
+        days=req.days or 7,
+        source=req.source or "all"
+    )
+    return {
+        "status": "success",
+        "deleted_count": res.get("deleted_count", 0),
+        "remaining_count": res.get("remaining_count", 0),
+        "tweets": bot_service.get_imitation_tweets()
+    }
 
 @app.get("/api/imitation/drafts")
 def api_get_imitation_drafts():
