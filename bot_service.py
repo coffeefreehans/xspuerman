@@ -4137,12 +4137,13 @@ class BotService:
                 if not _extract_articles_from_page(page):
                     return
 
-                for _ in range(3):
+                scroll_rounds = max(4, min(30, int(max_count or 15) // 3 + 4))
+                for _ in range(scroll_rounds):
                     non_pinned_cnt = sum(1 for v in dom_by_id.values() if not v.get("_is_pinned"))
-                    if max(non_pinned_cnt, len(gql_by_id)) >= max_count + 4:
+                    if max(non_pinned_cnt, len(gql_by_id)) >= max_count + 6:
                         break
                     try:
-                        page.mouse.wheel(0, 800)
+                        page.mouse.wheel(0, 900)
                         time.sleep(1.0)
                         if not _extract_articles_from_page(page):
                             break
@@ -4162,8 +4163,12 @@ class BotService:
                             pass
                         time.sleep(1.5)
                         _extract_articles_from_page(page)
-                        page.mouse.wheel(0, 800)
-                        time.sleep(1.0)
+                        for _ in range(max(2, min(15, int(max_count or 15) // 6 + 2))):
+                            if max(len(dom_by_id), len(gql_by_id)) >= max_count + 6:
+                                break
+                            page.mouse.wheel(0, 900)
+                            time.sleep(1.0)
+                            _extract_articles_from_page(page)
                     except Exception:
                         pass
             except Exception as e:
@@ -4352,12 +4357,13 @@ class BotService:
                         time.sleep(1.1)
                     return ""
 
-                err = _run_search(primary_q, scrolls=3)
+                scroll_rounds = max(4, min(30, int(max_count or 24) // 4 + 4))
+                err = _run_search(primary_q, scrolls=scroll_rounds)
                 if err:
                     scrape_error = err
                     return
-                if len(gql_by_id) < 6 and fallback_q != primary_q:
-                    err2 = _run_search(fallback_q, scrolls=2)
+                if len(gql_by_id) < max_count and fallback_q != primary_q:
+                    err2 = _run_search(fallback_q, scrolls=max(3, scroll_rounds // 2))
                     if err2:
                         scrape_error = err2
             except Exception as e:

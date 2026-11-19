@@ -221,7 +221,7 @@ HEADLESS = os.getenv("HEADLESS", "false").lower() == "true"
 LOCAL_PROXY_PORT = os.getenv("LOCAL_PROXY_PORT", "").strip()
 
 # Version & Online Update Settings (更新服务器地址仅保留在后端源码/打包体内，不在前端或 .env 暴露)
-APP_VERSION = "1.8.10"
+APP_VERSION = "1.8.11"
 UPDATE_MANIFEST_URL = "https://xbot-rel.nexscp.com/version.json"
 
 # 客户端窗口行为: 是否在关闭界面时最小化到系统托盘 (右下角图标)

@@ -665,7 +665,7 @@ def _fetch_reddit_via_playwright(target_url: str, channel_hint: str = "", min_sc
             page.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined});")
             page.goto(target_url, wait_until="domcontentloaded", timeout=28000)
             page.wait_for_timeout(3200)
-            scroll_rounds = max(3, min(12, int(max_count or 12) // 4 + 3))
+            scroll_rounds = max(4, min(35, int(max_count or 12) // 3 + 5))
             extract_js = """() => {
                 return Array.from(document.querySelectorAll('shreddit-post')).map(el => {
                     const imgs = Array.from(el.querySelectorAll('img')).map(i => i.src || i.getAttribute('src') || '')
@@ -707,11 +707,11 @@ def _fetch_reddit_via_playwright(target_url: str, channel_hint: str = "", min_sc
                         pid = str(p_item.get("id") or p_item.get("permalink") or "").strip()
                         if pid and pid not in collected_map:
                             collected_map[pid] = p_item
-                    if len(collected_map) >= max_count + 8:
+                    if len(collected_map) >= max_count + 15:
                         break
                     if step > 0 and len(collected_map) == prev_len:
                         no_growth += 1
-                        if no_growth >= 2:
+                        if no_growth >= 3:
                             break
                     else:
                         no_growth = 0
@@ -802,8 +802,8 @@ def fetch_reddit_source(
     min_score: int = 0,
     max_count: int = 12,
 ) -> dict:
-    t_map = {"24h": "day", "7d": "week", "30d": "month", "all": "week"}
-    t_param = t_map.get((time_range or "7d").lower(), "week")
+    t_map = {"24h": "day", "7d": "week", "30d": "month", "all": "all"}
+    t_param = t_map.get((time_range or "7d").lower(), "all")
     limit = min(max(int(max_count or 12) * 2, 25), 100)
 
     clean_val = (value or "").strip()
@@ -840,23 +840,41 @@ def fetch_reddit_source(
                 it["target_username"] = fixed_group
         return {"items": res_items, "error": ""}
 
-    # 1. 先试官方 JSON API（若当前网络/代理放行则最快最全）
+    # 1. 先试官方 JSON API（带多页自动翻页，确保满足用户的单源采集数量）
     try:
-        data = _reddit_get_json(json_url)
-        children = ((data.get("data") or {}).get("children") or []) if isinstance(data, dict) else []
         items = []
-        for ch in children:
-            post_data = ch.get("data") if isinstance(ch, dict) else None
-            parsed = _parse_reddit_post(post_data, channel_hint=channel_hint)
-            if not parsed:
-                continue
-            if min_score and parsed["likes"] < int(min_score):
-                continue
-            items.append(parsed)
+        seen_ids = set()
+        after = None
+        max_pages = max(2, min(8, int(max_count or 30) // 20 + 2))
+        for _ in range(max_pages):
+            page_url = json_url + (f"&after={after}" if after else "")
+            data = _reddit_get_json(page_url)
+            d_obj = data.get("data") if isinstance(data, dict) else {}
+            children = (d_obj.get("children") or []) if isinstance(d_obj, dict) else []
+            if not children:
+                break
+            for ch in children:
+                post_data = ch.get("data") if isinstance(ch, dict) else None
+                parsed = _parse_reddit_post(post_data, channel_hint=channel_hint)
+                if not parsed:
+                    continue
+                pid = parsed.get("id") or parsed.get("tweet_url")
+                if pid and pid in seen_ids:
+                    continue
+                if min_score and parsed["likes"] < int(min_score):
+                    continue
+                if pid:
+                    seen_ids.add(pid)
+                items.append(parsed)
+                if len(items) >= max_count:
+                    break
             if len(items) >= max_count:
                 break
+            after = d_obj.get("after")
+            if not after:
+                break
         if items:
-            return _finalize_reddit(items)
+            return _finalize_reddit(items[:max_count])
     except Exception:
         pass
 
@@ -1091,11 +1109,11 @@ def fetch_youtube_source(
     # 先用 extract_flat 快速拉取更大候选池并去重
     flat_opts = _build_ytdlp_base_opts()
     flat_opts["extract_flat"] = "in_playlist"
-    flat_opts["playlistend"] = min(max(int(max_count or 20) * 3, 60), 180)
+    flat_opts["playlistend"] = min(max(int(max_count or 30) * 4, 100), 500)
 
     entries: List[dict] = []
     seen_flat_ids = set()
-    need_flat_pool = max(max_count * 3 + 15, 75) if (is_trending or cutoff_sec > 0) else max(max_count * 2, 24)
+    need_flat_pool = max(max_count * 3 + 25, 100) if (is_trending or cutoff_sec > 0) else max(max_count * 2 + 10, 50)
     for t_url in pool_targets:
         try:
             with yt_dlp.YoutubeDL(flat_opts) as ydl:
@@ -1127,8 +1145,8 @@ def fetch_youtube_source(
     if not entries:
         return {"items": [], "error": "YouTube Shorts 未返回内容，请检查代理或频道地址"}
 
-    # 并发提取详情（likes / upload_date / views / duration），将 40-80 条元信息拉取缩短到数秒
-    cand_limit = min(len(entries), max(max_count * 3, 75) if (is_trending or cutoff_sec > 0) else (max_count * 2 + 6))
+    # 并发提取详情（likes / upload_date / views / duration），将候选池元信息快速拉取入库
+    cand_limit = min(len(entries), max(max_count * 4, 100) if (is_trending or cutoff_sec > 0) else (max_count * 2 + 20))
     candidates: List[tuple[dict, str, str]] = []
     for e in entries[:cand_limit]:
         vid_url = str(e.get("webpage_url") or e.get("url") or "").strip()
@@ -1184,7 +1202,7 @@ def fetch_youtube_source(
 
     all_parsed: List[dict] = []
     seen_parsed_ids = set()
-    worker_cnt = min(10, max(1, len(candidates)))
+    worker_cnt = min(16, max(1, len(candidates)))
     with ThreadPoolExecutor(max_workers=worker_cnt) as pool:
         futures = [pool.submit(_fetch_detail, c) for c in candidates]
         for fut in as_completed(futures):
@@ -1364,10 +1382,10 @@ def _fetch_tiktok_via_playwright(
             page.on("response", on_resp)
             page.goto(target_url, wait_until="domcontentloaded", timeout=28000)
             page.wait_for_timeout(4200)
-            scroll_rounds = max(2, min(10, int(max_count or 12) // 6 + 2))
+            scroll_rounds = max(4, min(30, int(max_count or 12) // 4 + 4))
             for _ in range(scroll_rounds):
                 try:
-                    if len(captured_items) >= max_count * 2 + 8:
+                    if len(captured_items) >= max_count * 2 + 15:
                         break
                     page.mouse.wheel(0, 1200)
                     page.wait_for_timeout(1600)
@@ -1401,7 +1419,7 @@ def _fetch_tiktok_via_playwright(
                 try:
                     dom_links = page.evaluate("""() => {
                         const anchors = Array.from(document.querySelectorAll('a[href*="/video/"]'));
-                        return anchors.slice(0, 20).map(a => {
+                        return anchors.slice(0, max(20, int(max_count or 20) * 2)).map(a => {
                             const img = a.querySelector('img');
                             return {
                                 href: a.href || '',

@@ -4071,7 +4071,11 @@
             const res = await fetch('/api/imitation/tweets/fetch', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ username: username })
+              body: JSON.stringify({
+                username: username,
+                max_count: scrapeMaxCount.value || 30,
+                time_range: imitationTimeRange.value || 'all'
+              })
             });
             let data = {};
             try {

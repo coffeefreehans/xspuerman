@@ -1264,7 +1264,7 @@ class ImportTweetRequest(BaseModel):
 
 class FetchTargetTweetsRequest(BaseModel):
     username: str
-    max_count: Optional[int] = 8
+    max_count: Optional[int] = 30
     time_range: Optional[str] = "all"
 
 class FetchAllTweetsRequest(BaseModel):
@@ -1274,7 +1274,7 @@ class FetchAllTweetsRequest(BaseModel):
     channel: Optional[str] = ""
     sort_by: Optional[str] = "likes"
     keyword: Optional[str] = ""
-    max_count: Optional[int] = 10
+    max_count: Optional[int] = 30
     clear_before_fetch: Optional[bool] = False
 
 class ClearImitationRequest(BaseModel):
@@ -1491,7 +1491,7 @@ def api_discover_viral_imitation_tweets(req: Optional[FetchAllTweetsRequest] = B
         time_range = "7d"
     sort_by = (req.sort_by or "likes").strip().lower()
     keyword = (req.keyword or "").strip()
-    max_count = min(max(int(req.max_count or 24), 10), 40)
+    max_count = min(max(int(req.max_count or 30), 6), 200)
 
     tr_labels = {"24h": "过去24小时", "7d": "最近7天", "30d": "最近30天", "all": "全部时间"}
     tr_label = tr_labels.get(time_range, time_range)
@@ -1562,8 +1562,8 @@ def api_fetch_all_imitation_tweets(req: Optional[FetchAllTweetsRequest] = Body(d
         channel = (req.channel or "").strip()
         sort_by = (req.sort_by or "likes").strip().lower()
         keyword = (req.keyword or "").strip()
-        ext_max_count = min(max(int(req.max_count or 30), 6), 150)
-        max_per_user = min(max(int(req.max_count or 15), 6), 30)
+        ext_max_count = min(max(int(req.max_count or 30), 6), 200)
+        max_per_user = min(max(int(req.max_count or 30), 6), 200)
 
         targets = []
         if os.path.exists(config.TARGETS_FILE):
@@ -1674,7 +1674,7 @@ def api_fetch_all_imitation_tweets(req: Optional[FetchAllTweetsRequest] = Body(d
                             time_range=discover_tr,
                             sort_by=sort_by,
                             keyword=keyword,
-                            max_count=20,
+                            max_count=ext_max_count,
                         )
                         _merge_res(dres)
                         if dres.get("scraped_count", 0) == 0 and dres.get("error"):
@@ -1804,7 +1804,11 @@ def api_fetch_imitation_tweets(req: FetchTargetTweetsRequest):
 
     def _bg_fetch():
         try:
-            res = bot_service.fetch_imitation_tweets_from_user_detailed(username, max_count=req.max_count or 10, time_range=req.time_range or "all")
+            res = bot_service.fetch_imitation_tweets_from_user_detailed(
+                username,
+                max_count=min(max(int(req.max_count or 30), 6), 200),
+                time_range=req.time_range or "all"
+            )
             cnt = res.get("scraped_count", 0)
             added = res.get("added_count", 0)
             updated = res.get("updated_count", 0)
