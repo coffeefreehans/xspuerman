@@ -684,10 +684,13 @@
                 <span>📥</span> 链接导入 / 手动录入
               </button>
 
-              <button @click="showClearCorpusModal = true"
-                      title="清理或清空语料素材库中的陈旧历史数据"
-                      class="bg-[#182030] hover:bg-rose-500/10 active:bg-rose-500/20 text-rose-300/90 hover:text-rose-200 border border-rose-500/30 hover:border-rose-500/50 text-xs px-2.5 py-1.5 rounded-xl transition flex items-center gap-1.5 shadow-sm whitespace-nowrap">
-                <span>🗑️</span> 清理/清空
+              <button @click="clearCurrentSourceCorpus"
+                      :disabled="isClearingCorpus"
+                      :title="'一键直接清空当前【' + getPlatformLabel(imitationSourceFilter) + '】的所有语料素材'"
+                      class="bg-[#182030] hover:bg-rose-500/20 active:bg-rose-500/30 text-rose-300 hover:text-rose-200 border border-rose-500/30 hover:border-rose-500/50 text-xs px-2.5 py-1.5 rounded-xl transition flex items-center gap-1.5 shadow-sm whitespace-nowrap disabled:opacity-50">
+                <span v-if="isClearingCorpus" class="animate-spin text-xs">⏳</span>
+                <span v-else>🗑️</span>
+                <span>{{ isClearingCorpus ? '清空中...' : ('清空 · ' + getPlatformShortName(imitationSourceFilter)) }}</span>
               </button>
             </div>
 
@@ -2816,77 +2819,7 @@
       </div>
     </div>
 
-    <!-- 🗑️ 清理/清空语料素材库 Modal -->
-    <div v-if="showClearCorpusModal" class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
-      <div class="bg-[#111622] border border-[#232f48] rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
-        <div class="flex items-center justify-between border-b border-[#1f293d] pb-3">
-          <div class="flex items-center gap-2">
-            <span class="text-base text-rose-400">🗑️</span>
-            <h3 class="text-sm font-bold text-white">清理与管理语料素材库</h3>
-          </div>
-          <button @click="showClearCorpusModal = false" class="text-slate-400 hover:text-white text-lg font-mono">✕</button>
-        </div>
 
-        <div class="text-xs text-slate-400 leading-relaxed">
-          当前本地语料库共积累了 <span class="text-amber-400 font-mono font-bold">{{ imitationTweets.length }}</span> 条素材。
-          历史素材默认会一直持久保留。如需清理陈旧推文或希望清空重新采集，请选择清理方式：
-        </div>
-
-        <div class="space-y-2 pt-1">
-          <!-- 方式 1：清理 7 天前旧素材 -->
-          <button @click="executeClearCorpus('older_than_days', 7)" :disabled="isClearingCorpus"
-                  class="w-full text-left p-3 rounded-xl bg-[#182030] hover:bg-[#202b40] border border-[#2a3752] hover:border-amber-500/50 transition flex items-center justify-between group disabled:opacity-50">
-            <div>
-              <div class="text-xs font-semibold text-slate-200 group-hover:text-amber-300 flex items-center gap-1.5">
-                <span>🧹</span> 清理 7 天前过期旧素材
-              </div>
-              <div class="text-[11px] text-slate-400 mt-0.5">只保留最近 7 天内的新鲜素材，一键清除更早的历史陈旧推文</div>
-            </div>
-            <span class="text-slate-500 group-hover:text-amber-400 text-xs">执行 ➜</span>
-          </button>
-
-          <!-- 方式 2：清理 3 天前旧素材 -->
-          <button @click="executeClearCorpus('older_than_days', 3)" :disabled="isClearingCorpus"
-                  class="w-full text-left p-3 rounded-xl bg-[#182030] hover:bg-[#202b40] border border-[#2a3752] hover:border-amber-500/50 transition flex items-center justify-between group disabled:opacity-50">
-            <div>
-              <div class="text-xs font-semibold text-slate-200 group-hover:text-amber-300 flex items-center gap-1.5">
-                <span>⚡</span> 清理 3 天前旧素材（极速瘦身）
-              </div>
-              <div class="text-[11px] text-slate-400 mt-0.5">仅保留最近 3 天内的最新爆款，清除 3 天前素材</div>
-            </div>
-            <span class="text-slate-500 group-hover:text-amber-400 text-xs">执行 ➜</span>
-          </button>
-
-          <!-- 方式 3：清空当前选中的平台 -->
-          <button @click="executeClearCorpus('current_source')" :disabled="isClearingCorpus"
-                  class="w-full text-left p-3 rounded-xl bg-[#182030] hover:bg-[#202b40] border border-[#2a3752] hover:border-rose-500/50 transition flex items-center justify-between group disabled:opacity-50">
-            <div>
-              <div class="text-xs font-semibold text-slate-200 group-hover:text-rose-300 flex items-center gap-1.5">
-                <span>🎯</span> 仅清空当前来源【{{ getPlatformLabel(imitationSourceFilter) }}】
-              </div>
-              <div class="text-[11px] text-slate-400 mt-0.5">只清空当前平台筛选下的所有推文，保留其它平台的语料</div>
-            </div>
-            <span class="text-slate-500 group-hover:text-rose-400 text-xs">清空 ➜</span>
-          </button>
-
-          <!-- 方式 4：彻底清空全部素材 -->
-          <button @click="executeClearCorpus('all')" :disabled="isClearingCorpus"
-                  class="w-full text-left p-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 hover:border-rose-500/60 transition flex items-center justify-between group disabled:opacity-50">
-            <div>
-              <div class="text-xs font-semibold text-rose-300 flex items-center gap-1.5">
-                <span>⚠️</span> 彻底清空全部语料素材
-              </div>
-              <div class="text-[11px] text-rose-400/80 mt-0.5">清空本地所有平台的语料推文，干干净净重新采集</div>
-            </div>
-            <span class="text-rose-400 font-bold text-xs">全部清空 ➜</span>
-          </button>
-        </div>
-
-        <div class="flex items-center justify-end pt-2 border-t border-[#1f293d]">
-          <button @click="showClearCorpusModal = false" class="text-xs text-slate-400 hover:text-white px-3 py-1.5">关闭</button>
-        </div>
-      </div>
-    </div>
 
     <!-- 📥 录入对标推文素材 Modal (支持链接一键智能抓取与手工录入) -->
     <div v-if="showImportTweetModal" class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
@@ -3821,46 +3754,48 @@
         const showMediaPreviewModal = ref(false);
         const mediaPreviewUrl = ref('');
         const showImportTweetModal = ref(false);
-        const showClearCorpusModal = ref(false);
         const isClearingCorpus = ref(false);
         const clearBeforeFetch = ref(false);
 
-        const executeClearCorpus = async (mode, days = 7) => {
-          let promptMsg = '';
-          if (mode === 'all') promptMsg = '确定要彻底清空全部平台的语料素材吗？此操作不可逆。';
-          else if (mode === 'current_source') promptMsg = `确定要清空【${getPlatformLabel(imitationSourceFilter.value)}】下的所有素材吗？`;
-          else if (mode === 'older_than_days') promptMsg = `确定要清理 ${days} 天前的历史陈旧素材吗？`;
-
-          if (promptMsg && !confirm(promptMsg)) return;
-
+        // 一键直接清空当前来源所有素材（无任何弹窗/无二次确认框）
+        const clearCurrentSourceCorpus = async () => {
+          if (isClearingCorpus.value) return;
           isClearingCorpus.value = true;
           try {
+            const src = imitationSourceFilter.value || 'all';
             const res = await fetch('/api/imitation/tweets/clear', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
-                mode: mode,
-                days: Number(days) || 7,
-                source: imitationSourceFilter.value || 'all'
+                mode: src === 'all' ? 'all' : 'current_source',
+                source: src
               })
             });
             const data = await res.json();
             if (res.ok) {
-              showClearCorpusModal.value = false;
               await fetchImitationTweets();
+              const label = getPlatformLabel(src);
               scrapeResultBanner.value = {
                 type: 'success',
-                message: `🎉 已成功清理 ${data.deleted_count || 0} 条历史素材，当前剩余 ${data.remaining_count || 0} 条。`
+                message: `🗑️ 已清空【${label}】全部语料素材（已删除 ${data.deleted_count || 0} 条，当前剩余 ${data.remaining_count || 0} 条）`
               };
             } else {
-              alert('清理失败: ' + (data.detail || data.error || '未知错误'));
+              scrapeResultBanner.value = {
+                type: 'error',
+                message: `清空失败: ${data.detail || data.error || '未知错误'}`
+              };
             }
           } catch (e) {
-            alert('清理请求异常: ' + e);
+            console.error('清空异常:', e);
+            scrapeResultBanner.value = {
+              type: 'error',
+              message: `清空异常: ${e}`
+            };
           } finally {
             isClearingCorpus.value = false;
           }
         };
+        const executeClearCorpus = clearCurrentSourceCorpus;
         const importModalTab = ref('url');
         const importUrlInput = ref('');
         const isImportingUrl = ref(false);
@@ -5587,7 +5522,7 @@
           fetchImitationTweets,
           isRefreshingImitation,
           manualRefreshImitationList,
-          showClearCorpusModal,
+          clearCurrentSourceCorpus,
           isClearingCorpus,
           clearBeforeFetch,
           executeClearCorpus,
