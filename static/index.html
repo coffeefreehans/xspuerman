@@ -684,14 +684,6 @@
                 <span>📥</span> 链接导入 / 手动录入
               </button>
 
-              <button @click="manualRefreshImitationList"
-                      :disabled="isRefreshingImitation"
-                      title="重新读取本地语料素材库数据（若需从推特等平台抓取新推文请点击「一键采集」）"
-                      class="bg-[#182030] hover:bg-[#202b40] active:bg-[#25324d] text-slate-300 hover:text-white border border-[#2a3752] hover:border-slate-500 text-xs px-2.5 py-1.5 rounded-xl transition flex items-center gap-1.5 shadow-sm whitespace-nowrap disabled:opacity-60">
-                <span :class="{ 'animate-spin': isRefreshingImitation }" class="inline-block transition-transform">🔄</span>
-                <span>{{ isRefreshingImitation ? '刷新中...' : '刷新列表' }}</span>
-              </button>
-
               <button @click="showClearCorpusModal = true"
                       title="清理或清空语料素材库中的陈旧历史数据"
                       class="bg-[#182030] hover:bg-rose-500/10 active:bg-rose-500/20 text-rose-300/90 hover:text-rose-200 border border-rose-500/30 hover:border-rose-500/50 text-xs px-2.5 py-1.5 rounded-xl transition flex items-center gap-1.5 shadow-sm whitespace-nowrap">
@@ -881,11 +873,6 @@
               <button @click="resetImitationFilters"
                       class="px-3 py-1.5 rounded-xl bg-[#182030] hover:bg-[#222d42] text-slate-300 border border-[#2a3752] transition">
                 重置筛选
-              </button>
-              <button @click="manualRefreshImitationList" :disabled="isRefreshingImitation"
-                      class="px-3 py-1.5 rounded-xl bg-[#182030] hover:bg-[#222d42] text-slate-300 border border-[#2a3752] transition flex items-center gap-1.5">
-                <span :class="{ 'animate-spin': isRefreshingImitation }">🔄</span>
-                <span>{{ isRefreshingImitation ? '刷新中...' : '刷新本地列表' }}</span>
               </button>
             </div>
           </div>
