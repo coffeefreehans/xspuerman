@@ -52,8 +52,16 @@ def _compute_bumped_version(current_ver: str, bump_kind: str) -> str:
     if kind == "major":
         return f"{major + 1}.0.0"
     if kind == "minor":
+        if minor >= 9:
+            return f"{major + 1}.0.0"
         return f"{major}.{minor + 1}.0"
     if kind == "patch":
+        # 末位版本号严格保持在 0-9 范围（逢 9 自动进位到次版本，绝不出现 .10 或 10 以上递增）
+        if patch >= 9:
+            new_minor = minor + 1
+            if new_minor >= 10:
+                return f"{major + 1}.0.0"
+            return f"{major}.{new_minor}.0"
         return f"{major}.{minor}.{patch + 1}"
     raise ValueError(f"不支持的 bump 类型: {bump_kind}")
 
@@ -61,7 +69,10 @@ def _compute_bumped_version(current_ver: str, bump_kind: str) -> str:
 def _write_app_version_to_config(new_ver: str) -> None:
     clean_ver = str(new_ver).strip().lstrip("vV")
     if not re.match(r"^\d+\.\d+\.\d+$", clean_ver):
-        raise ValueError(f"版本号必须为 X.Y.Z 语义化格式，收到: {new_ver}")
+        raise ValueError(f"版本号必须为 X.Y.Z 格式，收到: {new_ver}")
+    major, minor, patch = _parse_semver(clean_ver)
+    if patch >= 10:
+        raise ValueError(f"版本号末位不允许大于等于 10 (收到 {clean_ver})，请进位到次版本 (如 1.9.0)")
     with open(CONFIG_PATH, "r", encoding="utf-8") as f:
         text = f.read()
     new_text, n = re.subn(
