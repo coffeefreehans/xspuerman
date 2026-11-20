@@ -1414,12 +1414,11 @@
                   <span>{{ copiedIndex === activeRewriteVersionIdx ? '已复制当前方案！' : '复制文案' }}</span>
                 </button>
                 <button @click="openRewriteComposer(rewriteFinalText)"
-                        :disabled="!rewriteFinalText.trim() || isOpeningRewriteComposer"
+                        :disabled="!rewriteFinalText.trim()"
                         class="py-2 px-5 text-xs rounded-xl font-bold bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 disabled:opacity-50 text-white shadow transition flex items-center gap-1.5"
-                        title="在 X 中打开发推编辑框并自动填入文案（支持会员万字长推，免手动粘贴）">
-                  <span v-if="isOpeningRewriteComposer" class="animate-spin">⏳</span>
-                  <span v-else>🐦</span>
-                  <span>{{ isOpeningRewriteComposer ? '正在打开 X 并自动填入...' : '一键前往 Twitter 发推 ➜' }}</span>
+                        title="在当前日常使用的浏览器中打开发推框（使用已登录账号，文案已自动填入+复制到剪贴板）">
+                  <span>🌐</span>
+                  <span>一键前往 Twitter 发推 ➜</span>
                 </button>
               </div>
             </div>
@@ -3330,7 +3329,8 @@
         const openTwitterIntent = (text) => {
           const clean = (text || '').trim();
           if (!clean) return;
-          // 静默将文案写入系统剪贴板（作为无论何种跳转的底层兜底保障）
+
+          // 1. 静默将文案写入系统剪贴板（作为无论何种跳转的底层兜底保障）
           try {
             if (navigator.clipboard && navigator.clipboard.writeText) {
               navigator.clipboard.writeText(clean);
@@ -3338,50 +3338,41 @@
           } catch (e) {}
 
           const encoded = encodeURIComponent(clean);
-          if (encoded.length <= 3500) {
-            window.open('https://x.com/intent/post?text=' + encoded, '_blank');
-            return;
-          }
-          // 超出 URL 链接安全限制（长推/会员长文）：已静默存入剪贴板，直接跳转推特发推编辑框，无阻塞弹窗
-          window.open('https://x.com/compose/post', '_blank');
-        };
+          const targetUrl = (encoded.length <= 3500)
+            ? ('https://x.com/intent/post?text=' + encoded)
+            : 'https://x.com/compose/post';
 
-        const openRewriteComposer = async (text) => {
-          const clean = (text || '').trim();
-          if (!clean || isOpeningRewriteComposer.value) return;
-
-          // 优先静默写入系统剪贴板
+          // 2. 优先通过后端调用系统默认浏览器打开新标签页 (唤起真实日常浏览器 Chrome/Edge，免登录直接发推)
           try {
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-              navigator.clipboard.writeText(clean);
-            }
-          } catch (e) {}
-
-          isOpeningRewriteComposer.value = true;
-          try {
-            const res = await fetch('/api/imitation/open-x-composer', {
+            fetch('/api/system/open-external-url', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                tweet_id: '',
-                text: clean,
-                attach_media: false,
-                media_mode: 'none',
-                clean_fingerprint: false
-              })
-            });
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok) {
-              // 若后台未配置 Cookie 或自动化唤起失败，自动降级为网页直达
-              console.warn('自动化填入失败，降级为网页跳转:', data.detail);
-              window.open('https://x.com/compose/post', '_blank');
+              body: JSON.stringify({ url: targetUrl })
+            }).catch(() => {});
+          } catch (e) {}
+
+          // 3. 同时前端也尝试执行 window.open，双重保障（若在 Chrome 网页中运行可直达新标签页）
+          try {
+            const isPyWebView = !!(window.pywebview || (window.navigator && window.navigator.userAgent && window.navigator.userAgent.includes('pywebview')));
+            if (!isPyWebView) {
+              window.open(targetUrl, '_blank');
             }
-          } catch (e) {
-            console.warn('请求异常，降级为网页跳转:', e);
-            window.open('https://x.com/compose/post', '_blank');
-          } finally {
-            isOpeningRewriteComposer.value = false;
-          }
+          } catch (e) {}
+        };
+
+        const openRewriteComposer = (text) => {
+          const clean = (text || '').trim();
+          if (!clean) return;
+
+          // 提示文案已复制
+          copiedIndex.value = activeRewriteVersionIdx.value;
+          setTimeout(() => {
+            if (copiedIndex.value === activeRewriteVersionIdx.value) {
+              copiedIndex.value = null;
+            }
+          }, 3000);
+
+          openTwitterIntent(clean);
         };
 
 

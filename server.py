@@ -1258,6 +1258,28 @@ def api_reveal_media(req: MediaRevealRequest):
         raise HTTPException(status_code=500, detail=f"打开文件目录失败: {e}")
 
 
+class OpenExternalUrlRequest(BaseModel):
+    url: str
+
+
+@app.post("/api/system/open-external-url")
+def api_open_external_url(req: OpenExternalUrlRequest):
+    """在用户系统日常默认浏览器（现有浏览器）中打开新标签页发推"""
+    target_url = (req.url or "").strip()
+    if not target_url:
+        raise HTTPException(status_code=400, detail="URL 不能为空")
+    if not (target_url.startswith("http://") or target_url.startswith("https://")):
+        raise HTTPException(status_code=400, detail="仅支持打开网页链接")
+
+    try:
+        import webbrowser
+        webbrowser.open(target_url, new=2)
+        return {"status": "success", "url": target_url}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"打开现有浏览器失败: {e}")
+
+
+
 
 
 # -------------------------------------------------------------
