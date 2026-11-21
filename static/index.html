@@ -173,7 +173,7 @@
     </div>
 
     <!-- 主体独立滚动区域 (Tab内容在此独立滚动，滚轮滚动时顶部完全静止) -->
-    <main class="flex-1 overflow-y-auto px-6 pt-2.5 pb-6">
+    <main ref="mainScrollRef" @scroll="handleMainScroll" class="flex-1 overflow-y-auto px-6 pt-2.5 pb-6">
       <div class="max-w-7xl w-full mx-auto">
 
       <!-- Tab 1: 实时运行控制台 (Live Logs) -->
@@ -388,40 +388,40 @@
             <div>
               <h4 class="text-xs font-bold text-white flex items-center gap-1.5">
                 <span>🌐 全网实时话题流</span>
-                <span class="text-slate-500 font-normal">({{ filteredStreamTopics.length }} 条话题)</span>
+                <span class="text-slate-500 font-normal">({{ streamTotal }} 条话题)</span>
               </h4>
-              <p class="text-[11px] text-slate-400 mt-0.5">多平台实时热点聚合：澎湃、知乎、微博、GitHub、Hacker News 等</p>
+              <p class="text-[11px] text-slate-400 mt-0.5">多平台实时热点聚合：IT之家、百度、B站、Solidot、V2EX、澎湃、GitHub、Hacker News、X 等</p>
             </div>
 
             <!-- 搜索框 -->
             <div class="relative w-full sm:w-64">
-              <input v-model="topicsSearchKw" type="text" placeholder="搜索话题、平台名称..."
+              <input v-model="topicsSearchKw" @input="onTopicSearchInput" type="text" placeholder="搜索话题、平台名称..."
                      class="w-full bg-[#182030] border border-[#2a3752] rounded-xl pl-8 pr-7 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-500">
               <span class="absolute left-2.5 top-2 text-xs text-slate-500">🔍</span>
-              <button v-if="topicsSearchKw" @click="topicsSearchKw = ''" class="absolute right-2.5 top-2 text-xs text-slate-400 hover:text-white">✕</button>
+              <button v-if="topicsSearchKw" @click="topicsSearchKw = ''; onTopicSearchInput()" class="absolute right-2.5 top-2 text-xs text-slate-400 hover:text-white">✕</button>
             </div>
           </div>
 
           <!-- 分类筛选胶囊 -->
           <div class="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs">
             <button v-for="cat in streamCategories" :key="cat"
-                    @click="activeTopicCategory = cat"
+                    @click="switchTopicCategory(cat)"
                     :class="activeTopicCategory === cat ? 'bg-sky-500/20 text-sky-300 border-sky-500/40 font-bold' : 'bg-[#182030] text-slate-400 hover:text-slate-200 border-[#232d42]'"
                     class="px-3 py-1 rounded-lg border transition whitespace-nowrap flex items-center gap-1">
               <span>{{ cat }}</span>
-              <span v-if="streamCategoryCounts && streamCategoryCounts[cat]" class="text-[10px] text-slate-500 font-mono">
+              <span v-if="streamCategoryCounts && streamCategoryCounts[cat] !== undefined" class="text-[10px] text-slate-500 font-mono">
                 {{ streamCategoryCounts[cat] }}
               </span>
             </button>
           </div>
 
           <!-- 话题网格 (Grid 2 列) -->
-          <div v-if="filteredStreamTopics.length === 0" class="py-12 text-center text-slate-500 text-xs">
+          <div v-if="!isLoadingTopics && streamTopics.length === 0" class="py-12 text-center text-slate-500 text-xs">
             暂无匹配话题，请尝试切换分类或重置搜索词
           </div>
 
           <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div v-for="(st, sIdx) in filteredStreamTopics" :key="sIdx"
+            <div v-for="(st, sIdx) in streamTopics" :key="st.url || st.title || sIdx"
                  class="bg-[#151c2a] border border-[#222e44] hover:border-sky-500/40 rounded-xl p-3.5 transition flex flex-col justify-between space-y-3 group">
               <!-- 顶部：平台来源标签 + 时间 -->
               <div class="space-y-2">
@@ -448,7 +448,12 @@
                   {{ st.title }}
                 </a>
 
-                <!-- 描述 / 热度 -->
+                <!-- 描述 / 摘要 -->
+                <p v-if="st.summary" class="text-[11px] text-slate-400 line-clamp-2 leading-relaxed">
+                  {{ st.summary }}
+                </p>
+
+                <!-- 热度指标 -->
                 <p v-if="st.hot" class="text-[11px] text-amber-400/90 font-mono flex items-center gap-1">
                   <span>🔥</span>
                   <span>{{ st.hot }}</span>
@@ -465,11 +470,36 @@
                 <span v-else></span>
 
                 <button @click="useTopicForRewrite(st)"
-                        class="px-3 py-1 rounded-lg text-xs font-semibold bg-gradient-to-r from-purple-600/30 to-indigo-600/30 hover:from-purple-600/50 hover:to-indigo-600/50 text-purple-200 border border-purple-500/40 transition flex items-center gap-1">
+                        class="px-3 py-1 rounded-lg text-xs font-semibold bg-gradient-to-r from-purple-600/30 to-indigo-600/30 hover:from-purple-600/50 hover:to-indigo-600/50 text-purple-200 border border-purple-500/40 transition flex items-center gap-1 shadow-sm">
                   <span>✍️ 改写发推</span>
                   <span>➜</span>
                 </button>
               </div>
+            </div>
+          </div>
+
+          <!-- 底部无限滚动加载与状态指示器 -->
+          <div id="topics-scroll-sentinel" class="py-6 text-center text-xs text-slate-500 border-t border-[#1a2336]/60 mt-4">
+            <!-- 正在加载下一页 -->
+            <div v-if="isLoadingMoreTopics" class="flex items-center justify-center gap-2 text-sky-400">
+              <span class="w-4 h-4 border-2 border-sky-400 border-t-transparent rounded-full animate-spin"></span>
+              <span>正在自动加载更多实时话题...</span>
+            </div>
+
+            <!-- 还有更多话题未加载 -->
+            <div v-else-if="streamHasMore" class="flex flex-col sm:flex-row items-center justify-center gap-3">
+              <span class="text-slate-400">下滑到底继续自动加载 · 已展示 {{ streamTopics.length }} / {{ streamTotal }} 条话题</span>
+              <button @click="loadMoreStreamTopics"
+                      class="px-3.5 py-1.5 rounded-lg bg-[#182030] hover:bg-[#202b40] text-sky-300 border border-sky-500/30 hover:border-sky-400 text-xs transition flex items-center gap-1.5 shadow-sm">
+                <span>⚡ 点击直接加载更多</span>
+                <span>➜</span>
+              </button>
+            </div>
+
+            <!-- 全部已加载完毕 -->
+            <div v-else-if="streamTopics.length > 0" class="flex items-center justify-center gap-2 text-slate-500">
+              <span>✓ 已加载全部 {{ streamTopics.length }} 条实时话题</span>
+              <span class="opacity-60">· 持续聚合全网最新动态</span>
             </div>
           </div>
         </div>
@@ -3396,7 +3426,13 @@
         const hotTopics = ref({ lists: { '24': [], '48': [], 'up': [] }, updated: 0 });
         const activeHotDimension = ref('24'); // '24' | '48' | 'up'
         const streamTopics = ref([]);
-        const streamCategories = ref(['全部', '热点', '科技', 'AI', '产品', '开源', '开发', '财经', '社区', '娱乐', '报刊', '日报', 'X情报']);
+        const streamTotal = ref(0);
+        const streamPage = ref(1);
+        const streamPageSize = ref(20);
+        const streamHasMore = ref(false);
+        const isLoadingMoreTopics = ref(false);
+        const mainScrollRef = ref(null);
+        const streamCategories = ref(['全部', '热点', '科技', 'AI', '产品', '开源', '开发', '财经', '社区', '娱乐', '报刊', 'X情报']);
         const streamCategoryCounts = ref({});
         const activeTopicCategory = ref('全部');
         const topicsSearchKw = ref('');
@@ -3411,45 +3447,110 @@
         });
 
         const filteredStreamTopics = computed(() => {
-          let list = streamTopics.value || [];
-          if (activeTopicCategory.value && activeTopicCategory.value !== '全部') {
-            list = list.filter(item => {
-              const cats = item.categories || [];
-              return cats.includes(activeTopicCategory.value) || item.category === activeTopicCategory.value;
-            });
-          }
-          const kw = (topicsSearchKw.value || '').trim().toLowerCase();
-          if (kw) {
-            list = list.filter(item => {
-              const t = (item.title || '').toLowerCase();
-              const s = (item.sources || []).some(src => (src.name || '').toLowerCase().includes(kw));
-              return t.includes(kw) || s;
-            });
-          }
-          return list;
+          return streamTopics.value || [];
         });
+
+        let topicsSentinelObserver = null;
+        const setupTopicsSentinel = () => {
+          nextTick(() => {
+            const sentinel = document.getElementById('topics-scroll-sentinel');
+            if (!sentinel) return;
+            if (topicsSentinelObserver) {
+              topicsSentinelObserver.disconnect();
+            }
+            topicsSentinelObserver = new IntersectionObserver((entries) => {
+              if (entries[0] && entries[0].isIntersecting) {
+                if (activeTab.value === 'topics' && streamHasMore.value && !isLoadingMoreTopics.value && !isLoadingTopics.value) {
+                  loadMoreStreamTopics();
+                }
+              }
+            }, { rootMargin: '300px' });
+            topicsSentinelObserver.observe(sentinel);
+          });
+        };
+
+        const fetchStreamTopicsPage = async (page = 1, force = false) => {
+          if (page === 1) {
+            isLoadingTopics.value = true;
+          } else {
+            isLoadingMoreTopics.value = true;
+          }
+          try {
+            const catParam = activeTopicCategory.value ? encodeURIComponent(activeTopicCategory.value) : '';
+            const kwParam = topicsSearchKw.value ? encodeURIComponent(topicsSearchKw.value) : '';
+            const res = await fetch(`/api/topics/stream?category=${catParam}&keyword=${kwParam}&page=${page}&page_size=${streamPageSize.value}&force=${force ? 'true' : 'false'}`);
+            if (res.ok) {
+              const data = await res.json();
+              if (page === 1) {
+                streamTopics.value = data.items || [];
+              } else {
+                const existingKeys = new Set(streamTopics.value.map(it => it.url || it.title));
+                const incoming = (data.items || []).filter(it => !existingKeys.has(it.url || it.title));
+                streamTopics.value.push(...incoming);
+              }
+              streamPage.value = data.page || page;
+              streamHasMore.value = !!data.hasMore;
+              streamTotal.value = data.total || 0;
+              if (data.categories && data.categories.length > 0) {
+                streamCategories.value = data.categories;
+              }
+              streamCategoryCounts.value = data.categoryCounts || {};
+              topicsLastUpdated.value = data.updatedAt || '';
+            }
+          } catch (e) {
+            console.error('拉取话题流失败:', e);
+          } finally {
+            isLoadingTopics.value = false;
+            isLoadingMoreTopics.value = false;
+            setupTopicsSentinel();
+          }
+        };
+
+        const loadMoreStreamTopics = async () => {
+          if (isLoadingMoreTopics.value || isLoadingTopics.value || !streamHasMore.value) return;
+          await fetchStreamTopicsPage(streamPage.value + 1, false);
+        };
+
+        const switchTopicCategory = (cat) => {
+          if (activeTopicCategory.value === cat) return;
+          activeTopicCategory.value = cat;
+          streamPage.value = 1;
+          streamTopics.value = [];
+          fetchStreamTopicsPage(1, false);
+        };
+
+        let topicSearchTimer = null;
+        const onTopicSearchInput = () => {
+          if (topicSearchTimer) clearTimeout(topicSearchTimer);
+          topicSearchTimer = setTimeout(() => {
+            streamPage.value = 1;
+            streamTopics.value = [];
+            fetchStreamTopicsPage(1, false);
+          }, 300);
+        };
+
+        const handleMainScroll = (e) => {
+          if (activeTab.value !== 'topics') return;
+          const el = e.target;
+          if (el.scrollTop + el.clientHeight >= el.scrollHeight - 300) {
+            if (streamHasMore.value && !isLoadingMoreTopics.value && !isLoadingTopics.value) {
+              loadMoreStreamTopics();
+            }
+          }
+        };
 
         const fetchTopics = async (force = false) => {
           isLoadingTopics.value = true;
           try {
-            const [hotRes, streamRes] = await Promise.all([
-              fetch(`/api/topics/hot?force=${force ? 'true' : 'false'}`),
-              fetch(`/api/topics/stream?force=${force ? 'true' : 'false'}`)
+            const [hotRes] = await Promise.all([
+              fetch(`/api/topics/hot?force=${force ? 'true' : 'false'}`).then(r => r.ok ? r.json() : null).catch(() => null),
+              fetchStreamTopicsPage(1, force)
             ]);
-            if (hotRes.ok) {
-              hotTopics.value = await hotRes.json();
-            }
-            if (streamRes.ok) {
-              const sData = await streamRes.json();
-              streamTopics.value = sData.items || [];
-              if (sData.categories && sData.categories.length > 0) {
-                streamCategories.value = sData.categories;
-              }
-              streamCategoryCounts.value = sData.categoryCounts || {};
-              topicsLastUpdated.value = sData.updatedAt || '';
+            if (hotRes) {
+              hotTopics.value = hotRes;
             }
           } catch (e) {
-            console.error('拉取话题失败:', e);
+            console.error('刷新话题失败:', e);
           } finally {
             isLoadingTopics.value = false;
           }
@@ -3531,6 +3632,12 @@
 
         const getSourceBadgeColor = (name) => {
           if (!name) return 'bg-slate-700/50 text-slate-300 border-slate-600/50';
+          if (name.includes('IT之家')) return 'bg-red-500/20 text-red-300 border-red-500/40';
+          if (name.includes('百度')) return 'bg-blue-600/20 text-blue-300 border-blue-600/40';
+          if (name.includes('B站') || name.includes('哔哩哔哩')) return 'bg-pink-500/20 text-pink-300 border-pink-500/40';
+          if (name.includes('Solidot')) return 'bg-teal-500/20 text-teal-300 border-teal-500/40';
+          if (name.includes('V2EX')) return 'bg-slate-500/20 text-slate-200 border-slate-500/40';
+          if (name.includes('36氪')) return 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40';
           if (name.includes('知乎')) return 'bg-blue-500/20 text-blue-300 border-blue-500/40';
           if (name.includes('微博')) return 'bg-rose-500/20 text-rose-300 border-rose-500/40';
           if (name.includes('澎湃') || name.includes('报刊') || name.includes('日报')) return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40';
@@ -5934,6 +6041,15 @@
           };
         };
 
+        watch(activeTab, (newTab) => {
+          if (newTab === 'topics') {
+            if (streamTopics.value.length === 0) {
+              fetchTopics();
+            }
+            setupTopicsSentinel();
+          }
+        });
+
         onMounted(() => {
           fetchStatus();
           fetchTargets();
@@ -5963,6 +6079,18 @@
           activeHotDimension,
           currentHotList,
           streamTopics,
+          streamTotal,
+          streamPage,
+          streamPageSize,
+          streamHasMore,
+          isLoadingMoreTopics,
+          mainScrollRef,
+          loadMoreStreamTopics,
+          switchTopicCategory,
+          onTopicSearchInput,
+          handleMainScroll,
+          setupTopicsSentinel,
+          fetchStreamTopicsPage,
           streamCategories,
           streamCategoryCounts,
           activeTopicCategory,

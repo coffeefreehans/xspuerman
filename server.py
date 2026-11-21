@@ -2124,9 +2124,21 @@ def api_get_hot_topics(force: bool = False):
 
 
 @app.get("/api/topics/stream")
-def api_get_stream_topics(category: str = "", keyword: str = "", force: bool = False):
-    """获取全网聚合实时话题流（支持分类与关键词过滤）"""
-    return topics_service.fetch_stream_topics(category=category, keyword=keyword, force=force)
+def api_get_stream_topics(
+    category: str = "",
+    keyword: str = "",
+    page: int = 1,
+    page_size: int = 20,
+    force: bool = False
+):
+    """获取全网聚合实时话题流（支持多源聚合、分类检索、关键词搜索与触底分页）"""
+    return topics_service.fetch_stream_topics(
+        category=category,
+        keyword=keyword,
+        page=page,
+        page_size=page_size,
+        force=force
+    )
 
 
 @app.post("/api/topics/refresh")
