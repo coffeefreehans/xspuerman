@@ -164,7 +164,7 @@
           <button v-for="tab in tabs" :key="tab.id"
                   @click="activeTab = tab.id; if (tab.id === 'topics' && (!hotTopics.lists || !hotTopics.lists['24'] || hotTopics.lists['24'].length === 0)) fetchTopics();"
                   class="px-4 py-2 text-xs font-semibold rounded-lg transition flex items-center space-x-2 shrink-0"
-                  :class="activeTab === tab.id ? 'bg-[#1e2738] text-sky-400 shadow border border-sky-500/20' : 'text-slate-400 hover:text-slate-200 hover:bg-[#151b29]'">
+                  :class="(activeTab === tab.id || (tab.id === 'imitation' && activeTab === 'targets')) ? 'bg-[#1e2738] text-sky-400 shadow border border-sky-500/20' : 'text-slate-400 hover:text-slate-200 hover:bg-[#151b29]'">
             <span>{{ tab.icon }}</span>
             <span>{{ tab.name }}</span>
           </button>
@@ -531,24 +531,10 @@
               <span>🎵</span> TikTok 采集源 ({{ externalSourcesByPlatform('tiktok').length }})
             </button>
           </div>
-          <div class="flex flex-wrap items-center gap-2">
-            <div class="flex items-center gap-1.5 bg-[#182030] border border-[#2a3752] rounded-xl px-2.5 py-1 text-xs">
-              <span class="text-slate-400 whitespace-nowrap">单源采集数</span>
-              <select v-model.number="scrapeMaxCount" :disabled="scrapingStatus.is_scraping"
-                      class="bg-transparent text-amber-300 font-semibold focus:outline-none cursor-pointer">
-                <option class="bg-[#182030] text-slate-200" :value="15">15 条</option>
-                <option class="bg-[#182030] text-slate-200" :value="30">30 条</option>
-                <option class="bg-[#182030] text-slate-200" :value="50">50 条</option>
-                <option class="bg-[#182030] text-slate-200" :value="80">80 条</option>
-                <option class="bg-[#182030] text-slate-200" :value="100">100 条</option>
-                <option class="bg-[#182030] text-slate-200" :value="150">150 条</option>
-              </select>
-            </div>
-            <button @click="activeTab = 'imitation'; if (targetPlatformTab !== 'x') imitationSourceFilter = targetPlatformTab"
-                    class="text-xs px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 transition">
-              前往语料素材库 ➜
-            </button>
-          </div>
+          <button @click="activeTab = 'imitation'"
+                  class="text-xs px-3.5 py-1.5 rounded-xl bg-[#182030] hover:bg-[#202b40] text-slate-300 hover:text-white border border-[#2a3852] transition flex items-center gap-1.5 shadow-sm">
+            <span>← 返回语料管理</span>
+          </button>
         </div>
 
         <!-- 外部平台采集源管理面板 (Reddit / YouTube / TikTok 独立配置) -->
@@ -713,9 +699,9 @@
               <label class="text-xs text-slate-400 block mb-1">监听类型 / 用途 *</label>
               <select v-model="newTarget.action_type"
                       class="w-full bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white font-medium focus:outline-none focus:border-amber-500">
-                <option value="both">🌟 发评 + 仿写</option>
-                <option value="comment">💬 仅发评</option>
-                <option value="imitate">🎨 仅仿写</option>
+                <option value="both">🌟 评论 + 复刻</option>
+                <option value="comment">💬 仅评论</option>
+                <option value="imitate">🎨 仅复刻</option>
               </select>
             </div>
 
@@ -760,13 +746,13 @@
               <button @click="targetFilterType = 'comment'"
                       :class="targetFilterType === 'comment' ? 'bg-sky-500/20 text-sky-300 font-bold border border-sky-500/30' : 'text-slate-400 hover:text-slate-200'"
                       class="px-2.5 py-1 rounded-md transition flex items-center gap-1">
-                <span>💬 仅发评</span>
+                <span>💬 仅评论</span>
                 <span class="text-[10px] opacity-75">({{ getTargetCountByType('comment') }})</span>
               </button>
               <button @click="targetFilterType = 'imitate'"
                       :class="targetFilterType === 'imitate' ? 'bg-purple-500/20 text-purple-300 font-bold border border-purple-500/30' : 'text-slate-400 hover:text-slate-200'"
                       class="px-2.5 py-1 rounded-md transition flex items-center gap-1">
-                <span>🎨 仅仿写</span>
+                <span>🎨 仅复刻</span>
                 <span class="text-[10px] opacity-75">({{ getTargetCountByType('imitate') }})</span>
               </button>
             </div>
@@ -813,9 +799,9 @@
                             'bg-sky-500/20 text-sky-300 border-sky-500/40 hover:bg-sky-500/30': t.action_type === 'comment',
                             'bg-purple-500/20 text-purple-300 border-purple-500/40 hover:bg-purple-500/30': t.action_type === 'imitate'
                           }">
-                    <span v-if="(t.action_type || 'both') === 'both'">🌟 发评 + 仿写</span>
-                    <span v-else-if="t.action_type === 'comment'">💬 仅自动发评</span>
-                    <span v-else-if="t.action_type === 'imitate'">🎨 仅仿写对标</span>
+                    <span v-if="(t.action_type || 'both') === 'both'">🌟 评论 + 复刻</span>
+                    <span v-else-if="t.action_type === 'comment'">💬 仅自动评论</span>
+                    <span v-else-if="t.action_type === 'imitate'">🎨 仅复刻对标</span>
                     <span class="text-[9px] opacity-60">⇄</span>
                   </button>
                 </td>
@@ -829,7 +815,7 @@
                           @click="fetchTargetTweets(t.username)"
                           :disabled="scrapingStatus.is_scraping && scrapingStatus.current_user === t.username"
                           class="text-sky-400 hover:text-sky-300 font-medium text-xs">
-                    {{ (scrapingStatus.is_scraping && scrapingStatus.current_user === t.username) ? '⏳ 抓取中...' : '⚡ 抓取仿写' }}
+                    {{ (scrapingStatus.is_scraping && scrapingStatus.current_user === t.username) ? '⏳ 抓取中...' : '⚡ 抓取复刻' }}
                   </button>
                   <button @click="deleteTarget(t)" class="text-rose-400 hover:text-rose-300 font-medium text-xs">移除</button>
                 </td>
@@ -877,6 +863,15 @@
                 <span>🔥</span> 多平台爆款语料库
                 <span class="text-xs text-amber-400 font-mono">({{ filteredImitationTweets.length }} 条)</span>
               </span>
+
+              <!-- 🎯 采集源管理入口按钮 -->
+              <button @click="activeTab = 'targets'"
+                      title="配置与管理 Twitter (X) 监控博主及 Reddit / YouTube / TikTok 采集源"
+                      class="bg-gradient-to-r from-sky-500/20 to-blue-600/20 hover:from-sky-500/30 hover:to-blue-600/30 text-sky-300 border border-sky-500/40 text-xs px-3 py-1.5 rounded-xl transition flex items-center gap-1.5 font-semibold shadow-sm whitespace-nowrap">
+                <span>🎯</span>
+                <span>采集源管理</span>
+                <span class="text-xs">➜</span>
+              </button>
 
               <button @click="fetchAllImitationTweets" :disabled="scrapingStatus.is_scraping"
                       :title="'仅按当前选中的来源【' + getPlatformLabel(imitationSourceFilter) + '】采集最新语料'"
@@ -1313,7 +1308,7 @@
                 <div class="flex items-center justify-between gap-2">
                   <button @click="openImitateModal(tweet)"
                           class="flex-1 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-bold text-xs py-2 px-3 rounded-xl transition shadow flex items-center justify-center gap-1.5">
-                    <span>🎨</span> 立即仿写此帖
+                    <span>🎨</span> 立即复刻此帖
                   </button>
 
                   <button @click="copyText(tweet.tweet_text)" title="复制推文原文"
@@ -1321,7 +1316,7 @@
                     📋
                   </button>
 
-                  <button @click="deleteImitationTweet(tweet.id)" title="从仿写库删除"
+                  <button @click="deleteImitationTweet(tweet.id)" title="从复刻库删除"
                           class="bg-[#1e2738] hover:bg-rose-900/30 text-slate-500 hover:text-rose-400 px-2.5 py-2 rounded-xl text-xs border border-[#2f3e5c] transition">
                     🗑️
                   </button>
@@ -2112,7 +2107,7 @@
                       <span class="text-sm">🔥 潜力热帖追踪与早鸟抢评</span>
                     </label>
                     <p class="text-[11px] text-slate-400 mt-1 ml-6">
-                      仅对满足早鸟期或爆款门槛的推文发评，自动跳过超时与冷门帖。
+                      仅对满足早鸟期或爆款门槛的推文发表评论，自动跳过超时与冷门帖。
                     </p>
                   </div>
                   <span class="text-xs px-2.5 py-1 rounded-full font-medium shrink-0"
@@ -2261,11 +2256,11 @@
               </div>
             </div>
 
-            <!-- 4️⃣ 第四板块: ⚡ 发评频次与安全风控限额 -->
+            <!-- 4️⃣ 第四板块: ⚡ 评论频次与安全风控限额 -->
             <div class="space-y-4 pt-4 border-t border-[#1f293d]">
               <div class="flex items-center gap-2 border-b border-[#1a2333] pb-2.5">
                 <span class="w-2 h-2 rounded-full bg-emerald-400 shadow-sm shadow-emerald-400/50"></span>
-                <h4 class="text-xs font-bold text-white tracking-wide">四、发评频次与安全风控限额</h4>
+                <h4 class="text-xs font-bold text-white tracking-wide">四、评论频次与安全风控限额</h4>
               </div>
 
               <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -2306,7 +2301,7 @@
                   </span>
                 </h3>
                 <p class="text-xs text-slate-400 mt-0.5">
-                  休息时段内暂停扫描与发评，支持跨午夜设置（如 23:30 ~ 08:00）。
+                  休息时段内暂停扫描与评论，支持跨午夜设置（如 23:30 ~ 08:00）。
                 </p>
               </div>
               <button @click="resetRestPeriods" class="text-xs text-sky-400 hover:text-sky-300 hover:underline">
@@ -2609,7 +2604,7 @@
             <span class="text-xl flex-shrink-0">🎨</span>
             <div class="min-w-0">
               <h3 class="text-sm font-bold text-white flex items-center gap-2 flex-wrap">
-                <span>推文仿写工作台</span>
+                <span>推文复刻工作台</span>
                 <span class="text-[10px] px-2 py-0.5 rounded-full border font-semibold"
                       :class="getPlatformBadgeClass(getTweetPlatform(currentImitatingTweet))">
                   {{ getPlatformIcon(getTweetPlatform(currentImitatingTweet)) }} {{ getPlatformLabel(getTweetPlatform(currentImitatingTweet)) }}
@@ -3416,8 +3411,7 @@
         const tabs = [
           { id: 'console', name: '实时控制台', icon: '💻' },
           { id: 'topics', name: '话题热榜', icon: '🔥' },
-          { id: 'targets', name: '采集源管理', icon: '🎯' },
-          { id: 'imitation', name: '语料素材库', icon: '📦' },
+          { id: 'imitation', name: '语料管理', icon: '📦' },
           { id: 'rewrite', name: '发帖管理', icon: '✍️' },
           { id: 'comment', name: 'AI 评论', icon: '💬' }
         ];
@@ -4598,7 +4592,7 @@
         };
 
         const deleteImitationTarget = async (id) => {
-          if (!confirm('确认移出该仿写目标博主？')) return;
+          if (!confirm('确认移出该复刻目标博主？')) return;
           try {
             const res = await fetch(`/api/imitation/targets/${encodeURIComponent(id)}`, { method: 'DELETE' });
             if (res.ok) {
@@ -4720,7 +4714,7 @@
         };
 
         const deleteImitationTweet = async (tweetId) => {
-          if (!confirm('确定从仿写库删除此推文？')) return;
+          if (!confirm('确定从复刻库删除此推文？')) return;
           try {
             const res = await fetch(`/api/imitation/tweets/${encodeURIComponent(tweetId)}`, { method: 'DELETE' });
             if (res.ok) {
@@ -5052,7 +5046,7 @@
               })
             });
             if (res.ok) {
-              alert('仿写文案已成功保存到本地草稿库！');
+              alert('复刻文案已成功保存到本地草稿库！');
             }
           } catch (e) {
             alert('保存草稿失败: ' + e);

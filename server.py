@@ -407,9 +407,9 @@ def update_target_action_type(identifier: str, req: UpdateTargetActionTypeReques
         json.dump(targets, f, ensure_ascii=False, indent=2)
 
     type_desc = {
-        "both": "🌟 发评 + 仿写 (双重监听)",
-        "comment": "💬 仅自动发评",
-        "imitate": "🎨 仅仿写对标"
+        "both": "🌟 评论 + 复刻 (双重监听)",
+        "comment": "💬 仅自动评论",
+        "imitate": "🎨 仅复刻对标"
     }.get(req.action_type, req.action_type)
 
     bot_service.log(f"已将目标 @{found_target.get('username')} 监听用途调整为【{type_desc}】", "success")
@@ -427,7 +427,7 @@ def update_target_action_type(identifier: str, req: UpdateTargetActionTypeReques
                 elif t_user:
                     bot_service.fetch_imitation_tweets_from_user(t_user, max_count=6)
             except Exception as e:
-                bot_service.log(f"自动抓取仿写推文素材异常: {e}", "warning")
+                bot_service.log(f"自动抓取复刻推文素材异常: {e}", "warning")
         threading.Thread(target=_bg_fetch_target, daemon=True).start()
 
     return {"status": "success", "targets": targets, "target": found_target}
@@ -1404,9 +1404,9 @@ def api_add_imitation_target(req: AddImitationTargetRequest):
     if existing:
         if existing.get("action_type") == "comment":
             existing["action_type"] = "both"
-            bot_service.log(f"博主 @{clean_username} 已在监听清单，已自动升级为【🌟 发评+仿写】双重监听！", "success")
+            bot_service.log(f"博主 @{clean_username} 已在监听清单，已自动升级为【🌟 评论+复刻】双重监听！", "success")
         else:
-            bot_service.log(f"博主 @{clean_username} 已在仿写监听清单中", "info")
+            bot_service.log(f"博主 @{clean_username} 已在复刻监听清单中", "info")
     else:
         new_entry = {
             "id": target_id,
@@ -1448,7 +1448,7 @@ def api_delete_imitation_target(target_id: str):
             # 若是 both，仅移出仿写并保留其评论监听！
             if t.get("action_type") == "both":
                 t["action_type"] = "comment"
-                bot_service.log(f"已将 @{t.get('username')} 转为【💬 仅发评】，移出仿写列表", "info")
+                bot_service.log(f"已将 @{t.get('username')} 转为【💬 仅评论】，移出复刻列表", "info")
             else:
                 targets.remove(t)
                 bot_service.log(f"已将 @{t.get('username')} 移出监听清单", "info")
@@ -1635,7 +1635,7 @@ def api_fetch_all_imitation_tweets(req: Optional[FetchAllTweetsRequest] = Body(d
                 imitate_users.append(u)
 
         if source == "x_monitored" and not imitate_users:
-            raise HTTPException(status_code=400, detail="当前暂无已添加的 X 监控博主，请先在【采集源管理】中添加（用途需包含仿写）")
+            raise HTTPException(status_code=400, detail="当前暂无已添加的 X 监控博主，请先在【采集源管理】中添加（用途需包含复刻）")
 
         if source in ("reddit", "youtube", "tiktok"):
             ext_list = corpus_sources.get_external_sources(platform=source)
