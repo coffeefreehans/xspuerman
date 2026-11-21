@@ -2112,6 +2112,38 @@ def api_delete_imitation_draft(draft_id: str):
 
 
 # -------------------------------------------------------------
+# 🔥 话题热榜 API 接口 (Trending Topics APIs)
+# -------------------------------------------------------------
+import topics_service
+
+
+@app.get("/api/topics/hot")
+def api_get_hot_topics(force: bool = False):
+    """获取 24h / 48h / 上升榜 爆款热门榜单"""
+    return topics_service.fetch_hot_topics(force=force)
+
+
+@app.get("/api/topics/stream")
+def api_get_stream_topics(category: str = "", keyword: str = "", force: bool = False):
+    """获取全网聚合实时话题流（支持分类与关键词过滤）"""
+    return topics_service.fetch_stream_topics(category=category, keyword=keyword, force=force)
+
+
+@app.post("/api/topics/refresh")
+def api_refresh_topics():
+    """强制刷新最新话题数据"""
+    hot = topics_service.fetch_hot_topics(force=True)
+    stream = topics_service.fetch_stream_topics(force=True)
+    return {
+        "status": "success",
+        "hot_count": len(hot.get("lists", {}).get("24", [])),
+        "stream_count": len(stream.get("items", [])),
+        "updatedAt": stream.get("updatedAt", "")
+    }
+
+
+
+# -------------------------------------------------------------
 # 🌐 本地代理测试 & 在线检测更新/升级 API
 # -------------------------------------------------------------
 class TestProxyRequest(BaseModel):

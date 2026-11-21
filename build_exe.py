@@ -58,6 +58,7 @@ def build(dist_dir: str = None) -> int:
         "--hidden-import=pythonnet",
         "--hidden-import=article_extractor",
         "--hidden-import=updater",
+        "--hidden-import=topics_service",
         "--hidden-import=win32clipboard",
         os.path.join(BASE_DIR, "run_gui.py")
     ]

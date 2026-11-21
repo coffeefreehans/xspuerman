@@ -144,9 +144,13 @@
             </div>
           </div>
 
-          <!-- 卡片 4: 累计发送历史 -->
-          <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-3.5 shadow-sm">
-            <div class="text-xs text-slate-400 mb-1">累计成功评论</div>
+          <!-- 卡片 4: 累计发送历史 (可点击打开复盘弹窗) -->
+          <div @click="openHistoryModal()"
+               class="bg-[#111622] border border-[#1f293d] hover:border-sky-500/50 rounded-2xl p-3.5 shadow-sm cursor-pointer transition group">
+            <div class="flex items-center justify-between text-xs text-slate-400 mb-1">
+              <span>累计成功评论</span>
+              <span class="text-[10px] text-sky-400 opacity-0 group-hover:opacity-100 transition">点击复盘 ➜</span>
+            </div>
             <div class="text-xl font-bold text-white flex items-baseline gap-2">
               <span>{{ status.total_history }}</span>
               <span class="text-xs text-slate-500 font-normal">次</span>
@@ -158,7 +162,7 @@
         <!-- 标签页导航 -->
         <div class="flex items-center space-x-1 overflow-x-auto">
           <button v-for="tab in tabs" :key="tab.id"
-                  @click="activeTab = tab.id; if (tab.id === 'history') openHistoryTab();"
+                  @click="activeTab = tab.id; if (tab.id === 'topics' && (!hotTopics.lists || !hotTopics.lists['24'] || hotTopics.lists['24'].length === 0)) fetchTopics();"
                   class="px-4 py-2 text-xs font-semibold rounded-lg transition flex items-center space-x-2 shrink-0"
                   :class="activeTab === tab.id ? 'bg-[#1e2738] text-sky-400 shadow border border-sky-500/20' : 'text-slate-400 hover:text-slate-200 hover:bg-[#151b29]'">
             <span>{{ tab.icon }}</span>
@@ -209,7 +213,269 @@
         </div>
       </div>
 
-      <!-- Tab 2: 监控账号与推文监听池管理 -->
+      <!-- Tab 2: 话题热榜 (Trending Topics) -->
+      <div v-show="activeTab === 'topics'" class="space-y-5">
+        <!-- 顶部操作栏 -->
+        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 shadow-sm">
+          <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-amber-500/20 to-rose-500/20 border border-amber-500/30 flex items-center justify-center text-xl shadow-inner">
+              🔥
+            </div>
+            <div>
+              <div class="flex items-center gap-2">
+                <h3 class="text-sm font-bold text-white">全网热门话题 & 爆款热榜</h3>
+                <span class="px-2 py-0.5 rounded-full text-[10px] bg-gradient-to-r from-amber-500/20 to-orange-500/20 text-amber-300 border border-amber-500/30 font-medium">
+                  实时聚合 BlueV
+                </span>
+              </div>
+              <p class="text-xs text-slate-400 mt-0.5">聚合 24h/48h/飙升爆款榜与全网实时热点，支持一键改写生成推文</p>
+            </div>
+          </div>
+          
+          <div class="flex items-center gap-2">
+            <span v-if="topicsLastUpdated" class="text-[11px] text-slate-400 font-mono hidden sm:inline">
+              更新于: {{ formatTopicTime(topicsLastUpdated) }}
+            </span>
+            <button @click="refreshTopics" :disabled="isLoadingTopics"
+                    class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#182030] hover:bg-[#222d44] text-slate-200 border border-[#2a3752] transition flex items-center gap-1.5 disabled:opacity-50">
+              <span :class="{'animate-spin': isLoadingTopics}">🔄</span>
+              <span>{{ isLoadingTopics ? '刷新中...' : '刷新热榜' }}</span>
+            </button>
+            <button @click="activeTab = 'rewrite'"
+                    class="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white shadow-md transition flex items-center gap-1.5">
+              <span>✍️ 前往发帖管理</span>
+              <span class="text-xs">➜</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 板块 1: 🏆 爆款排行榜 (Hot Leaderboards) -->
+        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-4 sm:p-5 space-y-4">
+          <!-- 榜单维度选择 -->
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[#1f293d] pb-3">
+            <div class="flex items-center gap-1.5 bg-[#0e131d] p-1 rounded-xl border border-[#1f293d]">
+              <button @click="activeHotDimension = '24'"
+                      :class="activeHotDimension === '24' ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-sm font-bold' : 'text-slate-400 hover:text-slate-200'"
+                      class="px-3 py-1.5 rounded-lg text-xs transition flex items-center gap-1.5">
+                <span>🔥 24小时爆款榜</span>
+                <span class="text-[10px] px-1.5 py-0.2 rounded-full bg-[#182030] font-mono">{{ (hotTopics.lists && hotTopics.lists['24']) ? hotTopics.lists['24'].length : 10 }}</span>
+              </button>
+              <button @click="activeHotDimension = '48'"
+                      :class="activeHotDimension === '48' ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40 shadow-sm font-bold' : 'text-slate-400 hover:text-slate-200'"
+                      class="px-3 py-1.5 rounded-lg text-xs transition flex items-center gap-1.5">
+                <span>⚡ 48小时热榜</span>
+                <span class="text-[10px] px-1.5 py-0.2 rounded-full bg-[#182030] font-mono">{{ (hotTopics.lists && hotTopics.lists['48']) ? hotTopics.lists['48'].length : 10 }}</span>
+              </button>
+              <button @click="activeHotDimension = 'up'"
+                      :class="activeHotDimension === 'up' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-sm font-bold' : 'text-slate-400 hover:text-slate-200'"
+                      class="px-3 py-1.5 rounded-lg text-xs transition flex items-center gap-1.5">
+                <span>📈 飙升上升榜</span>
+                <span class="text-[10px] px-1.5 py-0.2 rounded-full bg-[#182030] font-mono">{{ (hotTopics.lists && hotTopics.lists['up']) ? hotTopics.lists['up'].length : 10 }}</span>
+              </button>
+            </div>
+            
+            <span class="text-xs text-slate-500">点击「一键用此话题发推」将自动填入发帖管理并生成 5 套改写文案</span>
+          </div>
+
+          <!-- 榜单列表 (Top 10) -->
+          <div v-if="!currentHotList || currentHotList.length === 0" class="py-12 text-center text-slate-500 text-xs">
+            <span v-if="isLoadingTopics">正在加载热门话题榜单...</span>
+            <span v-else>暂无榜单数据，请点击右上角刷新</span>
+          </div>
+
+          <div v-else class="space-y-3">
+            <div v-for="(item, idx) in currentHotList" :key="idx"
+                 class="bg-[#151c2a] border border-[#222e44] hover:border-sky-500/40 rounded-xl p-4 transition space-y-3 group">
+              <!-- 头部：排名 + 标题 + 指标 -->
+              <div class="flex items-start justify-between gap-3">
+                <div class="flex items-start gap-3">
+                  <!-- 排名徽章 -->
+                  <div class="shrink-0 w-7 h-7 rounded-lg flex items-center justify-center text-xs font-black shadow"
+                       :class="{
+                         'bg-gradient-to-br from-amber-400 to-amber-600 text-slate-950 ring-1 ring-amber-300/50': idx === 0,
+                         'bg-gradient-to-br from-slate-200 to-slate-400 text-slate-950 ring-1 ring-white/50': idx === 1,
+                         'bg-gradient-to-br from-amber-600 to-amber-800 text-white ring-1 ring-amber-500/50': idx === 2,
+                         'bg-[#1a2336] text-slate-400 border border-[#2a3854]': idx >= 3
+                       }">
+                    #{{ idx + 1 }}
+                  </div>
+
+                  <!-- 话题标题与状态 -->
+                  <div class="space-y-1">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <span class="font-bold text-sm text-white group-hover:text-sky-300 transition">{{ item.title }}</span>
+                      <span v-if="item.new" class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/40">NEW</span>
+                      <span v-if="item.up > 0" class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                        +{{ item.up }}% 飙升
+                      </span>
+                    </div>
+
+                    <!-- 摘要 -->
+                    <p class="text-xs text-slate-300 leading-relaxed font-normal">{{ item.sum }}</p>
+                  </div>
+                </div>
+
+                <!-- 右侧快捷发推按钮 -->
+                <div class="shrink-0 flex items-center gap-2">
+                  <button @click="copyTopicText(item)" title="复制话题文案"
+                          class="px-2.5 py-1.5 text-xs rounded-lg bg-[#1a2336] hover:bg-[#24314c] text-slate-300 border border-[#2a3854] transition flex items-center gap-1">
+                    <span>📋</span>
+                    <span class="hidden sm:inline">复制</span>
+                  </button>
+                  <button @click="useTopicForRewrite(item)"
+                          class="px-3.5 py-1.5 text-xs font-bold rounded-lg bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white shadow transition flex items-center gap-1.5 shrink-0">
+                    <span>✍️ 一键用此话题发推</span>
+                    <span>➜</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- 中间指标栏与标签 -->
+              <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#1a2336] text-xs">
+                <div class="flex flex-wrap items-center gap-3 text-slate-400">
+                  <span class="flex items-center gap-1">
+                    <span>👀 曝光量:</span>
+                    <span class="font-mono font-bold text-indigo-300">{{ formatNumber(item.v || 0) }}</span>
+                  </span>
+                  <span class="flex items-center gap-1">
+                    <span>💬 讨论推文:</span>
+                    <span class="font-mono font-bold text-sky-300">{{ item.nt || 0 }} 条</span>
+                  </span>
+                  <!-- 标签/相关资讯 -->
+                  <div v-if="item.lib && item.lib.length > 0" class="hidden md:flex items-center gap-1.5">
+                    <span class="text-slate-500">相关:</span>
+                    <span v-for="(lb, lIdx) in item.lib.slice(0, 2)" :key="lIdx"
+                          class="text-[11px] px-2 py-0.5 rounded bg-[#101520] text-slate-400 border border-[#1f293d] max-w-[200px] truncate" :title="lb">
+                      {{ lb }}
+                    </span>
+                  </div>
+                </div>
+
+                <!-- 展开推文切换 -->
+                <button v-if="item.tw && item.tw.length > 0" @click="toggleTopicExpand(idx)"
+                        class="text-xs text-sky-400 hover:text-sky-300 flex items-center gap-1">
+                  <span>{{ expandedTopicIdx === idx ? '收起大V推文' : `查看相关大V推文 (${item.tw.length} 条)` }}</span>
+                  <span>{{ expandedTopicIdx === idx ? '▲' : '▼' }}</span>
+                </button>
+              </div>
+
+              <!-- 展开的代表性推文列表 -->
+              <div v-if="expandedTopicIdx === idx && item.tw && item.tw.length > 0"
+                   class="bg-[#0e131d] rounded-xl p-3 border border-[#1e273a] space-y-2 mt-2">
+                <div class="text-[11px] font-semibold text-slate-400 mb-1">🔥 榜单代表性原推参考：</div>
+                <div v-for="(t, tIdx) in item.tw" :key="tIdx"
+                     class="bg-[#141a27] border border-[#222d42] rounded-lg p-2.5 text-xs space-y-1.5">
+                  <div class="flex items-center justify-between text-slate-400">
+                    <div class="flex items-center gap-2">
+                      <span class="font-bold text-white">{{ t.n }}</span>
+                      <span class="text-slate-500 font-mono">@{{ t.h }}</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                      <span class="font-mono text-indigo-300 text-[11px]">👀 {{ formatNumber(t.v || 0) }}</span>
+                      <a v-if="t.u" :href="t.u" target="_blank" class="text-sky-400 hover:underline text-[11px]">原推 ↗</a>
+                    </div>
+                  </div>
+                  <p class="text-slate-300 leading-relaxed font-normal">{{ t.t }}</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 板块 2: 🌐 全网实时聚合话题流 (Multi-platform Real-time Topics) -->
+        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-4 sm:p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[#1f293d] pb-3">
+            <div>
+              <h4 class="text-xs font-bold text-white flex items-center gap-1.5">
+                <span>🌐 全网实时话题流</span>
+                <span class="text-slate-500 font-normal">({{ filteredStreamTopics.length }} 条话题)</span>
+              </h4>
+              <p class="text-[11px] text-slate-400 mt-0.5">多平台实时热点聚合：澎湃、知乎、微博、GitHub、Hacker News 等</p>
+            </div>
+
+            <!-- 搜索框 -->
+            <div class="relative w-full sm:w-64">
+              <input v-model="topicsSearchKw" type="text" placeholder="搜索话题、平台名称..."
+                     class="w-full bg-[#182030] border border-[#2a3752] rounded-xl pl-8 pr-7 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-500">
+              <span class="absolute left-2.5 top-2 text-xs text-slate-500">🔍</span>
+              <button v-if="topicsSearchKw" @click="topicsSearchKw = ''" class="absolute right-2.5 top-2 text-xs text-slate-400 hover:text-white">✕</button>
+            </div>
+          </div>
+
+          <!-- 分类筛选胶囊 -->
+          <div class="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs">
+            <button v-for="cat in streamCategories" :key="cat"
+                    @click="activeTopicCategory = cat"
+                    :class="activeTopicCategory === cat ? 'bg-sky-500/20 text-sky-300 border-sky-500/40 font-bold' : 'bg-[#182030] text-slate-400 hover:text-slate-200 border-[#232d42]'"
+                    class="px-3 py-1 rounded-lg border transition whitespace-nowrap flex items-center gap-1">
+              <span>{{ cat }}</span>
+              <span v-if="streamCategoryCounts && streamCategoryCounts[cat]" class="text-[10px] text-slate-500 font-mono">
+                {{ streamCategoryCounts[cat] }}
+              </span>
+            </button>
+          </div>
+
+          <!-- 话题网格 (Grid 2 列) -->
+          <div v-if="filteredStreamTopics.length === 0" class="py-12 text-center text-slate-500 text-xs">
+            暂无匹配话题，请尝试切换分类或重置搜索词
+          </div>
+
+          <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div v-for="(st, sIdx) in filteredStreamTopics" :key="sIdx"
+                 class="bg-[#151c2a] border border-[#222e44] hover:border-sky-500/40 rounded-xl p-3.5 transition flex flex-col justify-between space-y-3 group">
+              <!-- 顶部：平台来源标签 + 时间 -->
+              <div class="space-y-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span v-for="(src, srcIdx) in (st.sources || [])" :key="srcIdx"
+                          class="px-2 py-0.5 rounded text-[10px] font-semibold border flex items-center gap-1"
+                          :class="getSourceBadgeColor(src.name)">
+                      <span>{{ src.name }}</span>
+                      <span v-if="src.rank" class="font-mono text-amber-300">#{{ src.rank }}</span>
+                      <span v-if="src.board" class="opacity-75">· {{ src.board }}</span>
+                    </span>
+                    <span v-if="st.category" class="px-1.5 py-0.5 rounded text-[10px] bg-[#1a2336] text-slate-400 border border-[#2a3854]">
+                      {{ st.category }}
+                    </span>
+                  </div>
+                  
+                  <span class="text-[10px] text-slate-500 font-mono">{{ formatTopicTime(st.firstSeen) }}</span>
+                </div>
+
+                <!-- 话题标题 -->
+                <a :href="st.url" target="_blank"
+                   class="font-semibold text-xs text-white group-hover:text-sky-300 transition leading-snug line-clamp-2 block hover:underline">
+                  {{ st.title }}
+                </a>
+
+                <!-- 描述 / 热度 -->
+                <p v-if="st.hot" class="text-[11px] text-amber-400/90 font-mono flex items-center gap-1">
+                  <span>🔥</span>
+                  <span>{{ st.hot }}</span>
+                </p>
+              </div>
+
+              <!-- 卡片底部操作按钮 -->
+              <div class="pt-2 border-t border-[#1a2336] flex items-center justify-between text-xs">
+                <a v-if="st.url" :href="st.url" target="_blank"
+                   class="text-[11px] text-slate-400 hover:text-sky-300 flex items-center gap-1">
+                  <span>🔗 查看源网页</span>
+                  <span class="text-[9px]">↗</span>
+                </a>
+                <span v-else></span>
+
+                <button @click="useTopicForRewrite(st)"
+                        class="px-3 py-1 rounded-lg text-xs font-semibold bg-gradient-to-r from-purple-600/30 to-indigo-600/30 hover:from-purple-600/50 hover:to-indigo-600/50 text-purple-200 border border-purple-500/40 transition flex items-center gap-1">
+                  <span>✍️ 改写发推</span>
+                  <span>➜</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 3: 监控账号与推文监听池管理 -->
       <div v-show="activeTab === 'targets'" class="space-y-4">
         <!-- 平台切换导航：X 监控 vs Reddit / YouTube / TikTok 独立采集源 -->
         <div class="bg-[#111622] border border-[#1f293d] rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2">
@@ -1349,166 +1615,6 @@
         </div>
       </div>
 
-      <!-- Tab 4: 评论历史与效果复盘 -->
-      <div v-show="activeTab === 'history'" class="space-y-3">
-        
-        <!-- 紧凑单行效果复盘与可见度状态栏 -->
-        <div class="bg-[#111622] border border-[#1f293d] rounded-xl px-4 py-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs">
-          <div class="flex items-center gap-2">
-            <span class="text-slate-400">👍 累计获赞</span>
-            <span class="text-base font-extrabold text-amber-400 font-mono">{{ (analyticsData.total_likes || 0).toLocaleString() }}</span>
-          </div>
-          <div class="hidden sm:block h-4 w-px bg-[#1f293d]"></div>
-          <div class="flex items-center gap-2">
-            <span class="text-slate-400">💬 网友回复</span>
-            <span class="text-base font-extrabold text-sky-400 font-mono">{{ (analyticsData.total_second_replies || 0).toLocaleString() }}</span>
-          </div>
-          <div class="hidden sm:block h-4 w-px bg-[#1f293d]"></div>
-          <div class="flex items-center gap-2">
-            <span class="text-slate-400">🏆 最高单条</span>
-            <span class="text-base font-extrabold text-purple-400 font-mono">{{ (analyticsData.max_likes || 0).toLocaleString() }}</span>
-          </div>
-          <div class="hidden sm:block h-4 w-px bg-[#1f293d]"></div>
-          <div class="flex items-center gap-2">
-            <span class="text-slate-400">👀 累计曝光</span>
-            <span class="text-base font-extrabold text-indigo-400 font-mono">{{ formatNumber(analyticsData.total_views || 0) }}</span>
-          </div>
-          <div class="hidden sm:block h-4 w-px bg-[#1f293d]"></div>
-          <div class="flex items-center gap-2">
-            <span class="text-slate-400">🛡️ 公开健康率</span>
-            <span v-if="analyticsData.checked_count > 0 && analyticsData.health_rate !== null"
-                  class="text-base font-extrabold font-mono"
-                  :class="analyticsData.health_rate >= 80 ? 'text-emerald-400' : 'text-rose-400'">
-              {{ analyticsData.health_rate }}%
-            </span>
-            <span v-else class="text-sm font-bold text-slate-400 font-mono">--</span>
-            <span class="text-[11px] text-slate-500">
-              (已检 {{ analyticsData.checked_count }}/{{ analyticsData.total_replied || history.length }})
-            </span>
-          </div>
-        </div>
-
-        <!-- 详细评论历史表单 -->
-        <div class="bg-[#111622] border border-[#1f293d] rounded-2xl overflow-hidden">
-          <div class="p-4 border-b border-[#1f293d] flex flex-wrap justify-between items-center gap-3">
-            <div class="flex flex-wrap items-center gap-2">
-              <h3 class="text-sm font-bold text-white">📜 评论发布历史与可见度检测</h3>
-              <span class="text-xs px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/30">
-                共 {{ history.length }} 条记录
-              </span>
-              <span v-if="refreshingAnalytics" class="text-[11px] text-amber-300 flex items-center gap-1">
-                <span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping"></span>
-                <span>正在从 X 主页回复流同步真实数据...</span>
-              </span>
-              <span v-else-if="analyticsData.last_sync_error" class="text-[11px] text-rose-400" :title="analyticsData.last_sync_error">
-                ⚠️ {{ analyticsData.last_sync_error }}
-              </span>
-              <span v-else-if="analyticsData.last_sync_message" class="text-[11px] text-emerald-400/90">
-                ✓ {{ analyticsData.last_sync_message }}
-              </span>
-              <span v-else-if="analyticsData.last_synced_at" class="text-[11px] text-slate-400">
-                ✓ 已同步 {{ formatTime(analyticsData.last_synced_at).slice(5, 16) }}
-              </span>
-              <span v-else-if="history.length > 0 && analyticsData.needs_sync" class="text-[11px] text-amber-400/80">
-                待同步真实互动数据
-              </span>
-            </div>
-            <div class="flex items-center gap-2">
-              <button v-if="selectedHistoryIds.length > 0" @click="batchDeleteHistory"
-                      class="px-2.5 py-1 text-xs rounded-lg font-medium bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30 transition flex items-center gap-1">
-                <span>🗑️</span> 批量删除 ({{ selectedHistoryIds.length }})
-              </button>
-              <button @click="clearAllHistory" :disabled="history.length === 0"
-                      class="px-2.5 py-1 text-xs rounded-lg font-medium bg-slate-800 text-slate-400 border border-slate-700 hover:bg-rose-500/20 hover:text-rose-300 hover:border-rose-500/30 transition flex items-center gap-1 disabled:opacity-40">
-                <span>🧹</span> 清空记录
-              </button>
-              <button @click="triggerHealthCheck" :disabled="checkingHealth"
-                      class="px-2.5 py-1 text-xs rounded-lg font-medium bg-rose-500/10 text-rose-300 border border-rose-500/30 hover:bg-rose-500/20 transition flex items-center gap-1 disabled:opacity-50">
-                <span>🛡️</span> {{ checkingHealth ? '自检中...' : '一键防坑自检' }}
-              </button>
-              <button @click="triggerRefreshAnalytics" :disabled="refreshingAnalytics"
-                      class="px-2.5 py-1 text-xs rounded-lg font-medium bg-amber-500/10 text-amber-300 border border-amber-500/30 hover:bg-amber-500/20 transition flex items-center gap-1 disabled:opacity-50">
-                <span>🔄</span> {{ refreshingAnalytics ? '拉取中...' : '刷新互动数据' }}
-              </button>
-              <button @click="fetchHistory" class="text-xs text-sky-400 hover:text-sky-300 hover:underline flex items-center gap-1 ml-1">
-                <span>⚡</span> 刷新列表
-              </button>
-            </div>
-          </div>
-          <div class="overflow-x-auto">
-            <table class="w-full table-fixed text-left text-xs text-slate-300">
-              <thead class="bg-[#161d2d] text-slate-400 font-semibold border-b border-[#1f293d]">
-                <tr>
-                  <th class="py-3 px-2 w-9 text-center">
-                    <input type="checkbox" :checked="isAllHistorySelected" @change="toggleSelectAllHistory"
-                           class="rounded bg-[#111622] border-slate-700 text-sky-500 focus:ring-0 cursor-pointer">
-                  </th>
-                  <th class="py-3 px-2.5 w-[132px]">目标账号</th>
-                  <th class="py-3 px-3">推文原内容</th>
-                  <th class="py-3 px-3">AI 实际评论</th>
-                  <th class="py-3 px-2 w-12 text-center whitespace-nowrap">获赞</th>
-                  <th class="py-3 px-2 w-12 text-center whitespace-nowrap">回复</th>
-                  <th class="py-3 px-2 w-20 text-center whitespace-nowrap">展示状态</th>
-                  <th class="py-3 px-2.5 w-[132px] text-right whitespace-nowrap">发送时间</th>
-                  <th class="py-3 px-2 w-14 text-center whitespace-nowrap">操作</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-[#1f293d]">
-                <tr v-if="history.length === 0">
-                  <td colspan="9" class="py-8 text-center text-slate-500">暂无评论记录</td>
-                </tr>
-                <tr v-for="h in history" :key="h.tweet_id" class="hover:bg-[#151c2a] transition" :class="{'bg-[#182030]/40': selectedHistoryIds.includes(h.tweet_id)}">
-                  <td class="py-3.5 px-2 text-center align-top">
-                    <input type="checkbox" :value="h.tweet_id" v-model="selectedHistoryIds"
-                           class="rounded bg-[#111622] border-slate-700 text-sky-500 focus:ring-0 cursor-pointer">
-                  </td>
-                  <td class="py-3.5 px-3 font-mono font-medium text-sky-400 align-top">
-                    <a v-if="h.tweet_url" :href="h.tweet_url" target="_blank" :title="'@' + h.author" class="hover:underline flex items-center gap-1 min-w-0">
-                      <span class="truncate">@{{ h.author }}</span>
-                      <span class="text-[10px] text-slate-500 shrink-0">🔗</span>
-                    </a>
-                    <span v-else class="block truncate" :title="'@' + h.author">@{{ h.author }}</span>
-                  </td>
-                  <td class="py-3.5 px-3 text-slate-300 [overflow-wrap:anywhere] break-words leading-relaxed align-top">{{ h.tweet_text }}</td>
-                  <td class="py-3.5 px-3 font-semibold text-emerald-400 [overflow-wrap:anywhere] break-words leading-relaxed align-top">
-                    <a v-if="h.reply_url" :href="h.reply_url" target="_blank" class="hover:underline" title="点击在 X 查看我发送的该条评论">{{ h.reply_text }}</a>
-                    <span v-else>{{ h.reply_text }}</span>
-                  </td>
-                  <td class="py-3.5 px-2 text-center font-mono font-bold align-top whitespace-nowrap"
-                      :class="h.likes > 0 ? 'text-amber-400' : 'text-slate-500'"
-                      :title="h.views ? '曝光: ' + Number(h.views).toLocaleString() : ''">
-                    {{ (h.likes || 0).toLocaleString() }}
-                  </td>
-                  <td class="py-3.5 px-2 text-center font-mono font-bold align-top whitespace-nowrap" :class="h.replies_count > 0 ? 'text-sky-400' : 'text-slate-500'">
-                    {{ h.replies_count || 0 }}
-                  </td>
-                  <td class="py-3.5 px-2 text-center align-top whitespace-nowrap">
-                    <span v-if="h.visibility === 'folded'" class="px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/30">
-                      疑似折叠
-                    </span>
-                    <span v-else-if="h.visibility === 'normal'" class="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                      正常公开
-                    </span>
-                    <span v-else-if="h.visibility === 'unknown'" title="原推评论较多暂未定位" class="px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                      未定位
-                    </span>
-                    <span v-else class="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-700/40 text-slate-400 border border-slate-600/40">
-                      未检测
-                    </span>
-                  </td>
-                  <td class="py-3.5 px-2.5 text-right text-slate-400 font-mono text-[11px] whitespace-nowrap align-top">{{ formatTime(h.timestamp) }}</td>
-                  <td class="py-3.5 px-2 text-center align-top whitespace-nowrap">
-                    <button @click="deleteHistoryItem(h)" title="删除本条记录" class="text-rose-400 hover:text-rose-300 font-medium px-2 py-0.5 rounded bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 transition">
-                      删除
-                    </button>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-
       <!-- Tab 5: 参数与系统设置 -->
       <!-- Tab 5: 系统运行配置 (左侧分类导航 + 右侧独立设置面板) -->
       <div v-show="activeTab === 'settings'" class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
@@ -1627,11 +1733,18 @@
                     <!-- 💬 AI 评论综合设置 (Unified AI Comment Suite) -->
           <div v-show="activeSettingCategory === 'ai_comment' || activeSettingCategory === 'strategy'" class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-6">
             
-            <!-- 面板顶部 Header -->
-            <div class="border-b border-[#1f293d] pb-3">
+            <!-- 面板顶部 Header (包含查看历史复盘按钮) -->
+            <div class="border-b border-[#1f293d] pb-3 flex flex-wrap items-center justify-between gap-3">
               <h3 class="text-sm font-bold text-white flex items-center gap-2">
                 <span class="text-base">💬</span> AI 评论设置
               </h3>
+              <!-- 📜 查看评论历史与复盘按钮 -->
+              <button type="button" @click="openHistoryModal()"
+                      class="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-sky-500/20 to-blue-600/20 hover:from-sky-500/30 hover:to-blue-600/30 text-sky-300 border border-sky-500/40 hover:border-sky-400 transition flex items-center gap-2 shadow-sm">
+                <span>📜 评论发布历史与效果复盘</span>
+                <span class="bg-sky-500/25 text-sky-200 text-[10px] px-2 py-0.5 rounded-full border border-sky-500/30 font-mono font-bold">{{ history.length }} 条</span>
+                <span class="text-xs">➜</span>
+              </button>
             </div>
 
             <!-- 1️⃣ 第一板块: 🎭 活人人设与评论风格 (Persona & Tone) -->
@@ -2994,6 +3107,198 @@
     </div>
   </div>
 
+  <!-- 📜 评论发布历史与效果复盘弹窗 (Merged History Modal) -->
+  <div v-if="showHistoryModal" class="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/80 backdrop-blur-sm animate-fade-in" @click.self="showHistoryModal = false">
+    <div class="bg-[#0f1420] border border-[#23314d] rounded-2xl w-full max-w-6xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+      
+      <!-- 弹窗头部 Header -->
+      <div class="p-4 sm:p-5 border-b border-[#1f293d] flex flex-wrap justify-between items-center gap-3 bg-[#111726]">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-lg">📜</span>
+          <h3 class="text-sm font-bold text-white">评论发布历史与效果复盘</h3>
+          <span class="text-xs px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/30 font-mono">
+            共 {{ history.length }} 条记录
+          </span>
+          <span v-if="refreshingAnalytics" class="text-[11px] text-amber-300 flex items-center gap-1">
+            <span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping"></span>
+            <span>正在从 X 主页同步真实数据...</span>
+          </span>
+          <span v-else-if="analyticsData.last_sync_error" class="text-[11px] text-rose-400" :title="analyticsData.last_sync_error">
+            ⚠️ {{ analyticsData.last_sync_error }}
+          </span>
+          <span v-else-if="analyticsData.last_sync_message" class="text-[11px] text-emerald-400/90">
+            ✓ {{ analyticsData.last_sync_message }}
+          </span>
+          <span v-else-if="analyticsData.last_synced_at" class="text-[11px] text-slate-400">
+            ✓ 已同步 {{ formatTime(analyticsData.last_synced_at).slice(5, 16) }}
+          </span>
+          <span v-else-if="history.length > 0 && analyticsData.needs_sync" class="text-[11px] text-amber-400/80">
+            待同步真实互动数据
+          </span>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <button @click="triggerHealthCheck" :disabled="checkingHealth"
+                  class="px-2.5 py-1 text-xs rounded-lg font-medium bg-rose-500/10 text-rose-300 border border-rose-500/30 hover:bg-rose-500/20 transition flex items-center gap-1 disabled:opacity-50">
+            <span>🛡️</span> {{ checkingHealth ? '自检中...' : '一键防坑自检' }}
+          </button>
+          <button @click="triggerRefreshAnalytics" :disabled="refreshingAnalytics"
+                  class="px-2.5 py-1 text-xs rounded-lg font-medium bg-amber-500/10 text-amber-300 border border-amber-500/30 hover:bg-amber-500/20 transition flex items-center gap-1 disabled:opacity-50">
+            <span>🔄</span> {{ refreshingAnalytics ? '拉取中...' : '刷新互动数据' }}
+          </button>
+          <button @click="fetchHistory" class="text-xs text-sky-400 hover:text-sky-300 hover:underline flex items-center gap-1 ml-1">
+            <span>⚡</span> 刷新列表
+          </button>
+          <button @click="showHistoryModal = false" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition ml-2">
+            <span class="text-lg leading-none">✕</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 弹窗内容主体 (滚动区域) -->
+      <div class="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+        
+        <!-- 紧凑单行效果复盘与可见度状态栏 -->
+        <div class="bg-[#141b2b] border border-[#1f293d] rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs">
+          <div class="flex items-center gap-2">
+            <span class="text-slate-400">👍 累计获赞</span>
+            <span class="text-base font-extrabold text-amber-400 font-mono">{{ (analyticsData.total_likes || 0).toLocaleString() }}</span>
+          </div>
+          <div class="hidden sm:block h-4 w-px bg-[#1f293d]"></div>
+          <div class="flex items-center gap-2">
+            <span class="text-slate-400">💬 网友回复</span>
+            <span class="text-base font-extrabold text-sky-400 font-mono">{{ (analyticsData.total_second_replies || 0).toLocaleString() }}</span>
+          </div>
+          <div class="hidden sm:block h-4 w-px bg-[#1f293d]"></div>
+          <div class="flex items-center gap-2">
+            <span class="text-slate-400">🏆 最高单条</span>
+            <span class="text-base font-extrabold text-purple-400 font-mono">{{ (analyticsData.max_likes || 0).toLocaleString() }}</span>
+          </div>
+          <div class="hidden sm:block h-4 w-px bg-[#1f293d]"></div>
+          <div class="flex items-center gap-2">
+            <span class="text-slate-400">👀 累计曝光</span>
+            <span class="text-base font-extrabold text-indigo-400 font-mono">{{ formatNumber(analyticsData.total_views || 0) }}</span>
+          </div>
+          <div class="hidden sm:block h-4 w-px bg-[#1f293d]"></div>
+          <div class="flex items-center gap-2">
+            <span class="text-slate-400">🛡️ 公开健康率</span>
+            <span v-if="analyticsData.checked_count > 0 && analyticsData.health_rate !== null"
+                  class="text-base font-extrabold font-mono"
+                  :class="analyticsData.health_rate >= 80 ? 'text-emerald-400' : 'text-rose-400'">
+              {{ analyticsData.health_rate }}%
+            </span>
+            <span v-else class="text-sm font-bold text-slate-400 font-mono">--</span>
+            <span class="text-[11px] text-slate-500">
+              (已检 {{ analyticsData.checked_count }}/{{ analyticsData.total_replied || history.length }})
+            </span>
+          </div>
+        </div>
+
+        <!-- 批量操作栏 -->
+        <div class="flex items-center justify-between gap-2 px-1">
+          <div class="text-xs text-slate-400">
+            已勾选 <span class="font-bold text-sky-400 font-mono">{{ selectedHistoryIds.length }}</span> 条评论
+          </div>
+          <div class="flex items-center gap-2">
+            <button v-if="selectedHistoryIds.length > 0" @click="batchDeleteHistory"
+                    class="px-2.5 py-1 text-xs rounded-lg font-medium bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30 transition flex items-center gap-1">
+              <span>🗑️</span> 批量删除 ({{ selectedHistoryIds.length }})
+            </button>
+            <button @click="clearAllHistory" :disabled="history.length === 0"
+                    class="px-2.5 py-1 text-xs rounded-lg font-medium bg-slate-800 text-slate-400 border border-slate-700 hover:bg-rose-500/20 hover:text-rose-300 hover:border-rose-500/30 transition flex items-center gap-1 disabled:opacity-40">
+              <span>🧹</span> 清空所有记录
+            </button>
+          </div>
+        </div>
+
+        <!-- 表格容器 -->
+        <div class="bg-[#111622] border border-[#1f293d] rounded-xl overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full table-fixed text-left text-xs text-slate-300">
+              <thead class="bg-[#161d2d] text-slate-400 font-semibold border-b border-[#1f293d]">
+                <tr>
+                  <th class="py-3 px-2 w-9 text-center">
+                    <input type="checkbox" :checked="isAllHistorySelected" @change="toggleSelectAllHistory"
+                           class="rounded bg-[#111622] border-slate-700 text-sky-500 focus:ring-0 cursor-pointer">
+                  </th>
+                  <th class="py-3 px-2.5 w-[132px]">目标账号</th>
+                  <th class="py-3 px-3">推文原内容</th>
+                  <th class="py-3 px-3">AI 实际评论</th>
+                  <th class="py-3 px-2 w-12 text-center whitespace-nowrap">获赞</th>
+                  <th class="py-3 px-2 w-12 text-center whitespace-nowrap">回复</th>
+                  <th class="py-3 px-2 w-20 text-center whitespace-nowrap">展示状态</th>
+                  <th class="py-3 px-2.5 w-[132px] text-right whitespace-nowrap">发送时间</th>
+                  <th class="py-3 px-2 w-14 text-center whitespace-nowrap">操作</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-[#1f293d]">
+                <tr v-if="history.length === 0">
+                  <td colspan="9" class="py-12 text-center text-slate-500">暂无评论记录</td>
+                </tr>
+                <tr v-for="h in history" :key="h.tweet_id" class="hover:bg-[#151c2a] transition" :class="{'bg-[#182030]/40': selectedHistoryIds.includes(h.tweet_id)}">
+                  <td class="py-3.5 px-2 text-center align-top">
+                    <input type="checkbox" :value="h.tweet_id" v-model="selectedHistoryIds"
+                           class="rounded bg-[#111622] border-slate-700 text-sky-500 focus:ring-0 cursor-pointer">
+                  </td>
+                  <td class="py-3.5 px-3 font-mono font-medium text-sky-400 align-top">
+                    <a v-if="h.tweet_url" :href="h.tweet_url" target="_blank" :title="'@' + h.author" class="hover:underline flex items-center gap-1 min-w-0">
+                      <span class="truncate">@{{ h.author }}</span>
+                      <span class="text-[10px] text-slate-500 shrink-0">🔗</span>
+                    </a>
+                    <span v-else class="block truncate" :title="'@' + h.author">@{{ h.author }}</span>
+                  </td>
+                  <td class="py-3.5 px-3 text-slate-300 [overflow-wrap:anywhere] break-words leading-relaxed align-top">{{ h.tweet_text }}</td>
+                  <td class="py-3.5 px-3 font-semibold text-emerald-400 [overflow-wrap:anywhere] break-words leading-relaxed align-top">
+                    <a v-if="h.reply_url" :href="h.reply_url" target="_blank" class="hover:underline" title="点击在 X 查看我发送的该条评论">{{ h.reply_text }}</a>
+                    <span v-else>{{ h.reply_text }}</span>
+                  </td>
+                  <td class="py-3.5 px-2 text-center font-mono font-bold align-top whitespace-nowrap"
+                      :class="h.likes > 0 ? 'text-amber-400' : 'text-slate-500'"
+                      :title="h.views ? '曝光: ' + Number(h.views).toLocaleString() : ''">
+                    {{ (h.likes || 0).toLocaleString() }}
+                  </td>
+                  <td class="py-3.5 px-2 text-center font-mono font-bold align-top whitespace-nowrap" :class="h.replies_count > 0 ? 'text-sky-400' : 'text-slate-500'">
+                    {{ h.replies_count || 0 }}
+                  </td>
+                  <td class="py-3.5 px-2 text-center align-top whitespace-nowrap">
+                    <span v-if="h.visibility === 'folded'" class="px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/30">
+                      疑似折叠
+                    </span>
+                    <span v-else-if="h.visibility === 'normal'" class="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                      正常公开
+                    </span>
+                    <span v-else-if="h.visibility === 'unknown'" title="原推评论较多暂未定位" class="px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                      未定位
+                    </span>
+                    <span v-else class="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-700/40 text-slate-400 border border-slate-600/40">
+                      未检测
+                    </span>
+                  </td>
+                  <td class="py-3.5 px-2.5 text-right text-slate-400 font-mono text-[11px] whitespace-nowrap align-top">{{ formatTime(h.timestamp) }}</td>
+                  <td class="py-3.5 px-2 text-center align-top whitespace-nowrap">
+                    <button @click="deleteHistoryItem(h)" title="删除本条记录" class="text-rose-400 hover:text-rose-300 font-medium px-2 py-0.5 rounded bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 transition">
+                      删除
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- 弹窗底部 Footer -->
+      <div class="p-3 border-t border-[#1f293d] bg-[#111726] flex items-center justify-end">
+        <button @click="showHistoryModal = false"
+                class="px-4 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">
+          关闭窗口
+        </button>
+      </div>
+
+    </div>
+  </div>
+
+
   <script>
     const { createApp, ref, computed, watch, onMounted, nextTick } = Vue;
 
@@ -3002,11 +3307,164 @@
         const activeTab = ref('console');
         const tabs = [
           { id: 'console', name: '实时控制台', icon: '💻' },
+          { id: 'topics', name: '话题热榜', icon: '🔥' },
           { id: 'targets', name: '采集源管理', icon: '🎯' },
-          { id: 'imitation', name: '语料素材库', icon: '🔥' },
-          { id: 'rewrite', name: '发帖管理', icon: '✍️' },
-          { id: 'history', name: '评论历史', icon: '📜' }
+          { id: 'imitation', name: '语料素材库', icon: '📦' },
+          { id: 'rewrite', name: '发帖管理', icon: '✍️' }
         ];
+
+        // --- 🔥 话题热榜 (Trending Topics) 状态 ---
+        const hotTopics = ref({ lists: { '24': [], '48': [], 'up': [] }, updated: 0 });
+        const activeHotDimension = ref('24'); // '24' | '48' | 'up'
+        const streamTopics = ref([]);
+        const streamCategories = ref(['全部', '热点', '科技', 'AI', '产品', '开源', '开发', '财经', '社区', '娱乐', '报刊', '日报', 'X情报']);
+        const streamCategoryCounts = ref({});
+        const activeTopicCategory = ref('全部');
+        const topicsSearchKw = ref('');
+        const isLoadingTopics = ref(false);
+        const topicsLastUpdated = ref('');
+        const expandedTopicIdx = ref(null);
+        const showHistoryModal = ref(false);
+
+        const currentHotList = computed(() => {
+          const lists = hotTopics.value?.lists || {};
+          return lists[activeHotDimension.value] || [];
+        });
+
+        const filteredStreamTopics = computed(() => {
+          let list = streamTopics.value || [];
+          if (activeTopicCategory.value && activeTopicCategory.value !== '全部') {
+            list = list.filter(item => {
+              const cats = item.categories || [];
+              return cats.includes(activeTopicCategory.value) || item.category === activeTopicCategory.value;
+            });
+          }
+          const kw = (topicsSearchKw.value || '').trim().toLowerCase();
+          if (kw) {
+            list = list.filter(item => {
+              const t = (item.title || '').toLowerCase();
+              const s = (item.sources || []).some(src => (src.name || '').toLowerCase().includes(kw));
+              return t.includes(kw) || s;
+            });
+          }
+          return list;
+        });
+
+        const fetchTopics = async (force = false) => {
+          isLoadingTopics.value = true;
+          try {
+            const [hotRes, streamRes] = await Promise.all([
+              fetch(`/api/topics/hot?force=${force ? 'true' : 'false'}`),
+              fetch(`/api/topics/stream?force=${force ? 'true' : 'false'}`)
+            ]);
+            if (hotRes.ok) {
+              hotTopics.value = await hotRes.json();
+            }
+            if (streamRes.ok) {
+              const sData = await streamRes.json();
+              streamTopics.value = sData.items || [];
+              if (sData.categories && sData.categories.length > 0) {
+                streamCategories.value = sData.categories;
+              }
+              streamCategoryCounts.value = sData.categoryCounts || {};
+              topicsLastUpdated.value = sData.updatedAt || '';
+            }
+          } catch (e) {
+            console.error('拉取话题失败:', e);
+          } finally {
+            isLoadingTopics.value = false;
+          }
+        };
+
+        const refreshTopics = async () => {
+          isLoadingTopics.value = true;
+          try {
+            const res = await fetch('/api/topics/refresh', { method: 'POST' });
+            if (res.ok) {
+              await fetchTopics(true);
+            }
+          } catch (e) {
+            console.error('刷新话题失败:', e);
+          } finally {
+            isLoadingTopics.value = false;
+          }
+        };
+
+        const toggleTopicExpand = (idx) => {
+          expandedTopicIdx.value = expandedTopicIdx.value === idx ? null : idx;
+        };
+
+        const useTopicForRewrite = (topic) => {
+          let content = "";
+          if (topic.sum) {
+            content = `【话题】：${topic.title}\n\n【核心摘要】：\n${topic.sum}`;
+            if (topic.tw && topic.tw.length > 0) {
+              content += `\n\n【参考热门讨论】：\n` + topic.tw.slice(0, 3).map(t => `- @${t.h || t.n} (${formatNumber(t.v)} 阅读): ${t.t}`).join('\n');
+            }
+          } else if (topic.url) {
+            content = `【热点】：${topic.title}\n${topic.url}`;
+          } else {
+            content = topic.title || '';
+          }
+          
+          rewriteInput.value = content;
+          activeTab.value = 'rewrite';
+          nextTick(() => {
+            runRewrite();
+          });
+        };
+
+        const copyTopicText = (topic) => {
+          let text = topic.title;
+          if (topic.sum) {
+            text = `【${topic.title}】\n${topic.sum}`;
+          } else if (topic.url) {
+            text = `${topic.title}\n${topic.url}`;
+          }
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(() => {
+              alert('话题文案已复制到剪贴板！');
+            }).catch(() => {
+              copyToClipboard(text);
+              alert('话题文案已复制！');
+            });
+          } else {
+            copyToClipboard(text);
+            alert('话题文案已复制！');
+          }
+        };
+
+        const formatTopicTime = (timeStr) => {
+          if (!timeStr) return '';
+          try {
+            const d = new Date(timeStr);
+            if (isNaN(d.getTime())) return timeStr;
+            const now = new Date();
+            const diffSec = Math.floor((now - d) / 1000);
+            if (diffSec < 60) return '刚刚';
+            if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`;
+            if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前`;
+            return `${d.getMonth() + 1}-${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+          } catch (e) {
+            return timeStr;
+          }
+        };
+
+        const getSourceBadgeColor = (name) => {
+          if (!name) return 'bg-slate-700/50 text-slate-300 border-slate-600/50';
+          if (name.includes('知乎')) return 'bg-blue-500/20 text-blue-300 border-blue-500/40';
+          if (name.includes('微博')) return 'bg-rose-500/20 text-rose-300 border-rose-500/40';
+          if (name.includes('澎湃') || name.includes('报刊') || name.includes('日报')) return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40';
+          if (name.includes('GitHub') || name.includes('开源')) return 'bg-purple-500/20 text-purple-300 border-purple-500/40';
+          if (name.includes('Hacker') || name.includes('ProductHunt')) return 'bg-amber-500/20 text-amber-300 border-amber-500/40';
+          if (name.includes('X') || name.includes('Twitter')) return 'bg-sky-500/20 text-sky-300 border-sky-500/40';
+          return 'bg-[#1e2738] text-slate-300 border-[#2a3752]';
+        };
+
+        const openHistoryModal = async () => {
+          showHistoryModal.value = true;
+          await openHistoryTab();
+        };
 
         const activeSettingCategory = ref('ai');
         const settingCategories = [
@@ -4795,6 +5253,7 @@
             }
             await fetchAnalytics();
             await fetchHistory();
+          fetchTopics();
           } finally {
             flagRef.value = false;
           }
@@ -5421,6 +5880,27 @@
         return {
           activeTab,
           tabs,
+          hotTopics,
+          activeHotDimension,
+          currentHotList,
+          streamTopics,
+          streamCategories,
+          streamCategoryCounts,
+          activeTopicCategory,
+          topicsSearchKw,
+          filteredStreamTopics,
+          isLoadingTopics,
+          topicsLastUpdated,
+          expandedTopicIdx,
+          showHistoryModal,
+          fetchTopics,
+          refreshTopics,
+          toggleTopicExpand,
+          useTopicForRewrite,
+          copyTopicText,
+          formatTopicTime,
+          getSourceBadgeColor,
+          openHistoryModal,
           activeSettingCategory,
           settingCategories,
           saveStatus,

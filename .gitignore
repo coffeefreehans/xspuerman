@@ -42,6 +42,7 @@ external_sources.json
 imitation_tweets.json
 imitation_targets.json
 imitation_drafts.json
+topics_cache.json
 media_cache/
 *.log
 logs/
