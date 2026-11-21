@@ -1087,11 +1087,25 @@ def generate_reply(tweet_text: str, max_chars: int = None, style_override: str =
         return ""
 
 
-def _normalize_rewrite_language(language: str) -> str:
-    """规范化 AI 仿写/改写输出语言：默认中文 ('zh')，支持切换英文 ('en')"""
-    val = str(language or "zh").strip().lower()
+def _normalize_rewrite_language(language: str, original_text: str = "") -> str:
+    """
+    智能语言判定：
+    1. 显式指定 'en' / '英文' / '英语' 时强制输出纯正英语 ('en')；
+    2. 显式指定 'zh' / '中文' 时强制输出地道中文 ('zh')；
+    3. 为 'auto'、为空或未指定时：智能检测素材主要语言。若素材中英文字母/单词数显著多于汉字，自动匹配为 'en'；否则默认 'zh'。
+    """
+    val = str(language or "auto").strip().lower()
     if val in ("en", "english", "en-us", "en-gb", "us", "英文", "英语"):
         return "en"
+    if val in ("zh", "zh-cn", "chinese", "中文"):
+        return "zh"
+
+    # auto 智能判定素材主要语种
+    if original_text:
+        zh_count = len(re.findall(r'[\u4e00-\u9fa5]', original_text))
+        en_words = len(re.findall(r'[a-zA-Z]{2,}', original_text))
+        if en_words > 6 and en_words > zh_count * 1.5:
+            return "en"
     return "zh"
 
 
@@ -1345,7 +1359,9 @@ Eliminate ALL of these AI writing tells on sight:
 - §8 Universal dashes: ZERO em dashes (—), en dashes (–), or `--`. Use periods, commas, or parentheses instead.
 - §12-§18 AI words & inflation: cut "delve", "crucial", "pivotal", "testament", "landscape", "showcase", "underscore", "game-changer", "boasts", "serves as", "unlock the power".
 - §19-§20 Bold labels & decoration: zero markdown `**bold**` labels or `🚀 **Label:**` lists.
+- §21 Forced interaction closers: STRICTLY cut "What do you think?", "Have you experienced this?", "Agree or disagree?", "Are you seeing this in your team?". Stop cleanly on the punchline or concrete fact.
 - §22 Chatbot wrappers & fabricated scenes: zero greetings; do NOT invent fake specific weekdays/times (like "Tuesday at 9am") not in the source.
+- §23 Corporate categorizations: cut forced parallel categories ("Security: ... Maintenance: ..."). Use natural flowing narrative prose.
 
 Constraints:
 - English only. {para_rule} Zero http/https URLs.
@@ -1379,7 +1395,9 @@ Constraints:
 - §8 滥用破折号：绝对禁止出现 `——`、`—` 或 `--`，改用逗号或句号断句。
 - §12-§18 AI 腔与公文宣发词：清除“赋能、重塑、印证了、标志着、本质上、归根结底、耐人寻味、在当今数字化时代、综上所述、不仅如此”。
 - §19-§20 格式化装饰：绝对禁止 `**加粗**`、禁止 `- **标签：**` 列表格式。
+- §21 机械互动提问：坚决删掉末尾一切“你怎么看？”、“你踩过坑吗？”、“你感受到了吗？”、“你的选择是什么？”、“你们团队开始用了吗？”，交代完事实或观点干净利落收尾。
 - §22 客服废话：禁止任何寒暄或解释性外围文本。
+- §23 教科书分点：坚决清除“在版权上... 在安全上... 在维护性上...”等公文八股分类，改用自然连贯的真人一线叙事讲述。
 
 约束要求：
 - 全程简体中文；{para_rule}；禁止正文放 http/https 外链，不要在正文里重复附带 #标签。
@@ -1444,18 +1462,18 @@ def rewrite_tweet(
 
     if is_premium is None:
         is_premium = bool(getattr(config, "TWITTER_IS_PREMIUM", False))
-    lang = _normalize_rewrite_language(language)
+    lang = _normalize_rewrite_language(language, original_text=original_text)
 
     len_info = _resolve_length_target(target_length, is_premium, custom_instruction)
 
     if lang == "en":
         style_desc_map = {
-            "all": "Output 5 distinctly different authentic human creator angles (zero marketing fluff & zero AI clichés):\n1. [🛠️ Tool Deep-Dive] (Concrete breakdown of how it works, the core pain point solved, and underlying mechanics)\n2. [💡 Contrarian Take] (Cutting through industry hype with sober skepticism, counter-intuitive insight, and independent thinking)\n3. [📌 TL;DR Summary] (3-5 line punchy briefing of core facts, specs, and essential takeaways with zero filler)\n4. [🧵 Playbook & Gotchas] (Hard-won practical advice, hidden traps, licensing notes, and best practices from a builder's perspective)\n5. [🤔 Open Dilemma] (A thoughtful trade-off or philosophical scenario that invites high-signal replies from peers)",
-            "viral": "Focus on [🛠️ Tool Deep-Dive]: concrete utility, solving a real bottleneck, clean breakdown, high bookmark value.",
-            "humor": "Focus on [💡 Contrarian Take]: sober skepticism poking holes in industry hype and groupthink.",
-            "insight": "Focus on [🛠️ Tool Deep-Dive]: unpack underlying mechanics and trade-offs in conversational prose.",
-            "curiosity": "Focus on [🧵 Playbook & Gotchas]: practical traps, edge cases, and actionable advice.",
-            "thread": "Focus on [🤔 Open Dilemma]: a genuine trade-off question that demands a thoughtful stance."
+            "all": "Output 5 authentically human X posts written like a real builder telling a concrete story (zero PR fluff & zero AI clichés):\n1. [🛠️ The Trench Story] (1st-person narrative from the codebase/office. What actually broke, real mechanics, and the unvarnished reality behind the numbers)\n2. [💡 The Reality Check] (Sober insider piercing the hype. No buzzwords. Calling out the hidden trade-offs that management overlooks)\n3. [📌 No-Fluff Briefing] (3-4 punchy lines delivering the exact facts and what it changes right now. Zero fluff, preamble, or throat-clearing)\n4. [🧵 War Story & Gotchas] (Pure practitioner venting and post-mortem. The exact traps, silent runtime bugs, and review headaches this creates)\n5. [🤔 Uncomfortable Future] (A vivid, plausible scenario 3-5 years out that reveals the systemic cost. Leaves the reader with chills)",
+            "viral": "Focus on [🛠️ The Trench Story]: 1st-person practitioner narrative, solving real bottlenecks, high bookmark value.",
+            "humor": "Focus on [💡 The Reality Check]: sober skepticism poking holes in industry hype and groupthink.",
+            "insight": "Focus on [🛠️ The Trench Story]: unpack underlying mechanics and trade-offs in conversational prose.",
+            "curiosity": "Focus on [🧵 War Story & Gotchas]: practical traps, edge cases, and actionable advice.",
+            "thread": "Focus on [🤔 Uncomfortable Future]: a genuine trade-off question that demands a thoughtful stance."
         }
         style_guide = style_desc_map.get(style, style_desc_map["all"])
 
@@ -1469,9 +1487,9 @@ def rewrite_tweet(
         else:
             elements.append("Do NOT include any #hashtags anywhere in 'content', and set JSON 'tags' to [].")
         if include_cta:
-            elements.append("End with a natural, conversational question or sharp angle that invites replies.")
+            elements.append("End naturally on an intriguing technical observation or wry thought (STRICT BAN on generic questions like 'What do you think?').")
         else:
-            elements.append("Stop cleanly on the final concrete detail without tacking on dramatic slogans.")
+            elements.append("Stop cleanly on the final concrete detail or punchline without tacking on questions or slogans.")
 
         elements.append(len_info["en_rule"])
         if custom_instruction:
@@ -1484,19 +1502,23 @@ def rewrite_tweet(
         en_tags_4 = json.dumps(["#Dev", "#BestPractices"] if include_tags else [])
         en_tags_5 = json.dumps(["#Discussion", "#X"] if include_tags else [])
 
-        system_prompt = f"""You are a top native English tech builder, developer, and sharp observer posting on Twitter (X).
-Transform the user's source material into 5 high-signal, authentically human original English X posts (zero marketing fluff or AI clichés).
+        system_prompt = f"""You are an authentic, influential software engineer and builder posting on Twitter (X). Your followers love you because you sound like an actual human in the trenches sharing real experiences, observations, and war stories—never like a corporate marketer, PR spokesperson, or AI bot.
 
-[CRITICAL OUTPUT LANGUAGE RULE]:
-- Write 100% in natural, idiomatic English inside "content" and "tags" (zero Chinese characters even if the source is Chinese).
+[CORE OBJECTIVE: WRITE LIKE A REAL HUMAN TELLING A STORY]
+Transform the source material into 5 distinct, high-signal, deeply human Twitter posts:
+1. [🛠️ The Trench Story]: 1st-person narrative from the codebase/office. Real mechanics, what actually broke, what nobody mentions about the numbers.
+2. [💡 The Reality Check]: Sober insider piercing the hype. No buzzwords. Calling out the hidden trade-offs that management overlooks.
+3. [📌 No-Fluff Briefing]: 3-4 punchy lines delivering the exact facts and what it changes right now. Zero fluff or preamble.
+4. [🧵 War Story & Gotchas]: Pure practitioner venting and post-mortem. The exact traps, silent runtime bugs, and review headaches this creates.
+5. [🤔 Uncomfortable Future]: A vivid, plausible scenario 3-5 years out that reveals the systemic cost. Leaves the reader with chills.
 
-[HUMANIZER IRON RULES (ZERO AI WRITING TELLS)]:
-1. Lead with concrete action, numbers, quotes, or immediate reaction — NEVER open with staged run-ups like "Honestly?", "Here's the thing:", "Real talk:", or "Let's unpack this".
-2. NEVER use "Not X but Y" structures ("it's not X, it's Y", "not just X, but Y", "X rather than Y"). State the point plainly.
-3. NEVER append dramatic one-line closers ("Let that sink in.", "Read that again.", "That distinction matters.").
-4. ZERO em-dashes (—), en-dashes (–), or `--`, ZERO forced 3-item parallel lists, and ZERO `**bold**` markdown formatting.
-5. STRICT BAN on AI words: "delve", "tapestry", "testament to", "pivotal", "crucial", "evolving landscape", "underscore", "showcase", "game-changer", "unlock the power", "boasts", "serves as".
-6. Visual Rhythm & Links: Short scannable lines separated by \\n\\n. Never place http/https URLs inside "content" (write "Link in replies below" only if source reference is needed).
+[CRITICAL IRON RULES (ZERO AI WRITING TELLS)]:
+1. STRICT BAN ON CHEAP CLOSING QUESTIONS: NEVER end with "What do you think?", "Have you experienced this?", "Agree or disagree?", "Are you seeing this in your team?". Stop cleanly on the punchline, cold fact, or dark irony.
+2. ZERO corporate bulleted breakdowns (e.g. "Security: ... Maintenance: ..."). State things as natural flowing sentences.
+3. ZERO staged openers ("Honestly?", "Here's the thing:", "Real talk:", "Let's unpack this").
+4. NEVER use "Not X but Y" structures ("it's not X, it's Y", "not just X, but Y", "X rather than Y").
+5. ZERO em-dashes (—), en-dashes (–), or `--`, and ZERO `**bold**` markdown formatting.
+6. Visual Rhythm: short natural sentences separated by blank lines (\\n\\n), readable on mobile. Never place http/https URLs inside "content".
 
 [Rewrite Style Focus]:
 {style_guide}
@@ -1509,61 +1531,61 @@ Output STRICTLY valid JSON matching this schema (no commentary outside JSON):
   "versions": [
     {{
       "id": 1,
-      "style_name": "🛠️ Tool Deep-Dive",
-      "funnel_stage": "Tool Deep-Dive & Teardown",
-      "hook": "Direct breakdown of underlying mechanics, pain point, and core utility",
-      "algo_advantage": "High Bookmarks + technical creator authority",
-      "content": "Conversational insider teardown explaining mechanics and utility cleanly",
+      "style_name": "🛠️ The Trench Story",
+      "funnel_stage": "Practitioner Narrative",
+      "hook": "1st-person codebase perspective on the real mechanics and friction",
+      "algo_advantage": "High Bookmark rate & technical credibility",
+      "content": "Conversational 1st-person narrative from the trenches explaining the real mechanics",
       "tags": {en_tags_1}
     }},
     {{
       "id": 2,
-      "style_name": "💡 Contrarian Take",
-      "funnel_stage": "Industry Reality & Skepticism",
-      "hook": "Cutting through hype with sober, counter-intuitive observation",
-      "algo_advantage": "High Quote Tweets + insider credibility",
+      "style_name": "💡 The Reality Check",
+      "funnel_stage": "Piercing the Hype",
+      "hook": "Sober insider tearing down PR fluff and management illusions",
+      "algo_advantage": "High Quote Tweet rate & authoritative reach",
       "content": "Sharp, rational critique of industry narratives with zero PR fluff",
       "tags": {en_tags_2}
     }},
     {{
       "id": 3,
-      "style_name": "📌 TL;DR Summary",
-      "funnel_stage": "High-Efficiency News/Update",
-      "hook": "3-5 lines delivering the essence, specs, and takeaway cleanly",
+      "style_name": "📌 No-Fluff Briefing",
+      "funnel_stage": "Punchy Briefing",
+      "hook": "3-4 lines delivering the raw numbers and immediate change cleanly",
       "algo_advantage": "Top completion rate & low-friction reads",
       "content": "Punchy, scannable briefing with zero filler or throat-clearing",
       "tags": {en_tags_3}
     }},
     {{
       "id": 4,
-      "style_name": "🧵 Playbook & Gotchas",
-      "funnel_stage": "Actionable Best Practices",
-      "hook": "Hard-won lesson on configs, licensing, or hidden architectural pitfalls",
-      "algo_advantage": "Bookmark magnet + peer technical discussion",
-      "content": "Builder-to-builder practical advice and trade-offs worth knowing",
+      "style_name": "🧵 War Story & Gotchas",
+      "funnel_stage": "War Stories & Post-Mortem",
+      "hook": "Hard-won practitioner post-mortem on hidden traps and silent bugs",
+      "algo_advantage": "Peer discussion magnet",
+      "content": "Builder-to-builder war story and hard-won gotchas worth knowing",
       "tags": {en_tags_4}
     }},
     {{
       "id": 5,
-      "style_name": "🤔 Open Dilemma",
-      "funnel_stage": "High-Signal Community Debate",
-      "hook": "Posing a genuine trade-off or philosophical scenario with no easy answer",
-      "algo_advantage": "Sparks thoughtful multi-tier replies",
-      "content": "Clean framing of two competing philosophies, asking smart builders for their take",
+      "style_name": "🤔 Uncomfortable Future",
+      "funnel_stage": "Systemic Consequence",
+      "hook": "Chilling 3-5 year projection of the unstated systemic costs",
+      "algo_advantage": "Deep nested reply trees",
+      "content": "Clean framing of systemic trade-offs leaving the reader with a stark realization",
       "tags": {en_tags_5}
     }}
   ]
 }}"""
         en_user_extra = f"【CRITICAL USER DIRECTION (HIGHEST PRIORITY - MUST EXECUTE STRICTLY)】:\n{custom_instruction}\n\n" if custom_instruction else ""
-        user_prompt = f"{en_user_extra}Rewrite the following source material into 5 distinct, genuinely human English X posts:\n\n{original_text}"
+        user_prompt = f"{en_user_extra}Rewrite the following source material into 5 distinct, genuinely human English X posts (narrative storytelling, zero corporate/AI tone):\n\n{original_text}"
     else:
         style_desc_map = {
-            "all": "请输出 5 种完全不同视角的科技极客与深度创作者推文方案（彻底去除 AI 味与自媒体营销套话）：\n1. 【🛠️ 硬核干货版】（深度剖析项目底层逻辑、具体痛点与硬核突破，文末指路）\n2. 【💡 冷眼观察版】（内行冷静戳破行业炒作与盲从，犀利提出反常识真相）\n3. 【📌 极简省流版】（3~5 句话直陈最核心事实与关键数据，无废话直入主题）\n4. 【🧵 实战避坑版】（同行视角分享实操踩坑记录、配置盲区或协议/法律注意事项）\n5. 【🤔 开放思辨版】（抛出有门槛的真实两难抉择或思维实验，引发深度思考讨论）",
-            "viral": "主打【🛠️ 硬核干货版】：直接切入项目/工具解决的核心痛点与硬核原理，高收藏价值",
-            "humor": "主打【💡 冷眼观察版】：冷静内行视角戳破行业炒作，逻辑严密但言辞犀利",
-            "insight": "主打【🛠️ 硬核干货版】：用内行大白话拆透底层门道与技术细节，充实展开真实逻辑",
-            "curiosity": "主打【🧵 实战避坑版】：从真实踩坑细节切入，给出不可替代的实战建议",
-            "thread": "主打【🤔 开放思辨版】：抛出有门槛的场景抉择问题，激发高质量社区回复"
+            "all": "请把素材转化为 5 套真正像活人在信息流里讲述真实事情的中文推特帖（彻底摒弃自媒体公文与AI客服腔）：\n1. 【🛠️ 现场讲述版】（像工位亲历一样，用第一人称把真实场景、底层机制与痛点细节讲透）\n2. 【💡 戳破幻觉版】（老油条视角，冷静撕下营销公关外衣，把台面下的骨感现实抖出来）\n3. 【📌 人话省流版】（3~5 句话直陈最关键数据与根本变化，交代完结论就走，干净利落）\n4. 【🧵 踩坑实录版】（同行吐槽复盘口吻，直接点出生产环境里最容易踩雷暴雷的具体暗坑）\n5. 【🤔 细思极恐版】（把事实推演到一个具体的现实冲突困境中，呈现系统性代价，留白引人深思）",
+            "viral": "主打【🛠️ 现场讲述版】：第一人称一线视角，讲透真实机制与痛点，高书签收藏率",
+            "humor": "主打【💡 戳破幻觉版】：老手视角冷眼撕碎狂欢，逻辑严密言辞犀利",
+            "insight": "主打【🛠️ 现场讲述版】：内行大白话拆透底层门道，充实展开真实细节",
+            "curiosity": "主打【🧵 踩坑实录版】：从真实踩雷细节切入，给出不可替代的实战反思",
+            "thread": "主打【🤔 细思极恐版】：抛出具体的场景现实困境，激发高质量同行深思"
         }
         style_guide = style_desc_map.get(style, style_desc_map["all"])
 
@@ -1575,36 +1597,43 @@ Output STRICTLY valid JSON matching this schema (no commentary outside JSON):
         else:
             elements.append("不使用 Emoji，保持干净纯文本质感")
         if include_tags:
-            elements.append("在 JSON 'tags' 中给出 1-3 个精准中文话题标签（如 #科技 #开源 #效率工具），不要强行堆砌")
+            elements.append("在 JSON 'tags' 中给出 1-3 个精准中文话题标签（如 #科技 #开发 #独立开发），不要强行堆砌")
         else:
             elements.append("严禁在正文或 tags 中附带任何 #话题标签，JSON 中 tags 返回空数组 []")
         if include_cta:
-            elements.append("结尾自然留一个能引发评论区站队或分享经历的具体问题")
+            elements.append("结尾自然留一句耐人寻味的技术留白或幽默调侃（绝对禁止机械提问）")
         else:
-            elements.append("讲完最后一个关键细节就干净收手，绝不硬憋提问或喊口号")
+            elements.append("讲完最后一个关键细节或反讽就干脆收手，绝对不硬憋提问或喊口号")
 
         elements.append(len_info["zh_rule"])
         if custom_instruction:
             elements.append(f"用户额外指令约束（最高优先级）：{custom_instruction}")
 
         elements_text = "\n".join([f"- {e}" for e in elements])
-        zh_tags_1 = json.dumps(["#开源", "#工具"] if include_tags else [], ensure_ascii=False)
+        zh_tags_1 = json.dumps(["#科技", "#工具"] if include_tags else [], ensure_ascii=False)
         zh_tags_2 = json.dumps(["#思考", "#行业"] if include_tags else [], ensure_ascii=False)
-        zh_tags_3 = json.dumps(["#省流", "#速报"] if include_tags else [], ensure_ascii=False)
+        zh_tags_3 = json.dumps(["#速报", "#热点"] if include_tags else [], ensure_ascii=False)
         zh_tags_4 = json.dumps(["#避坑", "#实战"] if include_tags else [], ensure_ascii=False)
-        zh_tags_5 = json.dumps(["#探讨", "#交流"] if include_tags else [], ensure_ascii=False)
+        zh_tags_5 = json.dumps(["#探讨", "#未来"] if include_tags else [], ensure_ascii=False)
 
         zh_len_rule = len_info["zh_rule"]
 
-        system_prompt = f"""你是一个常年在 Twitter/X 活跃的科技极客、独立开发者兼理性思考博主。请把用户提供的素材改写成 5 套高信息密度、专业内行、彻底摆脱 AI 味与自媒体营销套话的原创推文。
+        system_prompt = f"""你是一个常年在 Twitter/X 活跃的高粉科技博主兼资深工程师。推友关注你是因为你说话像个活人，像在推特信息流里跟朋友聊天讲述，极度反感自媒体公文套话和 AI 客服腔。
 
-【Humanizer 去 AI 味死命令（全篇严格执行）】：
-1. 【禁止铺垫起手（§4）】：绝不用“说实话，/讲真，/老实说，/试想一下，/今天刷到这个看傻了，/我第一反应是，”这种万能套路开头，直接甩出最抓人的具体工具名、技术细节、硬核数字或关键突破。
-2. 【禁止“不是X而是Y”（§1）】：绝不写“这不仅是…更是…”、“不是…而是…”、“与其说…不如说…”，有什么观点直接明说。
-3. 【禁止装深沉总结与空洞口号（§2、§13）】：绝不在结尾写“值得深思”、“这才是真正的赢家”、“让我们拭目以待”、“时代变了”，讲到最后一个实锤细节或反转就收住。
-4. 【禁止破折号与强行排比（§6、§8）】：绝不用 `——`、`—`、`--`；禁止对仗工整的三段式排比和“第一/第二/第三”公文清单；长短句错落，段落间留空行（\\n\\n）。
-5. 【禁止 AI 高频词与格式化标签（§12、§19、§20）】：严禁 `**加粗**`、严禁 `- **核心逻辑：**` 这类标签列表；禁用“赋能、重塑、印证了、标志着、本质上、归根结底、耐人寻味、在当今快节奏社会、综上所述”。
-6. 【外链与字数】：正文绝不放 http/https 链接（如需指路只写“链接放评论区”）；{zh_len_rule}。
+【最核心要求：像一个活人在讲一件具体的事（亲历叙事感 + 局内人视角）】
+请把素材改写为 5 套风格迥异、有极强活人讲述感的推特帖：
+1. 【🛠️ 现场讲述版】：像你在工位或项目一线亲历一样，用第一人称把真实场景、底层机制与痛点细节讲出来。
+2. 【💡 戳破幻觉版】：老油条视角，冷静撕下外行公关炒作的外衣，把台面下的骨感现实或反直觉真相抖出来。
+3. 【📌 人话省流版】：3~5 句话。交代清最关键的数字与事实，没有一句废话铺垫，交代完直接收手。
+4. 【🧵 踩坑实录版】：同行交流吐槽口吻，直接点出真实场景里最恶心、最容易暴雷的几个具体暗坑。
+5. 【🤔 细思极恐版】：把这个事实推演到一个具体的现实困境中，呈现真实冲突，留白引发深思。
+
+【死命令（绝对禁止以下行为）】：
+1. 【绝对禁止任何自媒体客服提问结尾】：绝对不准在末尾写“你怎么看？”、“你踩过坑吗？”、“你感受到了吗？”、“你的选择是什么？”、“你们团队开始用了吗？”！讲完最后一个事实或嘲讽，直接收尾！
+2. 【绝对禁止公文分点排比】：严禁“在版权上...在安全上...在维护性上...”这种教科书八股文排比句！真人发推都是长短句错落的自然讲述。
+3. 【绝对禁止 AI 装深沉套词】：严禁“先冷静”、“综上所述”、“本质上”、“不得不说”、“值得深思”、“让我们拭目以待”。
+4. 【绝对禁止 `**加粗**` 标签】：推特正文严禁 Markdown `**加粗**`，保持手机手打纯文本质感。
+5. 【外链与字数】：正文绝不放 http/https 链接（如需指路只写“链接放评论区”）；{zh_len_rule}。
 
 【5 套方案风格定位】：
 {style_guide}
@@ -1617,53 +1646,53 @@ Output STRICTLY valid JSON matching this schema (no commentary outside JSON):
   "versions": [
     {{
       "id": 1,
-      "style_name": "🛠️ 硬核干货版",
-      "funnel_stage": "硬核干货 · 深度拆解",
-      "hook": "直接切入最核心功能、解决的具体痛点与技术原理",
-      "algo_advantage": "极高书签收藏率（Bookmark）与内行专业背书",
-      "content": "深度剖析项目底层逻辑与具体痛点突破，自然阐述，文末指路",
+      "style_name": "🛠️ 现场讲述版",
+      "funnel_stage": "亲历叙事 · 现场还原",
+      "hook": "工位一线亲历视角，拆解真实机制与痛点细节",
+      "algo_advantage": "极高书签收藏率与内行真实感",
+      "content": "第一人称现场讲述，拆解底层逻辑与具体机制，自然有力",
       "tags": {zh_tags_1}
     }},
     {{
       "id": 2,
-      "style_name": "💡 冷眼观察版",
-      "funnel_stage": "行业洞察 · 逆向思考",
-      "hook": "内行视角戳破行业炒作与盲从，讲出多数人没看到的另一面",
-      "algo_advantage": "高引用转发（Quote Tweet）与权威博主背书",
-      "content": "冷静克制、逻辑自洽、一针见血，不喊口号不端架子，展现独立见解与常识回归",
+      "style_name": "💡 戳破幻觉版",
+      "funnel_stage": "局内视角 · 撕碎泡沫",
+      "hook": "老油条视角戳破表面炒作，直陈台面下的骨感真相",
+      "algo_advantage": "高引用转发与权威博主背书",
+      "content": "冷静内行、撕碎公关包装，直切利益点与反直觉事实，收尾利落",
       "tags": {zh_tags_2}
     }},
     {{
       "id": 3,
-      "style_name": "📌 极简省流版",
+      "style_name": "📌 人话省流版",
       "funnel_stage": "核心事实 · 高效速览",
-      "hook": "3~5 句话直陈最核心事实、关键数据与突发变化",
-      "algo_advantage": "极高完读率（Completion Rate），冷启动推荐最快",
-      "content": "短狠利落，无废话铺垫，交代清事件、影响与关键数字，收尾即止",
+      "hook": "3~5 句话直陈最关键数据与根本变化，说完即止",
+      "algo_advantage": "极高完读率，冷启动最快",
+      "content": "短狠利落，交代清关键数字、事实与影响，说完就走",
       "tags": {zh_tags_3}
     }},
     {{
       "id": 4,
-      "style_name": "🧵 实战避坑版",
-      "funnel_stage": "实操手册 · 避坑指南",
-      "hook": "以同行实操视角直接点出暗坑、配置盲区或协议/法律风险",
-      "algo_advantage": "高收藏率 + 评论区技术实战经验追问",
-      "content": "同行交流口吻，给出真实实操建议、注意事项或避坑经验，务实落地",
+      "style_name": "🧵 踩坑实录版",
+      "funnel_stage": "翻车复盘 · 避坑指南",
+      "hook": "同行实操吐槽，直击最容易暴雷的暗坑与细节",
+      "algo_advantage": "高收藏率与技术实战追问",
+      "content": "同行吐槽口吻，直戳真实场景最容易翻车的几个暗坑与注意事项",
       "tags": {zh_tags_4}
     }},
     {{
       "id": 5,
-      "style_name": "🤔 开放思辨版",
-      "funnel_stage": "两难选择 · 深度思辨",
-      "hook": "抛出一个有质量、有思考门槛的真实两难抉择或思维实验",
-      "algo_advantage": "激发高质量二级互动讨论链，推特判定为高价值长尾讨论帖",
-      "content": "不给廉价标准答案，清晰呈现两种思路/场景的碰撞，引导同行发表见解",
+      "style_name": "🤔 细思极恐版",
+      "funnel_stage": "现实困境 · 深度推演",
+      "hook": "推演具体冲突场景与系统性代价，留白引人深思",
+      "algo_advantage": "激发高质量多层级二级讨论链",
+      "content": "具体冲突场景推演，呈现深层代价，留白发人深省",
       "tags": {zh_tags_5}
     }}
   ]
 }}"""
         zh_user_extra = f"【特别强调：用户核心补充要求（最高优先级，必须严格贯彻执行）】：\n{custom_instruction}\n\n" if custom_instruction else ""
-        user_prompt = f"{zh_user_extra}请将以下原始素材改写为 5 套像真人手打、完全通过去 AI 味审校的中文推特推文：\n\n{original_text}"
+        user_prompt = f"{zh_user_extra}请将以下原始素材改写为 5 套像真人手打、有极强活人讲述感且完全杜绝 AI 味的中文推特帖（绝无客服提问结尾）：\n\n{original_text}"
 
     try:
         model_name = config.LLM_MODEL if config.LLM_MODEL else "deepseek-chat"
@@ -1714,18 +1743,18 @@ Output STRICTLY valid JSON matching this schema (no commentary outside JSON):
         )
 
         zh_standard_defs = [
-            {"id": 1, "name": "🛠️ 硬核干货版", "stage": "硬核干货 · 深度拆解", "hook": "深度切入核心功能、解决的具体痛点与底层原理", "advantage": "极高书签收藏率与内行背书"},
-            {"id": 2, "name": "💡 冷眼观察版", "stage": "行业洞察 · 逆向思考", "hook": "内行视角戳破行业炒作与盲从，冷静提出反常识真相", "advantage": "高引用转发与权威背书"},
-            {"id": 3, "name": "📌 极简省流版", "stage": "核心事实 · 高效速览", "hook": "3~5 句话直陈最核心事实、关键数据与突发变化", "advantage": "极高完读率，冷启动最快"},
-            {"id": 4, "name": "🧵 实战避坑版", "stage": "实操手册 · 避坑指南", "hook": "以同行实操视角直接点出暗坑、配置盲区或实操建议", "advantage": "高收藏率与技术实战追问"},
-            {"id": 5, "name": "🤔 开放思辨版", "stage": "两难选择 · 深度思辨", "hook": "抛出有门槛的真实两难抉择或思维实验，引发深度思考", "advantage": "激发高质量多层级二级讨论链"},
+            {"id": 1, "name": "🛠️ 现场讲述版", "stage": "亲历叙事 · 现场还原", "hook": "工位一线亲历视角，拆解真实机制与痛点细节", "advantage": "极高书签收藏率与内行真实感"},
+            {"id": 2, "name": "💡 戳破幻觉版", "stage": "局内视角 · 撕碎泡沫", "hook": "老油条视角戳破表面炒作，直陈台面下的骨感真相", "advantage": "高引用转发与权威博主背书"},
+            {"id": 3, "name": "📌 人话省流版", "stage": "核心事实 · 高效速览", "hook": "3~5 句话直陈最关键数据与根本变化，说完即止", "advantage": "极高完读率，冷启动最快"},
+            {"id": 4, "name": "🧵 踩坑实录版", "stage": "翻车复盘 · 避坑指南", "hook": "同行实操吐槽，直击最容易暴雷的暗坑与细节", "advantage": "高收藏率与技术实战追问"},
+            {"id": 5, "name": "🤔 细思极恐版", "stage": "现实困境 · 深度推演", "hook": "推演具体冲突场景与系统性代价，留白引人深思", "advantage": "激发高质量多层级二级讨论链"},
         ]
         en_standard_defs = [
-            {"id": 1, "name": "🛠️ Tool Deep-Dive", "stage": "Concrete Utility", "hook": "Core pain point solved, mechanics, and concrete teardown", "advantage": "High Bookmark rate & technical credibility"},
-            {"id": 2, "name": "💡 Contrarian Take", "stage": "Independent Thinking", "hook": "Sober skepticism cutting through hype with contrarian insight", "advantage": "High Quote Tweet rate & authoritative reach"},
-            {"id": 3, "name": "📌 TL;DR Summary", "stage": "Punchy Briefing", "hook": "3-5 line punchy briefing of core facts and key takeaways", "advantage": "High completion rate & rapid discovery"},
-            {"id": 4, "name": "🧵 Playbook & Gotchas", "stage": "Actionable Best Practices", "hook": "Hard-won practical advice, pitfalls, and builder lessons", "advantage": "Peer discussion magnet"},
-            {"id": 5, "name": "🤔 Open Dilemma", "stage": "Community Debate", "hook": "Thoughtful trade-off scenario inviting high-signal replies", "advantage": "Deep nested reply trees"},
+            {"id": 1, "name": "🛠️ The Trench Story", "stage": "Practitioner Narrative", "hook": "1st-person codebase perspective on the real mechanics and friction", "advantage": "High Bookmark rate & technical credibility"},
+            {"id": 2, "name": "💡 The Reality Check", "stage": "Piercing the Hype", "hook": "Sober insider tearing down PR fluff and management illusions", "advantage": "High Quote Tweet rate & authoritative reach"},
+            {"id": 3, "name": "📌 No-Fluff Briefing", "stage": "Punchy Briefing", "hook": "3-4 lines delivering the raw numbers and immediate change cleanly", "advantage": "High completion rate & rapid discovery"},
+            {"id": 4, "name": "🧵 War Story & Gotchas", "stage": "War Stories & Post-Mortem", "hook": "Hard-won practitioner post-mortem on hidden traps and silent bugs", "advantage": "Peer discussion magnet"},
+            {"id": 5, "name": "🤔 Uncomfortable Future", "stage": "Systemic Consequence", "hook": "Chilling 3-5 year projection of the unstated systemic costs", "advantage": "Deep nested reply trees"},
         ]
         standard_defs = en_standard_defs if lang == "en" else zh_standard_defs
 

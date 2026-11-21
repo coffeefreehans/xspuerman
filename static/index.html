@@ -1378,8 +1378,9 @@
                 <label class="text-xs text-slate-300 font-medium whitespace-nowrap">🌐 语言:</label>
                 <select v-model="rewriteLanguage"
                         class="bg-[#111622] border border-[#2a3752] hover:border-purple-500/50 rounded-lg px-2.5 py-1 text-xs text-white focus:outline-none focus:border-purple-500 cursor-pointer">
-                  <option value="zh">🇨🇳 中文 (默认)</option>
-                  <option value="en">🇺🇸 英语 (English)</option>
+                  <option value="auto">🌐 自动识别 (与素材一致 · 推荐)</option>
+                  <option value="en">🇺🇸 纯正英语 (English)</option>
+                  <option value="zh">🇨🇳 地道中文 (Chinese)</option>
                 </select>
               </div>
 
@@ -1394,9 +1395,9 @@
                   <input type="checkbox" v-model="rewriteOptions.include_emojis" class="rounded bg-[#111622] border-slate-700 text-purple-500 focus:ring-0">
                   <span>Emoji</span>
                 </label>
-                <label class="flex items-center space-x-1.5 text-xs text-slate-300 cursor-pointer">
+                <label class="flex items-center space-x-1.5 text-xs text-slate-300 cursor-pointer" title="默认关闭以保持真人干净收尾；勾选后在文末留一句耐人寻味的话题反问">
                   <input type="checkbox" v-model="rewriteOptions.include_cta" class="rounded bg-[#111622] border-slate-700 text-purple-500 focus:ring-0">
-                  <span>末尾互动</span>
+                  <span>互动留白</span>
                 </label>
               </div>
             </div>
@@ -3674,7 +3675,7 @@
         // AI 爆款推文改写状态
         const rewriteInput = ref('');
         const rewriteStyle = ref('all');
-        const rewriteLanguage = ref('zh');
+        const rewriteLanguage = ref('auto');
         const rewriteResultLanguage = ref('');
         const LENGTH_OPTIONS = [
           { value: '280', label: '280以内' },
@@ -3698,7 +3699,7 @@
         const rewriteOptions = ref({
           include_tags: true,
           include_emojis: true,
-          include_cta: true
+          include_cta: false
         });
         const rewriteCustom = ref('');
         const rewriting = ref(false);
