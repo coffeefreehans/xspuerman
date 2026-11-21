@@ -544,84 +544,7 @@
         </div>
       </div>
 
-      <!-- Tab 3: AI 评论 -->
-      <div v-show="activeTab === 'sandbox'" class="bg-[#111622] border border-[#1f293d] rounded-2xl p-6 space-y-4">
-        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[#1f293d] pb-3">
-          <h3 class="text-sm font-bold text-white flex items-center gap-2">
-            <span>💬</span> AI 评论测试
-          </h3>
 
-          <!-- 快速风格切换胶囊 -->
-          <div class="flex items-center gap-1.5 bg-[#182030] p-1 rounded-xl border border-[#2a3752] text-xs">
-            <span class="text-[11px] text-slate-400 pl-1 pr-1 font-medium">风格:</span>
-            <button @click="testStyle = 'human_spicy'; runTestGenerate()"
-                    :class="testStyle === 'human_spicy' ? 'bg-amber-500/20 text-amber-300 font-bold border border-amber-500/40 shadow-sm' : 'text-slate-400 hover:text-white'"
-                    class="px-2.5 py-1 rounded-lg transition text-xs">
-              🎭 毒舌吐槽
-            </button>
-            <button @click="testStyle = 'human_worker'; runTestGenerate()"
-                    :class="testStyle === 'human_worker' ? 'bg-sky-500/20 text-sky-300 font-bold border border-sky-500/40 shadow-sm' : 'text-slate-400 hover:text-white'"
-                    class="px-2.5 py-1 rounded-lg transition text-xs">
-              💼 打工共鸣
-            </button>
-            <button @click="testStyle = 'human_meme'; runTestGenerate()"
-                    :class="testStyle === 'human_meme' ? 'bg-purple-500/20 text-purple-300 font-bold border border-purple-500/40 shadow-sm' : 'text-slate-400 hover:text-white'"
-                    class="px-2.5 py-1 rounded-lg transition text-xs">
-              🤣 冲浪乐子
-            </button>
-            <button @click="testStyle = 'human_insight'; runTestGenerate()"
-                    :class="testStyle === 'human_insight' ? 'bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/40 shadow-sm' : 'text-slate-400 hover:text-white'"
-                    class="px-2.5 py-1 rounded-lg transition text-xs">
-              🧐 清醒洞察
-            </button>
-            <button @click="testStyle = 'human_daily'; runTestGenerate()"
-                    :class="testStyle === 'human_daily' ? 'bg-teal-500/20 text-teal-300 font-bold border border-teal-500/40 shadow-sm' : 'text-slate-400 hover:text-white'"
-                    class="px-2.5 py-1 rounded-lg transition text-xs">
-              ☕ 随性老友
-            </button>
-          </div>
-        </div>
-
-        <div>
-          <label class="text-xs text-slate-400 block mb-1">原推文内容</label>
-          <textarea v-model="testInput" rows="3"
-                    placeholder="例如：今天宣布最新脑机接口技术已经进入临床第三阶段，未来十年内瘫痪患者将彻底恢复行走！"
-                    class="w-full bg-[#182030] border border-[#2a3752] rounded-xl p-3 text-xs text-white focus:outline-none focus:border-sky-500"></textarea>
-        </div>
-
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <button @click="runTestGenerate" :disabled="testing"
-                  class="bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs px-5 py-2.5 rounded-lg transition shadow flex items-center space-x-2">
-            <span v-if="testing">正在调用 LLM 分析...</span>
-            <span v-else>✨ 立即生成 AI 评论</span>
-          </button>
-
-          <button type="button" @click="activeTab = 'settings'; activeSettingCategory = 'ai_comment'"
-                  class="bg-[#182030] hover:bg-[#202b40] text-amber-300 border border-amber-500/30 text-xs px-3.5 py-2 rounded-lg transition flex items-center gap-1.5 shadow-sm">
-            <span>⚙️ AI 评论设置</span>
-            <span>👉</span>
-          </button>
-        </div>
-
-        <div v-if="testResult" class="bg-[#161d2d] border border-sky-500/30 rounded-xl p-4 space-y-3 mt-4">
-          <div v-if="testResult.blocked_keyword" class="p-2.5 bg-rose-500/15 border border-rose-500/30 rounded-lg text-xs text-rose-300 flex items-center gap-2">
-            <span>🚫 该推文命中屏蔽词【{{ testResult.blocked_keyword }}】，自动运行时将跳过。</span>
-          </div>
-          <div class="flex items-center justify-between">
-            <span class="text-xs text-sky-400 font-semibold flex items-center gap-1.5">
-              <span>AI 生成结果：</span>
-              <span v-if="testResult.style_name" class="text-amber-400 font-normal">({{ testResult.style_name }})</span>
-            </span>
-            <span class="text-xs px-2 py-0.5 rounded-full"
-                  :class="testResult.is_valid ? 'bg-emerald-500/20 text-emerald-400' : 'bg-amber-500/20 text-amber-300'">
-              字数：{{ testResult.length }} / {{ testResult.max_length || settings.max_comment_length || 35 }} 字{{ testResult.is_valid ? '' : '（字数超标）' }}
-            </span>
-          </div>
-          <div class="text-base font-bold text-white tracking-wide">
-            "{{ testResult.reply }}"
-          </div>
-        </div>
-      </div>
 
       <!-- Tab: 语料素材库 (Imitation Management) -->
       <div v-show="activeTab === 'imitation'" class="space-y-5">
@@ -1785,6 +1708,57 @@
                   </div>
                   <div class="text-[11px] text-slate-300 leading-snug">按自定义提示词生成回复</div>
                 </button>
+              </div>
+
+              <!-- 🧪 实时效果即测即看 (与当前选中人设完全打通，无需跳出页面) -->
+              <div class="p-4 bg-[#141b2a] border border-[#232f48] rounded-xl space-y-3 shadow-sm">
+                <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#1f293d] pb-2.5">
+                  <div class="flex items-center gap-2">
+                    <span class="text-xs font-bold text-white flex items-center gap-1.5">
+                      <span>🧪</span> 实时效果测试（即测即看）
+                    </span>
+                    <span class="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 font-mono">
+                      当前测试人设：{{ getCommentStyleName(settings.comment_style) }}
+                    </span>
+                  </div>
+                  <span class="text-[11px] text-slate-400">点击上方任一人设卡片，即可在此直接试跑回复效果</span>
+                </div>
+
+                <div class="space-y-1">
+                  <textarea v-model="testInput" rows="2"
+                            placeholder="输入示例推文，例如：刚刚看到最新数据，人工智能已经替程序员完成了 50% 的初级代码！"
+                            class="w-full bg-[#182030] border border-[#2a3752] rounded-xl p-2.5 text-xs text-white focus:outline-none focus:border-amber-500"></textarea>
+                </div>
+
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <button type="button" @click="runTestGenerate()" :disabled="testing || !testInput.trim()"
+                          class="bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 disabled:opacity-40 text-slate-950 font-bold text-xs px-4 py-2 rounded-xl transition shadow flex items-center gap-1.5 cursor-pointer">
+                    <span v-if="testing" class="animate-spin">⏳</span>
+                    <span v-else>✨</span>
+                    <span>{{ testing ? '正在调用 AI 模型生成...' : ('用【' + getCommentStyleName(settings.comment_style) + '】生成测试评论') }}</span>
+                  </button>
+
+                  <span v-if="testResult" class="text-xs px-2 py-0.5 rounded-full"
+                        :class="testResult.is_valid ? 'bg-emerald-500/20 text-emerald-400' : 'bg-amber-500/20 text-amber-300'">
+                    字数：{{ testResult.length }} / {{ testResult.max_length || settings.max_comment_length || 35 }} 字
+                  </span>
+                </div>
+
+                <!-- 生成结果展示 -->
+                <div v-if="testResult" class="bg-[#111622] border border-amber-500/30 rounded-xl p-3 space-y-2 mt-1">
+                  <div v-if="testResult.blocked_keyword" class="p-2 bg-rose-500/15 border border-rose-500/30 rounded-lg text-xs text-rose-300 flex items-center gap-2">
+                    <span>🚫 该推文命中敏感词【{{ testResult.blocked_keyword }}】，自动运行时将跳过。</span>
+                  </div>
+                  <div class="flex items-center justify-between text-xs text-slate-400">
+                    <span class="text-amber-300 font-semibold flex items-center gap-1.5">
+                      <span>🤖 AI 评论输出：</span>
+                      <span class="text-slate-400 font-normal">({{ testResult.style_name || getCommentStyleName(settings.comment_style) }})</span>
+                    </span>
+                  </div>
+                  <div class="text-sm font-bold text-white tracking-wide bg-[#161d2d] p-3 rounded-lg border border-[#25324c]">
+                    "{{ testResult.reply }}"
+                  </div>
+                </div>
               </div>
 
               <!-- 账号人群画像与赛道定位 -->
@@ -3031,7 +3005,6 @@
           { id: 'targets', name: '采集源管理', icon: '🎯' },
           { id: 'imitation', name: '语料素材库', icon: '🔥' },
           { id: 'rewrite', name: '发帖管理', icon: '✍️' },
-          { id: 'sandbox', name: 'AI 评论', icon: '💬' },
           { id: 'history', name: '评论历史', icon: '📜' }
         ];
 
@@ -5079,16 +5052,29 @@
           fetchStatus();
         };
 
+        const getCommentStyleName = (styleKey) => {
+          const map = {
+            'human_spicy': '🎭 毒舌吐槽嘴替',
+            'human_worker': '💼 真实打工人共鸣',
+            'human_meme': '🤣 抽象冲浪乐子人',
+            'human_insight': '🤓 刁钻清醒洞察',
+            'human_daily': '☕ 随性生活老友',
+            'custom': '✍️ 完全自定义人设'
+          };
+          return map[styleKey] || '🎭 毒舌吐槽嘴替';
+        };
+
         const testStyle = ref('human_spicy');
 
-        const runTestGenerate = async () => {
+        const runTestGenerate = async (overrideStyle = null) => {
           if (!testInput.value.trim()) return;
           testing.value = true;
           try {
+            const styleToUse = overrideStyle || (settings.value && settings.value.comment_style) || testStyle.value || 'human_spicy';
             const res = await fetch('/api/test-generate', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ tweet_text: testInput.value, style: testStyle.value })
+              body: JSON.stringify({ tweet_text: testInput.value, style: styleToUse })
             });
             testResult.value = await res.json();
           } catch (e) {
@@ -5456,6 +5442,7 @@
           testResult,
           testing,
           testStyle,
+          getCommentStyleName,
           blockedKeywords,
           newKeywordInput,
           addKeyword,
