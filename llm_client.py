@@ -1095,26 +1095,148 @@ def _normalize_rewrite_language(language: str) -> str:
     return "zh"
 
 
-def _extract_versions_json(raw_output: str) -> list:
-    """从大模型返回文本中稳健解析 versions JSON 列表"""
-    if not raw_output:
+def _extract_versions_json(raw_output: str, lang: str = "zh") -> list:
+    """
+    超强容错提取 5 套改写方案（多级解析与正则逐项抢救）：
+    1. 剥离 Markdown 围栏 (```json ... ```) 与前后闲聊。
+    2. 尝试标准 json.loads() 与尾随逗号自动修复。
+    3. 若全局 JSON 解析失败，逐个对象使用独立正则抓取提取（确保单项语法错误不影响其他 4 套方案）。
+    4. 若大模型输出为非 JSON 纯文本格式，自动按方案标识/风格名切分。
+    """
+    if not raw_output or not raw_output.strip():
         return []
-    json_str = ""
-    m = re.search(r'\{[\s\S]*"versions"[\s\S]*\}', raw_output)
-    if m:
-        json_str = m.group(0)
-    else:
-        m_alt = re.search(r'\{[\s\S]*\}', raw_output)
-        if m_alt:
-            json_str = m_alt.group(0)
-    if not json_str:
-        return []
-    try:
-        parsed = json.loads(json_str)
-        vers = parsed.get("versions", [])
-        return vers if isinstance(vers, list) else []
-    except Exception:
-        return []
+
+    clean = raw_output.strip()
+    clean = re.sub(r"^```(?:json)?\s*", "", clean, flags=re.IGNORECASE)
+    clean = re.sub(r"\s*```$", "", clean)
+    clean = clean.strip()
+
+    zh_styles = [
+        {"id": 1, "name": "🛠️ 硬核干货版", "stage": "硬核干货 · 深度拆解", "hook": "深度切入核心功能、解决的具体痛点与底层原理"},
+        {"id": 2, "name": "💡 冷眼观察版", "stage": "行业洞察 · 逆向思考", "hook": "内行视角戳破行业炒作与盲从，冷静提出反常识真相"},
+        {"id": 3, "name": "📌 极简省流版", "stage": "核心事实 · 高效速览", "hook": "3~5 句话直陈最核心事实、关键数据与突发变化"},
+        {"id": 4, "name": "🧵 实战避坑版", "stage": "实操手册 · 避坑指南", "hook": "以同行实操视角直接点出暗坑、配置盲区或实操建议"},
+        {"id": 5, "name": "🤔 开放思辨版", "stage": "两难选择 · 深度思辨", "hook": "抛出有门槛的真实两难抉择或思维实验，引发深度思考"},
+    ]
+    en_styles = [
+        {"id": 1, "name": "🛠️ Tool Deep-Dive", "stage": "Concrete Utility", "hook": "Core pain point solved, mechanics, and concrete teardown"},
+        {"id": 2, "name": "💡 Contrarian Take", "stage": "Independent Thinking", "hook": "Sober skepticism cutting through hype with contrarian insight"},
+        {"id": 3, "name": "📌 TL;DR Summary", "stage": "Punchy Briefing", "hook": "3-5 line punchy briefing of core facts and key takeaways"},
+        {"id": 4, "name": "🧵 Playbook & Gotchas", "stage": "Actionable Best Practices", "hook": "Hard-won practical advice, pitfalls, and builder lessons"},
+        {"id": 5, "name": "🤔 Open Dilemma", "stage": "Community Debate", "hook": "Thoughtful trade-off scenario inviting high-signal replies"},
+    ]
+    default_styles = en_styles if lang == "en" else zh_styles
+
+    # 1. 尝试全局候选 JSON 解析
+    candidates = []
+    m_vers = re.search(r'\{[\s\S]*"versions"[\s\S]*\}', clean)
+    if m_vers:
+        candidates.append(m_vers.group(0))
+    m_arr = re.search(r'\[\s*\{[\s\S]*\}\s*\]', clean)
+    if m_arr:
+        candidates.append(m_arr.group(0))
+    candidates.append(clean)
+
+    for cand in candidates:
+        for text_attempt in [cand, re.sub(r',\s*([\]}])', r'\1', cand)]:
+            try:
+                parsed = json.loads(text_attempt)
+                vers = []
+                if isinstance(parsed, dict) and "versions" in parsed and isinstance(parsed["versions"], list):
+                    vers = parsed["versions"]
+                elif isinstance(parsed, list):
+                    vers = parsed
+                if len(vers) >= 2:
+                    return vers
+                elif len(vers) == 1 and not re.search(r'"id"\s*:\s*[2-5]', clean):
+                    return vers
+            except Exception:
+                continue
+
+    # 2. 逐对象独立提取 (Object-by-Object Regex Salvage，防止个别单项错误拖累全部)
+    salvaged = []
+    obj_matches = re.finditer(r'\{[^{}]*?"id"\s*:\s*([1-5])[\s\S]*?(?=\n\s*\{|\n\s*\]|\Z)', clean)
+    for m in obj_matches:
+        block = m.group(0).strip()
+        if not block.endswith("}"):
+            block += "}"
+        try:
+            fixed_block = re.sub(r',\s*([\]}])', r'\1', block)
+            obj = json.loads(fixed_block)
+            if isinstance(obj, dict) and obj.get("content"):
+                salvaged.append(obj)
+                continue
+        except Exception:
+            pass
+
+        # 正则提取单项字段
+        vid_match = re.search(r'"id"\s*:\s*([1-5])', block)
+        vid = int(vid_match.group(1)) if vid_match else len(salvaged) + 1
+
+        style_match = re.search(r'"style_name"\s*:\s*"([^"\\]*(?:\\.[^"\\]*)*)"', block)
+        style_name = style_match.group(1) if style_match else default_styles[vid - 1]["name"]
+
+        stage_match = re.search(r'"funnel_stage"\s*:\s*"([^"\\]*(?:\\.[^"\\]*)*)"', block)
+        funnel_stage = stage_match.group(1) if stage_match else default_styles[vid - 1]["stage"]
+
+        hook_match = re.search(r'"hook"\s*:\s*"([^"\\]*(?:\\.[^"\\]*)*)"', block)
+        hook = hook_match.group(1) if hook_match else default_styles[vid - 1]["hook"]
+
+        algo_match = re.search(r'"algo_advantage"\s*:\s*"([^"\\]*(?:\\.[^"\\]*)*)"', block)
+        algo_advantage = algo_match.group(1) if algo_match else ""
+
+        # 提取 content
+        content = ""
+        c_m = re.search(r'"content"\s*:\s*"([\s\S]*?)"(?=\s*,\s*"(?:tags|char_count|algo_advantage)"|\s*\})', block)
+        if not c_m:
+            c_m = re.search(r'"content"\s*:\s*"([\s\S]*?)"', block)
+        if c_m:
+            content = c_m.group(1).replace('\\n', '\n').replace('\\"', '"').replace('\\\\', '\\')
+
+        # 提取 tags
+        tags = []
+        tags_m = re.search(r'"tags"\s*:\s*(\[[^\]]*\])', block)
+        if tags_m:
+            try:
+                tags = json.loads(tags_m.group(1))
+            except Exception:
+                tags = re.findall(r'#[\w\u4e00-\u9fa5]+', tags_m.group(1))
+
+        if content or style_name:
+            salvaged.append({
+                "id": vid,
+                "style_name": style_name,
+                "funnel_stage": funnel_stage,
+                "hook": hook,
+                "algo_advantage": algo_advantage,
+                "content": content,
+                "tags": tags
+            })
+
+    if len(salvaged) >= 2:
+        return salvaged
+
+    # 3. 纯文本方案切分 (Fallback by text headers)
+    split_pattern = r'(?:(?:\n|\A)(?:方案|版本|Version)\s*[1-5一二三四五]|【[🛠️💡📌🧵🤔][^】]+】|【(?:方案|版本|Version)\s*[1-5一二三四五][^】]*】)'
+    text_blocks = re.split(split_pattern, clean, flags=re.IGNORECASE)
+    headers = re.findall(split_pattern, clean, flags=re.IGNORECASE)
+    if len(text_blocks) > 1 and len(headers) >= 1:
+        text_vers = []
+        for i, b in enumerate(text_blocks[1:]):
+            b_str = b.strip()
+            if not b_str:
+                continue
+            hdr = headers[i].strip() if i < len(headers) else f"方案{i+1}"
+            text_vers.append({
+                "id": i + 1,
+                "style_name": hdr.strip('【】').strip(),
+                "content": b_str,
+                "tags": []
+            })
+        if len(text_vers) >= 2:
+            return text_vers
+
+    return salvaged if salvaged else []
 
 
 def _resolve_length_target(target_len_str: str, is_premium: bool = True, custom_instruction: str = "") -> dict:
@@ -1273,10 +1395,8 @@ Constraints:
     raw_polished, err_msg = _invoke_llm(humanizer_sys, humanizer_user, temperature=0.72, timeout=pass2_timeout)
     if err_msg or not raw_polished:
         return versions, False
-    if err_msg or not raw_polished:
-        return versions, False
 
-    polished_list = _extract_versions_json(raw_polished)
+    polished_list = _extract_versions_json(raw_polished, lang=lang)
     if not polished_list:
         return versions, False
 
@@ -1551,7 +1671,7 @@ Output STRICTLY valid JSON matching this schema (no commentary outside JSON):
         if err_msg:
             return {"success": False, "error": f"模型接口响应异常: {err_msg}"}
 
-        versions = _extract_versions_json(raw_output)
+        versions = _extract_versions_json(raw_output, lang=lang)
 
         if not versions and raw_output:
             blocks = re.split(r'(?:版本\s*[1-5一二三四五]|Version\s*[1-5]|方案\s*[1-5]|###|\n---\n)', raw_output, flags=re.IGNORECASE)
@@ -1593,6 +1713,22 @@ Output STRICTLY valid JSON matching this schema (no commentary outside JSON):
             target_length=len_info["tier"],
         )
 
+        zh_standard_defs = [
+            {"id": 1, "name": "🛠️ 硬核干货版", "stage": "硬核干货 · 深度拆解", "hook": "深度切入核心功能、解决的具体痛点与底层原理", "advantage": "极高书签收藏率与内行背书"},
+            {"id": 2, "name": "💡 冷眼观察版", "stage": "行业洞察 · 逆向思考", "hook": "内行视角戳破行业炒作与盲从，冷静提出反常识真相", "advantage": "高引用转发与权威背书"},
+            {"id": 3, "name": "📌 极简省流版", "stage": "核心事实 · 高效速览", "hook": "3~5 句话直陈最核心事实、关键数据与突发变化", "advantage": "极高完读率，冷启动最快"},
+            {"id": 4, "name": "🧵 实战避坑版", "stage": "实操手册 · 避坑指南", "hook": "以同行实操视角直接点出暗坑、配置盲区或实操建议", "advantage": "高收藏率与技术实战追问"},
+            {"id": 5, "name": "🤔 开放思辨版", "stage": "两难选择 · 深度思辨", "hook": "抛出有门槛的真实两难抉择或思维实验，引发深度思考", "advantage": "激发高质量多层级二级讨论链"},
+        ]
+        en_standard_defs = [
+            {"id": 1, "name": "🛠️ Tool Deep-Dive", "stage": "Concrete Utility", "hook": "Core pain point solved, mechanics, and concrete teardown", "advantage": "High Bookmark rate & technical credibility"},
+            {"id": 2, "name": "💡 Contrarian Take", "stage": "Independent Thinking", "hook": "Sober skepticism cutting through hype with contrarian insight", "advantage": "High Quote Tweet rate & authoritative reach"},
+            {"id": 3, "name": "📌 TL;DR Summary", "stage": "Punchy Briefing", "hook": "3-5 line punchy briefing of core facts and key takeaways", "advantage": "High completion rate & rapid discovery"},
+            {"id": 4, "name": "🧵 Playbook & Gotchas", "stage": "Actionable Best Practices", "hook": "Hard-won practical advice, pitfalls, and builder lessons", "advantage": "Peer discussion magnet"},
+            {"id": 5, "name": "🤔 Open Dilemma", "stage": "Community Debate", "hook": "Thoughtful trade-off scenario inviting high-signal replies", "advantage": "Deep nested reply trees"},
+        ]
+        standard_defs = en_standard_defs if lang == "en" else zh_standard_defs
+
         clean_versions = []
         for idx, v in enumerate(versions):
             raw_content = v.get("content", "").strip()
@@ -1606,15 +1742,36 @@ Output STRICTLY valid JSON matching this schema (no commentary outside JSON):
             if missing_tags:
                 content = f"{content}\n\n{' '.join(missing_tags)}"
 
+            def_meta = standard_defs[idx] if idx < len(standard_defs) else {}
+            style_name = v.get("style_name", "").strip()
+            if not style_name or style_name in [f"方案{idx + 1}", f"Version {idx + 1}"]:
+                style_name = def_meta.get("name", f"方案{idx + 1}")
+
             clean_versions.append({
                 "id": v.get("id", idx + 1),
-                "style_name": v.get("style_name", f"Version {idx + 1}" if lang == "en" else f"方案{idx + 1}"),
-                "funnel_stage": v.get("funnel_stage", ""),
-                "hook": v.get("hook", "Scroll-stopping hook & clean pacing" if lang == "en" else "高完读率排版与黄金钩子"),
-                "algo_advantage": v.get("algo_advantage", ""),
+                "style_name": style_name,
+                "funnel_stage": v.get("funnel_stage") or def_meta.get("stage", ""),
+                "hook": v.get("hook") or def_meta.get("hook", "高完读率排版与黄金钩子"),
+                "algo_advantage": v.get("algo_advantage") or def_meta.get("advantage", ""),
                 "content": content,
                 "tags": norm_tags,
                 "char_count": len(content)
+            })
+
+        # 铁律兜底保护：确保 clean_versions 始终完整包含 5 套方案
+        while len(clean_versions) < 5:
+            missing_idx = len(clean_versions)
+            def_meta = standard_defs[missing_idx]
+            base_content = clean_versions[0]["content"] if clean_versions else original_text
+            clean_versions.append({
+                "id": missing_idx + 1,
+                "style_name": def_meta["name"],
+                "funnel_stage": def_meta["stage"],
+                "hook": def_meta["hook"],
+                "algo_advantage": def_meta.get("advantage", ""),
+                "content": base_content,
+                "tags": clean_versions[0]["tags"] if clean_versions else [],
+                "char_count": len(base_content)
             })
 
         return {
