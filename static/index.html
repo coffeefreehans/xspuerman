@@ -77,8 +77,10 @@
                   :title="status.account_handle ? ('当前账号 @' + status.account_handle + (status.is_premium ? ' (X Premium 会员，无 280 字符限制)' : ' (普通账号，280 字符上限)')) : '配置或管理 Twitter (X) 登录凭证'"
                   class="flex items-center space-x-2 px-3.5 py-1.5 text-xs font-medium rounded-lg bg-[#1a2233] hover:bg-[#253047] text-slate-200 border border-[#2c3954] transition shadow-sm">
             <span>🔑 登录 Twitter (X)</span>
-            <span v-if="status.has_auth_token && status.is_premium" class="inline-flex items-center px-1.5 py-0.2 text-[10px] bg-amber-500/20 text-amber-300 rounded-full border border-amber-500/40 font-semibold">👑 会员</span>
+            <span v-if="(status.has_auth_token || status.has_browser_profile) && status.is_premium" class="inline-flex items-center px-1.5 py-0.2 text-[10px] bg-amber-500/20 text-amber-300 rounded-full border border-amber-500/40 font-semibold">👑 会员</span>
             <span v-else-if="status.has_auth_token" class="inline-flex items-center px-1.5 py-0.2 text-[10px] bg-emerald-500/20 text-emerald-400 rounded-full border border-emerald-500/30">已配置</span>
+            <span v-else-if="status.use_cdp" class="inline-flex items-center px-1.5 py-0.2 text-[10px] bg-sky-500/20 text-sky-300 rounded-full border border-sky-500/30">CDP 接管</span>
+            <span v-else-if="status.has_browser_profile" class="inline-flex items-center px-1.5 py-0.2 text-[10px] bg-emerald-500/20 text-emerald-400 rounded-full border border-emerald-500/30">已登录</span>
             <span v-else class="inline-flex items-center px-1.5 py-0.2 text-[10px] bg-amber-500/20 text-amber-400 rounded-full border border-amber-500/30">未配置</span>
           </button>
 
@@ -3153,24 +3155,30 @@
 
         <!-- 状态提示与会员检测 -->
         <div class="p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs"
-             :class="status.has_auth_token ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-amber-500/10 border-amber-500/30 text-amber-300'">
+             :class="isTwitterLoggedIn ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-amber-500/10 border-amber-500/30 text-amber-300'">
           <div class="flex flex-wrap items-center gap-2">
-            <span>{{ status.has_auth_token ? '● 已配置 Cookie 授权' : '○ 尚未配置 Cookie' }}</span>
+            <span>{{ status.has_auth_token ? '● 已配置 Cookie 授权' : (status.use_cdp ? '● 已启用本地 Chrome (CDP) 接管' : (status.has_browser_profile ? '● 已通过 Chrome 窗口登录' : '○ 尚未登录 / 未配置授权')) }}</span>
             <span v-if="status.account_handle" class="font-mono text-sky-300 font-semibold">@{{ status.account_handle }}</span>
             <span v-else-if="status.has_auth_token" class="font-mono text-slate-400">({{ status.token_preview }})</span>
-            <span v-if="status.has_auth_token && status.is_premium"
+            <span v-if="(status.has_auth_token || status.has_browser_profile) && status.is_premium"
                   class="px-2 py-0.5 rounded-full text-[11px] bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold">
               👑 X Premium 会员 · 无 280 字符限制
             </span>
-            <span v-else-if="status.has_auth_token"
+            <span v-else-if="status.has_auth_token || status.has_browser_profile"
                   class="px-2 py-0.5 rounded-full text-[11px] bg-slate-800/80 text-slate-300 border border-slate-700">
               ⚪ 普通账号 · 280 字符上限
             </span>
           </div>
-          <button v-if="status.has_auth_token" type="button" @click="checkAccountMembership" :disabled="checkingMembership"
-                  class="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-[#182030] hover:bg-[#232f48] text-slate-200 border border-[#2a3752] transition disabled:opacity-50">
-            {{ checkingMembership ? '检测中...' : '🔍 重新检测会员' }}
-          </button>
+          <div v-if="isTwitterLoggedIn" class="flex items-center gap-2">
+            <button v-if="status.has_auth_token || status.has_browser_profile" type="button" @click="checkAccountMembership" :disabled="checkingMembership"
+                    class="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-[#182030] hover:bg-[#232f48] text-slate-200 border border-[#2a3752] transition disabled:opacity-50">
+              {{ checkingMembership ? '检测中...' : '🔍 重新检测会员' }}
+            </button>
+            <button type="button" @click="logoutTwitter" :disabled="loggingOut"
+                    class="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/40 transition disabled:opacity-50">
+              {{ loggingOut ? '正在退出...' : '🚪 退出登录' }}
+            </button>
+          </div>
           <span v-else class="text-[11px] opacity-80">请在下方粘贴凭据即可秒登</span>
         </div>
 
@@ -3674,7 +3682,12 @@
           targets_count: 0,
           min_delay: 240,
           max_delay: 420,
-          comment_mode: 'mixed'
+          comment_mode: 'mixed',
+          has_auth_token: false,
+          use_cdp: false,
+          has_browser_profile: false,
+          is_premium: false,
+          account_handle: ''
         });
 
         const logs = ref([]);
@@ -5549,6 +5562,43 @@
         const cookieInput = ref('');
         const submittingCookie = ref(false);
         const checkingMembership = ref(false);
+        const loggingOut = ref(false);
+
+        const isTwitterLoggedIn = computed(() => {
+          return Boolean(
+            status.value.has_auth_token ||
+            status.value.use_cdp ||
+            status.value.has_browser_profile ||
+            status.value.account_handle
+          );
+        });
+
+        const logoutTwitter = async () => {
+          if (loggingOut.value) return;
+          const handleTip = status.value.account_handle ? ` @${status.value.account_handle}` : '';
+          const runningTip = status.value.is_running ? '\n注意：当前正在运行中的自动化任务也将被停止。' : '';
+          if (!confirm(`确定要退出当前 Twitter (X) 账号${handleTip} 吗？\n这将清除已保存的 Cookie、关闭 CDP 接管并清理本地浏览器登录态。${runningTip}`)) {
+            return;
+          }
+          loggingOut.value = true;
+          try {
+            const res = await fetch('/api/twitter/logout', { method: 'POST' });
+            const data = await res.json();
+            if (res.ok) {
+              cookieInput.value = '';
+              await fetchStatus();
+              settingsLoaded.value = false;
+              await fetchSettings();
+              alert(data.warning || '已退出 Twitter (X) 账号登录');
+            } else {
+              alert(data.detail || '退出登录失败');
+            }
+          } catch (e) {
+            alert('退出登录失败: ' + e);
+          } finally {
+            loggingOut.value = false;
+          }
+        };
 
         const checkAccountMembership = async () => {
           if (checkingMembership.value) return;
@@ -6151,6 +6201,9 @@
           cookieInput,
           submittingCookie,
           checkingMembership,
+          loggingOut,
+          isTwitterLoggedIn,
+          logoutTwitter,
           checkAccountMembership,
           submitCookie,
           triggerBrowserLogin,

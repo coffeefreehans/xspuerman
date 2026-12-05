@@ -9,6 +9,7 @@ import sys
 import re
 import time
 import json
+import shutil
 import random
 import threading
 import urllib.parse
@@ -1776,7 +1777,7 @@ class BotService:
             )
         auth_token = (getattr(config, "TWITTER_AUTH_TOKEN", "") or "").strip()
         ct0 = (getattr(config, "TWITTER_CT0", "") or "").strip()
-        if not auth_token and not os.path.exists(getattr(config, "PROFILE_DIR", "")):
+        if not auth_token and not self.has_browser_profile():
             return False, "", False, "尚未登录 Twitter 账号"
 
         captured = {"valid": False, "handle": "", "is_premium": False}
@@ -3017,10 +3018,10 @@ class BotService:
         return browser_context, new_pg
 
     def _clean_lingering_locks(self):
-        """清理残留的 Chrome 锁文件与僵尸进程，防止 ProcessSingleton 冲突"""
+        """清理残留的浏览器锁文件与僵尸进程，防止 ProcessSingleton 冲突"""
         try:
-            # 清理可能占用 browser_profile 的孤儿 chrome 进程
-            cmd = 'Get-CimInstance Win32_Process -Filter "Name = \'chrome.exe\'" | Where-Object { $_.CommandLine -like "*browser_profile*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }'
+            # 清理可能占用 browser_profile 的孤儿 chrome/msedge/chromium 进程
+            cmd = 'Get-CimInstance Win32_Process | Where-Object { ($_.Name -in @("chrome.exe", "msedge.exe", "chromium.exe")) -and ($_.CommandLine -like "*browser_profile*") } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }'
             import subprocess
             creationflags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
             subprocess.run(["powershell", "-Command", cmd], capture_output=True, timeout=5, creationflags=creationflags)
@@ -4920,6 +4921,96 @@ class BotService:
         if not ready_evt.is_set():
             return {"success": False, "error": "打开发推窗口超时，请检查代理或浏览器状态"}
         return result_box
+
+    def has_browser_profile(self) -> bool:
+        """检查本地 browser_profile 目录是否包含有效的浏览器登录态数据"""
+        profile_dir = getattr(config, "PROFILE_DIR", "")
+        if not profile_dir or not os.path.isdir(profile_dir):
+            return False
+        markers = [
+            os.path.join(profile_dir, "Default", "Network", "Cookies"),
+            os.path.join(profile_dir, "Default", "Cookies"),
+            os.path.join(profile_dir, "Default", "Preferences"),
+        ]
+        return any(os.path.exists(p) for p in markers)
+
+    def logout_twitter(self, clear_browser_profile: bool = True) -> dict:
+        """退出当前 Twitter (X) 账号登录，清除 Cookie/CDP 配置与本地浏览器登录态"""
+        prev_handle = (getattr(config, "TWITTER_ACCOUNT_HANDLE", "") or self._my_handle_cache or "").strip().lstrip("@")
+
+        if self.is_running:
+            self.stop()
+            deadline = time.time() + 6.0
+            while time.time() < deadline:
+                if not self.is_running and (self.thread is None or not self.thread.is_alive()):
+                    break
+                time.sleep(0.2)
+
+        with self._membership_lock:
+            config.TWITTER_AUTH_TOKEN = ""
+            config.TWITTER_CT0 = ""
+            config.TWITTER_IS_PREMIUM = False
+            config.TWITTER_ACCOUNT_HANDLE = ""
+            config.USE_CDP = False
+            config.persist_env_vars({
+                "TWITTER_AUTH_TOKEN": "",
+                "TWITTER_CT0": "",
+                "TWITTER_IS_PREMIUM": "false",
+                "TWITTER_ACCOUNT_HANDLE": "",
+                "USE_CDP": "false",
+            })
+            self._my_handle_cache = ""
+            self._is_premium_cache = False
+            self._membership_checked_at = 0.0
+
+        profile_cleared = True
+        warning_msg = ""
+        if clear_browser_profile:
+            profile_dir = getattr(config, "PROFILE_DIR", "")
+            if profile_dir and os.path.exists(profile_dir):
+                self._clean_lingering_locks()
+                for attempt in range(3):
+                    try:
+                        shutil.rmtree(profile_dir)
+                        break
+                    except OSError:
+                        if attempt < 2:
+                            time.sleep(0.5)
+                if os.path.exists(profile_dir):
+                    fallback_targets = [
+                        os.path.join(profile_dir, "Default", "Network", "Cookies"),
+                        os.path.join(profile_dir, "Default", "Network", "Cookies-journal"),
+                        os.path.join(profile_dir, "Default", "Cookies"),
+                        os.path.join(profile_dir, "Default", "Cookies-journal"),
+                        os.path.join(profile_dir, "Default", "Local Storage"),
+                        os.path.join(profile_dir, "Default", "Session Storage"),
+                    ]
+                    for target_path in fallback_targets:
+                        try:
+                            if os.path.isdir(target_path):
+                                shutil.rmtree(target_path, ignore_errors=True)
+                            elif os.path.exists(target_path):
+                                os.remove(target_path)
+                        except Exception:
+                            pass
+                    shutil.rmtree(profile_dir, ignore_errors=True)
+
+                profile_cleared = not self.has_browser_profile()
+                if not profile_cleared:
+                    warning_msg = "Cookie 与配置已清除，但本地浏览器缓存仍有文件被占用，请关闭独立登录浏览器窗口后再试。"
+
+        handle_desc = f" (@{prev_handle})" if prev_handle else ""
+        if warning_msg:
+            self.log(f"已退出 Twitter 账号{handle_desc}，但部分缓存清理受阻: {warning_msg}", "warning")
+        else:
+            self.log(f"已安全退出 Twitter (X) 账号{handle_desc}，所有登录凭据与本地会话已清除。", "info")
+
+        return {
+            "status": "success",
+            "logged_out_handle": prev_handle,
+            "profile_cleared": profile_cleared,
+            "warning": warning_msg,
+        }
 
     def start(self) -> bool:
         with self.lock:

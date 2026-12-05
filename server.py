@@ -145,6 +145,9 @@ def get_status():
 
     has_token = bool(config.TWITTER_AUTH_TOKEN)
     token_preview = (config.TWITTER_AUTH_TOKEN[:6] + "..." + config.TWITTER_AUTH_TOKEN[-4:]) if has_token else ""
+    has_profile = bot_service.has_browser_profile()
+    use_cdp = bool(getattr(config, "USE_CDP", False))
+    account_handle = getattr(config, "TWITTER_ACCOUNT_HANDLE", "")
 
     return {
         "is_running": bot_service.is_running,
@@ -158,13 +161,15 @@ def get_status():
         "comment_mode": getattr(config, "COMMENT_MODE", "mixed"),
         "has_auth_token": has_token,
         "token_preview": token_preview,
-        "use_cdp": getattr(config, "USE_CDP", False),
+        "has_browser_profile": has_profile,
+        "is_logged_in": bool(has_token or use_cdp or has_profile or account_handle),
+        "use_cdp": use_cdp,
         "active_rest_period": bot_service.get_active_rest_period(),
         "is_resting": bool(bot_service.get_active_rest_period()),
         "app_version": getattr(config, "APP_VERSION", "1.7.13"),
         "local_proxy_port": getattr(config, "LOCAL_PROXY_PORT", ""),
         "is_premium": bool(getattr(config, "TWITTER_IS_PREMIUM", False)),
-        "account_handle": getattr(config, "TWITTER_ACCOUNT_HANDLE", ""),
+        "account_handle": account_handle,
     }
 
 @app.post("/api/twitter/cookie")
@@ -208,6 +213,11 @@ def save_twitter_cookie(req: CookieLoginRequest):
 def check_twitter_membership():
     """手动/自动触发检测当前绑定 Twitter(X) 账号是否为 X Premium 会员（决定是否受 280 字符限制）"""
     return bot_service.detect_account_membership(use_browser_fallback=True, force=True)
+
+@app.post("/api/twitter/logout")
+def logout_twitter():
+    """退出当前 Twitter (X) 账号登录：停止运行中的任务、清除 Cookie/CDP 配置与本地浏览器登录态"""
+    return bot_service.logout_twitter(clear_browser_profile=True)
 
 @app.post("/api/bot/start")
 def start_bot():
@@ -2238,7 +2248,7 @@ def _auto_detect_account_membership_on_startup():
         try:
             import time
             time.sleep(1.0)
-            if (getattr(config, "TWITTER_AUTH_TOKEN", "") or "").strip() or os.path.exists(getattr(config, "PROFILE_DIR", "")):
+            if (getattr(config, "TWITTER_AUTH_TOKEN", "") or "").strip() or bot_service.has_browser_profile():
                 bot_service.detect_account_membership(use_browser_fallback=True, force=True)
         except Exception:
             pass
