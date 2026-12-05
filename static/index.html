@@ -82,17 +82,7 @@
             <span v-else class="inline-flex items-center px-1.5 py-0.2 text-[10px] bg-amber-500/20 text-amber-400 rounded-full border border-amber-500/30">未配置</span>
           </button>
 
-          <button v-if="!status.is_running" @click="startBot"
-                  class="flex items-center space-x-2 px-4 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-600/20 transition">
-            <span>▶ 启动自动运营</span>
-          </button>
-
-          <button v-else @click="stopBot"
-                  class="flex items-center space-x-2 px-4 py-1.5 text-xs font-semibold rounded-lg bg-rose-600 hover:bg-rose-500 text-white shadow-lg shadow-rose-600/20 transition animate-pulse">
-            <span>⏹ 停止任务</span>
-          </button>
-
-          <!-- ⚙️ 参数设置 (固定在启动按钮右侧) -->
+          <!-- ⚙️ 参数设置 -->
           <button @click="activeTab = 'settings'"
                   class="flex items-center space-x-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition border shadow-sm"
                   :class="activeTab === 'settings' ? 'bg-sky-500/25 text-sky-300 border-sky-500/40 shadow-sky-500/10' : 'bg-[#1a2233] hover:bg-[#253047] text-slate-200 border-[#2c3954]'">
@@ -1653,16 +1643,23 @@
               <div>
                 <h3 class="text-sm font-bold text-white flex items-center gap-2">
                   <span>AI 评论测试与工作台</span>
-                  <span class="text-xs px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/30 font-mono">
-                    当前人设：{{ getCommentStyleName(settings.comment_style) }}
-                  </span>
                 </h3>
-                <p class="text-xs text-slate-400 mt-0.5">测试多风格评论生成效果，支持查看评论历史与复盘</p>
+                <p class="text-xs text-slate-400 mt-0.5">启动自动运营、测试多风格评论生成效果，支持查看评论历史与复盘</p>
               </div>
             </div>
 
-            <!-- 操作按钮组：查看评论历史 + 前往底层设置 -->
-            <div class="flex items-center gap-2">
+            <!-- 操作按钮组：启动/停止自动运营 + 查看评论历史 + 前往底层设置 -->
+            <div class="flex flex-wrap items-center gap-2">
+              <button v-if="!status.is_running" type="button" @click="startBot"
+                      class="flex items-center space-x-2 px-4 py-1.5 text-xs font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-600/20 transition cursor-pointer">
+                <span>▶ 启动自动运营</span>
+              </button>
+
+              <button v-else type="button" @click="stopBot"
+                      class="flex items-center space-x-2 px-4 py-1.5 text-xs font-semibold rounded-xl bg-rose-600 hover:bg-rose-500 text-white shadow-lg shadow-rose-600/20 transition animate-pulse cursor-pointer">
+                <span>⏹ 停止任务</span>
+              </button>
+
               <button type="button" @click="openHistoryModal()"
                       class="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-sky-500/20 to-blue-600/20 hover:from-sky-500/30 hover:to-blue-600/30 text-sky-300 border border-sky-500/40 hover:border-sky-400 transition flex items-center gap-2 shadow-sm">
                 <span>📜 评论发布历史与效果复盘</span>
@@ -1722,6 +1719,16 @@
                 <span v-if="settings.comment_style === 'custom'" class="text-[9px] bg-indigo-500/30 text-indigo-200 px-1 rounded">当前</span>
               </button>
             </div>
+          </div>
+
+          <!-- 自定义人设提示词快捷编辑（仅选中“自定义人设”时显示） -->
+          <div v-if="settings.comment_style === 'custom'" class="flex flex-col sm:flex-row sm:items-center gap-2 bg-[#141b28] p-2.5 rounded-xl border border-indigo-500/30">
+            <label class="text-xs text-indigo-300 font-semibold shrink-0 flex items-center gap-1.5">
+              <span>✍️ 自定义人设提示词：</span>
+            </label>
+            <input type="text" v-model="settings.comment_style_prompt" @input="autoSaveSettings" @change="autoSaveSettings"
+                   placeholder="例如：多用口语调侃、犀利简短、禁止鸡汤语气（修改即自动保存）"
+                   class="flex-1 bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-400 placeholder-slate-500">
           </div>
 
           <!-- 原推文输入框 -->
@@ -1885,7 +1892,7 @@
           </div>
 
           <!-- 💬 AI 评论综合设置 (Unified AI Comment Suite) -->
-          <div v-show="activeSettingCategory === 'ai_comment' || activeSettingCategory === 'strategy'" class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-6">
+          <div v-show="activeSettingCategory === 'ai_comment' || activeSettingCategory === 'strategy' || activeSettingCategory === 'rest' || activeSettingCategory === 'blacklist'" class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-6">
             
             <!-- 面板顶部 Header (包含查看历史复盘按钮) -->
             <div class="border-b border-[#1f293d] pb-3 flex flex-wrap items-center justify-between gap-3">
@@ -2285,143 +2292,145 @@
               </div>
             </div>
 
-          </div>
-
-          <!-- 5. 💤 拟人休眠与休息时间段面板 -->
-          <div v-show="activeSettingCategory === 'rest'" class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-4">
-            <div class="border-b border-[#1f293d] pb-3 flex items-center justify-between">
-              <div>
-                <h3 class="text-sm font-bold text-white flex items-center gap-2">
-                  <span>💤</span> 拟人休眠与休息时间段设置
-                  <span class="px-2 py-0.2 text-[10px] bg-purple-500/20 text-purple-300 rounded-full border border-purple-500/30">
-                    {{ restPeriods.length }} 个时段配置
-                  </span>
-                  <span v-if="status.is_resting" class="px-2 py-0.2 text-[10px] bg-amber-500/20 text-amber-300 rounded-full border border-amber-500/30 animate-pulse">
-                    ● 当前正处于休息期
-                  </span>
-                </h3>
-                <p class="text-xs text-slate-400 mt-0.5">
-                  休息时段内暂停扫描与评论，支持跨午夜设置（如 23:30 ~ 08:00）。
-                </p>
-              </div>
-              <button @click="resetRestPeriods" class="text-xs text-sky-400 hover:text-sky-300 hover:underline">
-                恢复默认推荐时段
-              </button>
-            </div>
-
-            <!-- 添加新休息时段表单 -->
-            <div class="bg-[#182030]/80 border border-[#2a3752] rounded-xl p-3.5 space-y-3">
-              <span class="text-xs font-semibold text-slate-200 block">➕ 添加自定义休息时间段：</span>
-              <div class="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
+            <!-- 5️⃣ 第五板块: 💤 拟人休眠作息 -->
+            <div class="space-y-4 pt-4 border-t border-[#1f293d]">
+              <div class="flex flex-wrap items-start justify-between gap-2 border-b border-[#1a2333] pb-2.5">
                 <div>
-                  <label class="text-[11px] text-slate-400 block mb-1">时段备注名称</label>
-                  <input v-model="newRestPeriod.name" placeholder="例如: 夜间休息 / 午休"
-                         class="w-full bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500">
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="w-2 h-2 rounded-full bg-purple-400 shadow-sm shadow-purple-400/50"></span>
+                    <h4 class="text-xs font-bold text-white tracking-wide">五、拟人休眠作息</h4>
+                    <span class="px-2 py-0.2 text-[10px] bg-purple-500/20 text-purple-300 rounded-full border border-purple-500/30">
+                      {{ restPeriods.length }} 个时段配置
+                    </span>
+                    <span v-if="status.is_resting" class="px-2 py-0.2 text-[10px] bg-amber-500/20 text-amber-300 rounded-full border border-amber-500/30 animate-pulse">
+                      ● 当前正处于休息期
+                    </span>
+                  </div>
+                  <p class="text-[11px] text-slate-400 mt-1 ml-4">
+                    休息时段内暂停扫描与评论，支持跨午夜设置（如 23:30 ~ 08:00）。
+                  </p>
                 </div>
-
-                <div>
-                  <label class="text-[11px] text-slate-400 block mb-1">开始休息时间 (24小时制)</label>
-                  <input type="time" v-model="newRestPeriod.start"
-                         class="w-full bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500">
-                </div>
-
-                <div>
-                  <label class="text-[11px] text-slate-400 block mb-1">结束唤醒时间 (24小时制)</label>
-                  <input type="time" v-model="newRestPeriod.end"
-                         class="w-full bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500">
-                </div>
-
-                <div>
-                  <button @click="addRestPeriod" :disabled="!newRestPeriod.start || !newRestPeriod.end"
-                          class="w-full bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white font-semibold text-xs py-2 px-3 rounded-lg transition shadow-sm flex items-center justify-center gap-1">
-                    <span>➕ 添加该时段</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <!-- 已配置的休息时间段列表 -->
-            <div class="space-y-2">
-              <div v-if="restPeriods.length === 0" class="p-6 text-center text-xs text-slate-500 bg-[#182030]/40 rounded-xl border border-[#232d42]">
-                暂无休息时段
+                <button type="button" @click="resetRestPeriods" class="text-xs text-sky-400 hover:text-sky-300 hover:underline shrink-0">
+                  恢复默认推荐时段
+                </button>
               </div>
 
-              <div v-for="p in restPeriods" :key="p.id"
-                   class="flex items-center justify-between p-3.5 rounded-xl border transition"
-                   :class="p.enabled ? (isPeriodActive(p) ? 'bg-purple-950/30 border-purple-500/50 text-white' : 'bg-[#182030] border-[#2a3752] text-slate-200') : 'bg-[#141b29]/50 border-[#202a3f] text-slate-500'">
-                <div class="flex items-center space-x-3">
-                  <span class="text-base">{{ isPeriodActive(p) ? '🌙' : (p.enabled ? '⏰' : '⏸️') }}</span>
+              <!-- 添加新休息时段表单 -->
+              <div class="bg-[#182030]/80 border border-[#2a3752] rounded-xl p-3.5 space-y-3">
+                <span class="text-xs font-semibold text-slate-200 block">➕ 添加自定义休息时间段：</span>
+                <div class="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
                   <div>
-                    <div class="flex items-center gap-2">
-                      <span class="font-bold text-xs" :class="p.enabled ? 'text-white' : 'text-slate-500'">{{ p.name }}</span>
-                      <span v-if="isPeriodActive(p)" class="px-2 py-0.2 text-[10px] bg-purple-500/30 text-purple-300 rounded-full border border-purple-500/40 animate-pulse font-medium">
-                        ● 正在休眠生效中
-                      </span>
-                      <span v-else-if="p.enabled" class="px-1.5 py-0.2 text-[10px] bg-emerald-500/20 text-emerald-400 rounded-full border border-emerald-500/30">
-                        已启用
-                      </span>
-                      <span v-else class="px-1.5 py-0.2 text-[10px] bg-slate-700/50 text-slate-400 rounded-full border border-slate-600/30">
-                        已停用
-                      </span>
-                    </div>
-                    <div class="text-xs font-mono mt-0.5" :class="p.enabled ? 'text-purple-300 font-semibold' : 'text-slate-500'">
-                      {{ p.start }} ~ {{ p.end }}
-                      <span v-if="p.start > p.end" class="text-[10px] font-sans text-slate-400 ml-1">(跨次日)</span>
-                    </div>
+                    <label class="text-[11px] text-slate-400 block mb-1">时段备注名称</label>
+                    <input v-model="newRestPeriod.name" placeholder="例如: 夜间休息 / 午休"
+                           class="w-full bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500">
+                  </div>
+
+                  <div>
+                    <label class="text-[11px] text-slate-400 block mb-1">开始休息时间 (24小时制)</label>
+                    <input type="time" v-model="newRestPeriod.start"
+                           class="w-full bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500">
+                  </div>
+
+                  <div>
+                    <label class="text-[11px] text-slate-400 block mb-1">结束唤醒时间 (24小时制)</label>
+                    <input type="time" v-model="newRestPeriod.end"
+                           class="w-full bg-[#111622] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-purple-500">
+                  </div>
+
+                  <div>
+                    <button type="button" @click="addRestPeriod" :disabled="!newRestPeriod.start || !newRestPeriod.end"
+                            class="w-full bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white font-semibold text-xs py-2 px-3 rounded-lg transition shadow-sm flex items-center justify-center gap-1">
+                      <span>➕ 添加该时段</span>
+                    </button>
                   </div>
                 </div>
+              </div>
 
-                <div class="flex items-center space-x-2">
-                  <button @click="toggleRestPeriod(p.id)"
-                          class="text-xs px-3 py-1 rounded-lg border transition font-medium"
-                          :class="p.enabled ? 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border-amber-500/30' : 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border-emerald-500/30'">
-                    {{ p.enabled ? '停用' : '启用' }}
-                  </button>
-                  <button @click="deleteRestPeriod(p.id)"
-                          class="text-xs px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 transition">
-                    🗑️
-                  </button>
+              <!-- 已配置的休息时间段列表 -->
+              <div class="space-y-2">
+                <div v-if="restPeriods.length === 0" class="p-6 text-center text-xs text-slate-500 bg-[#182030]/40 rounded-xl border border-[#232d42]">
+                  暂无休息时段
+                </div>
+
+                <div v-for="p in restPeriods" :key="p.id"
+                     class="flex items-center justify-between p-3.5 rounded-xl border transition"
+                     :class="p.enabled ? (isPeriodActive(p) ? 'bg-purple-950/30 border-purple-500/50 text-white' : 'bg-[#182030] border-[#2a3752] text-slate-200') : 'bg-[#141b29]/50 border-[#202a3f] text-slate-500'">
+                  <div class="flex items-center space-x-3">
+                    <span class="text-base">{{ isPeriodActive(p) ? '🌙' : (p.enabled ? '⏰' : '⏸️') }}</span>
+                    <div>
+                      <div class="flex items-center gap-2">
+                        <span class="font-bold text-xs" :class="p.enabled ? 'text-white' : 'text-slate-500'">{{ p.name }}</span>
+                        <span v-if="isPeriodActive(p)" class="px-2 py-0.2 text-[10px] bg-purple-500/30 text-purple-300 rounded-full border border-purple-500/40 animate-pulse font-medium">
+                          ● 正在休眠生效中
+                        </span>
+                        <span v-else-if="p.enabled" class="px-1.5 py-0.2 text-[10px] bg-emerald-500/20 text-emerald-400 rounded-full border border-emerald-500/30">
+                          已启用
+                        </span>
+                        <span v-else class="px-1.5 py-0.2 text-[10px] bg-slate-700/50 text-slate-400 rounded-full border border-slate-600/30">
+                          已停用
+                        </span>
+                      </div>
+                      <div class="text-xs font-mono mt-0.5" :class="p.enabled ? 'text-purple-300 font-semibold' : 'text-slate-500'">
+                        {{ p.start }} ~ {{ p.end }}
+                        <span v-if="p.start > p.end" class="text-[10px] font-sans text-slate-400 ml-1">(跨次日)</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="flex items-center space-x-2">
+                    <button type="button" @click="toggleRestPeriod(p.id)"
+                            class="text-xs px-3 py-1 rounded-lg border transition font-medium"
+                            :class="p.enabled ? 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border-amber-500/30' : 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border-emerald-500/30'">
+                      {{ p.enabled ? '停用' : '启用' }}
+                    </button>
+                    <button type="button" @click="deleteRestPeriod(p.id)"
+                            class="text-xs px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 transition">
+                      🗑️
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
 
-          <!-- 6. 🛡️ 敏感词与屏蔽关键词面板 -->
-          <div v-show="activeSettingCategory === 'blacklist'" class="bg-[#111622] border border-[#1f293d] rounded-2xl p-5 space-y-4">
-            <div class="border-b border-[#1f293d] pb-3 flex items-center justify-between">
-              <h3 class="text-sm font-bold text-white flex items-center gap-2">
-                <span>🛡️</span> 敏感词与屏蔽关键词过滤 (Blacklist)
-                <span class="px-2 py-0.2 text-[10px] bg-rose-500/20 text-rose-300 rounded-full border border-rose-500/30">
-                  {{ blockedKeywords.length }} 个屏蔽词生效中
+            <!-- 6️⃣ 第六板块: 🛡️ 敏感词与屏蔽库 -->
+            <div class="space-y-4 pt-4 border-t border-[#1f293d]">
+              <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#1a2333] pb-2.5">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="w-2 h-2 rounded-full bg-orange-400 shadow-sm shadow-orange-400/50"></span>
+                  <h4 class="text-xs font-bold text-white tracking-wide">六、敏感词与屏蔽库</h4>
+                  <span class="px-2 py-0.2 text-[10px] bg-rose-500/20 text-rose-300 rounded-full border border-rose-500/30">
+                    {{ blockedKeywords.length }} 个屏蔽词生效中
+                  </span>
+                </div>
+                <button type="button" @click="resetKeywords" class="text-xs text-sky-400 hover:text-sky-300 hover:underline shrink-0">
+                  恢复推荐词库
+                </button>
+              </div>
+
+              <!-- 添加屏蔽词输入框 -->
+              <div class="flex gap-2">
+                <input v-model="newKeywordInput" @keyup.enter="addKeyword"
+                       placeholder="输入屏蔽词 (支持逗号、空格批量添加，如: 共产党 政治 抽奖 菠菜)"
+                       class="flex-1 bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-rose-500">
+                <button type="button" @click="addKeyword"
+                        class="px-4 py-2 bg-rose-600/80 hover:bg-rose-600 text-white text-xs font-semibold rounded-lg transition shadow-sm flex items-center gap-1">
+                  <span>➕</span><span>添加屏蔽词</span>
+                </button>
+              </div>
+
+              <!-- 关键词标签区 -->
+              <div class="flex flex-wrap gap-1.5 max-h-56 overflow-y-auto p-3 bg-[#182030]/60 rounded-xl border border-[#232d42]">
+                <span v-for="kw in blockedKeywords" :key="kw"
+                      class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-md bg-[#1f293d] hover:bg-rose-950/40 text-slate-200 border border-[#2e3e5b] group transition">
+                  <span>{{ kw }}</span>
+                  <button type="button" @click="removeKeyword(kw)" class="text-slate-400 hover:text-rose-400 font-bold text-xs" title="删除该屏蔽词">✕</button>
                 </span>
-              </h3>
-              <button @click="resetKeywords" class="text-xs text-sky-400 hover:text-sky-300 hover:underline">
-                恢复推荐词库
-              </button>
+                <span v-if="blockedKeywords.length === 0" class="text-xs text-slate-500 py-2">
+                  暂无屏蔽词
+                </span>
+              </div>
             </div>
 
-            <!-- 添加屏蔽词输入框 -->
-            <div class="flex gap-2">
-              <input v-model="newKeywordInput" @keyup.enter="addKeyword"
-                     placeholder="输入屏蔽词 (支持逗号、空格批量添加，如: 共产党 政治 抽奖 菠菜)"
-                     class="flex-1 bg-[#182030] border border-[#2a3752] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-rose-500">
-              <button @click="addKeyword"
-                      class="px-4 py-2 bg-rose-600/80 hover:bg-rose-600 text-white text-xs font-semibold rounded-lg transition shadow-sm flex items-center gap-1">
-                <span>➕</span><span>添加屏蔽词</span>
-              </button>
-            </div>
-
-            <!-- 关键词标签区 -->
-            <div class="flex flex-wrap gap-1.5 max-h-56 overflow-y-auto p-3 bg-[#182030]/60 rounded-xl border border-[#232d42]">
-              <span v-for="kw in blockedKeywords" :key="kw"
-                    class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-md bg-[#1f293d] hover:bg-rose-950/40 text-slate-200 border border-[#2e3e5b] group transition">
-                <span>{{ kw }}</span>
-                <button @click="removeKeyword(kw)" class="text-slate-400 hover:text-rose-400 font-bold text-xs" title="删除该屏蔽词">✕</button>
-              </span>
-              <span v-if="blockedKeywords.length === 0" class="text-xs text-slate-500 py-2">
-                暂无屏蔽词
-              </span>
-            </div>
           </div>
 
           <!-- 5. 🔌 网络与本地代理面板 (独立板块) -->
@@ -3650,8 +3659,6 @@
         const settingCategories = [
           { id: 'ai', name: 'AI 模型接口', icon: '🤖', badge: 'LLM API' },
           { id: 'ai_comment', name: 'AI 评论设置', icon: '💬', badge: '人设/策略' },
-          { id: 'rest', name: '拟人休眠作息', icon: '💤', badge: '时段' },
-          { id: 'blacklist', name: '敏感词与屏蔽库', icon: '🛡️', badge: '拦截' },
           { id: 'proxy', name: '网络与代理', icon: '🔌', badge: '分流端口' },
           { id: 'browser', name: '客户端与浏览器', icon: '💻', badge: '窗口/内核' },
           { id: 'update', name: '检查更新与升级', icon: '🚀', badge: '升级' }
