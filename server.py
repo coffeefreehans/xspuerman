@@ -58,6 +58,9 @@ class TestGenerateRequest(BaseModel):
 class CookieLoginRequest(BaseModel):
     cookie_str: str
 
+class TriggerLoginRequest(BaseModel):
+    mode: str = "auto"
+
 class TestLLMRequest(BaseModel):
     llm_provider: str = "openai_compatible"
     llm_api_key: str = ""
@@ -162,7 +165,8 @@ def get_status():
         "has_auth_token": has_token,
         "token_preview": token_preview,
         "has_browser_profile": has_profile,
-        "is_logged_in": bool(has_token or use_cdp or has_profile or account_handle),
+        "is_logged_in": bool(has_token or use_cdp or account_handle),
+        "webview_available": bot_service._is_webview_available(),
         "use_cdp": use_cdp,
         "active_rest_period": bot_service.get_active_rest_period(),
         "is_resting": bool(bot_service.get_active_rest_period()),
@@ -177,20 +181,8 @@ def save_twitter_cookie(req: CookieLoginRequest):
     cookies = parse_twitter_cookies(req.cookie_str)
     if "auth_token" not in cookies:
         raise HTTPException(status_code=400, detail="未解析到有效 auth_token！请直接粘贴 auth_token 字符串或包含 auth_token 的整串 Cookie")
-    
-    config.TWITTER_AUTH_TOKEN = cookies["auth_token"]
-    env_updates = {"TWITTER_AUTH_TOKEN": config.TWITTER_AUTH_TOKEN}
-    
-    if "ct0" in cookies:
-        config.TWITTER_CT0 = cookies["ct0"]
-        env_updates["TWITTER_CT0"] = config.TWITTER_CT0
-    config.persist_env_vars(env_updates)
 
-    # 切换或更新凭证后，重置旧缓存并自动检测是否为 X Premium 会员
-    bot_service._my_handle_cache = ""
-    bot_service._membership_checked_at = 0.0
-    config.TWITTER_IS_PREMIUM = False
-    config.TWITTER_ACCOUNT_HANDLE = ""
+    bot_service.apply_login_credentials(cookies["auth_token"], cookies.get("ct0", ""))
 
     mem_res = bot_service.detect_account_membership(use_browser_fallback=False, force=True)
     if not mem_res.get("success"):
@@ -234,27 +226,20 @@ def stop_bot():
     return {"status": "stopping"}
 
 @app.post("/api/twitter/login")
-def trigger_login():
-    """在后台独立进程中启动登录辅助工具，弹开 Chrome"""
-    # 如果 bot 正在运行，先停止以释放 profile 锁
-    if bot_service.is_running:
-        bot_service.stop()
-        import time
-        time.sleep(2)
+def trigger_login(req: Optional[TriggerLoginRequest] = Body(default=None)):
+    """在应用内窗口（或可选独立 Chrome 窗口）启动交互式登录，自动监听 Cookie 并在成功后关闭反馈"""
+    mode = req.mode if req else "auto"
+    return bot_service.start_interactive_login(mode=mode)
 
-    try:
-        if getattr(sys, 'frozen', False):
-            args = [sys.executable, "--login"]
-        else:
-            args = [sys.executable, os.path.join(config.BASE_DIR, "run_gui.py"), "--login"]
+@app.get("/api/twitter/login/status")
+def get_login_status():
+    """查询当前交互式登录会话状态与结果反馈"""
+    return bot_service.get_login_status()
 
-        creationflags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-        subprocess.Popen(args, creationflags=creationflags)
-        bot_service.log("已弹出 Chrome 浏览器登录窗口，登录推特后直接关闭该网页即可", "info")
-        return {"status": "launched"}
-    except Exception as e:
-        bot_service.log(f"启动登录窗口失败: {e}", "error")
-        raise HTTPException(status_code=500, detail=str(e))
+@app.post("/api/twitter/login/cancel")
+def cancel_login():
+    """取消当前进行中的交互式登录会话"""
+    return bot_service.cancel_interactive_login()
 
 @app.get("/api/targets")
 def get_targets():

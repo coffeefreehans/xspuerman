@@ -74,6 +74,18 @@ class BotService:
         self._last_analytics_sync_at = ""
         self._last_analytics_message = ""
         self._last_analytics_error = ""
+        self._login_lock = threading.Lock()
+        self._login_cancel_evt = threading.Event()
+        self._login_thread = None
+        self._active_login_window = None
+        self._login_state = {
+            "status": "idle",
+            "mode": "",
+            "message": "",
+            "account_handle": "",
+            "is_premium": False,
+            "updated_at": 0.0,
+        }
 
     def log(self, message: str, level: str = "info"):
         now_str = datetime.now().strftime("%H:%M:%S")
@@ -1834,6 +1846,20 @@ class BotService:
                         is_prem = uname_el.locator("svg[data-testid='icon-verified']").count() > 0
                         captured["valid"] = True
 
+                captured_auth_token = ""
+                captured_ct0 = ""
+                if not auth_token and (captured["valid"] or handle):
+                    try:
+                        for ck in ctx.cookies(["https://x.com", "https://twitter.com"]):
+                            cname = ck.get("name", "")
+                            cval = (ck.get("value") or "").strip()
+                            if cname == "auth_token" and len(cval) >= 20 and not captured_auth_token:
+                                captured_auth_token = cval
+                            elif cname == "ct0" and cval and not captured_ct0:
+                                captured_ct0 = cval
+                    except Exception:
+                        pass
+
                 try:
                     ctx.close()
                 except Exception:
@@ -1845,7 +1871,17 @@ class BotService:
                         pass
 
                 if captured["valid"] or handle:
-                    self._save_account_membership(handle=handle, is_premium=is_prem)
+                    if captured_auth_token:
+                        config.TWITTER_AUTH_TOKEN = captured_auth_token
+                        env_up = {"TWITTER_AUTH_TOKEN": captured_auth_token}
+                        if captured_ct0:
+                            config.TWITTER_CT0 = captured_ct0
+                            env_up["TWITTER_CT0"] = captured_ct0
+                        try:
+                            config.persist_env_vars(env_up)
+                        except Exception:
+                            pass
+                    self._save_account_membership(handle=handle, is_premium=is_prem, ct0=captured_ct0)
                     return True, handle, is_prem, ""
                 return False, "", False, "未能读取当前登录账号主页（请检查凭据或代理连通性）"
         except Exception as err:
@@ -4934,8 +4970,329 @@ class BotService:
         ]
         return any(os.path.exists(p) for p in markers)
 
+    def apply_login_credentials(self, auth_token: str, ct0: str = ""):
+        """线程安全地保存登录凭据并重置旧账号/会员缓存"""
+        clean_token = (auth_token or "").strip()
+        clean_ct0 = (ct0 or "").strip()
+        with self._membership_lock:
+            config.TWITTER_AUTH_TOKEN = clean_token
+            config.TWITTER_CT0 = clean_ct0
+            config.TWITTER_IS_PREMIUM = False
+            config.TWITTER_ACCOUNT_HANDLE = ""
+            config.persist_env_vars({
+                "TWITTER_AUTH_TOKEN": clean_token,
+                "TWITTER_CT0": clean_ct0,
+                "TWITTER_IS_PREMIUM": "false",
+                "TWITTER_ACCOUNT_HANDLE": "",
+            })
+            self._my_handle_cache = ""
+            self._is_premium_cache = False
+            self._membership_checked_at = 0.0
+
+    def _set_login_state(
+        self,
+        status: str,
+        message: str = "",
+        mode: Optional[str] = None,
+        account_handle: str = "",
+        is_premium: bool = False,
+    ):
+        with self._login_lock:
+            if mode is not None:
+                self._login_state["mode"] = mode
+            self._login_state["status"] = status
+            self._login_state["message"] = message
+            self._login_state["account_handle"] = account_handle
+            self._login_state["is_premium"] = bool(is_premium)
+            self._login_state["updated_at"] = time.time()
+
+    def _is_webview_available(self) -> bool:
+        """检查当前是否运行在已初始化的 PyWebView 桌面窗口环境中"""
+        try:
+            import webview
+            return bool(getattr(webview, "guilib", None) and len(getattr(webview, "windows", [])) > 0)
+        except Exception:
+            return False
+
+    def get_login_status(self) -> dict:
+        with self._login_lock:
+            state = dict(self._login_state)
+        state["webview_available"] = self._is_webview_available()
+        return state
+
+    def cancel_interactive_login(self) -> dict:
+        """取消正在进行中的交互式登录会话并关闭登录窗口"""
+        self._login_cancel_evt.set()
+        win = self._active_login_window
+        if win is not None:
+            try:
+                win.destroy()
+            except Exception:
+                pass
+        with self._login_lock:
+            cur_status = self._login_state.get("status", "idle")
+            if cur_status in ("waiting", "verifying"):
+                self._login_state["status"] = "cancelled"
+                self._login_state["message"] = "已取消登录"
+                self._login_state["updated_at"] = time.time()
+        return self.get_login_status()
+
+    def _finish_captured_login(self, auth_token: str, ct0: str, mode_used: str):
+        """保存捕获到的 auth_token/ct0 并立即识别账号 Handle 与 X Premium 会员状态"""
+        self.apply_login_credentials(auth_token, ct0)
+        self._set_login_state(
+            "verifying",
+            "已获取登录凭据，正在识别账号与 X Premium 会员状态...",
+            mode=mode_used,
+        )
+        mem_res = self.detect_account_membership(use_browser_fallback=True, force=True)
+        handle = (mem_res.get("account_handle") or getattr(config, "TWITTER_ACCOUNT_HANDLE", "") or "").strip()
+        is_prem = bool(mem_res.get("is_premium") or getattr(config, "TWITTER_IS_PREMIUM", False))
+
+        if handle:
+            tier_text = "👑 X Premium 会员 · 无 280 字符限制" if is_prem else "普通账号 · 280 字符上限"
+            msg = f"登录成功！已绑定账号 @{handle}（{tier_text}）"
+        else:
+            msg = "登录成功！Twitter (X) 授权凭据已自动保存生效"
+
+        self._set_login_state(
+            "success",
+            msg,
+            mode=mode_used,
+            account_handle=handle,
+            is_premium=is_prem,
+        )
+        self.log(msg, "success")
+
+    def _extract_webview_twitter_cookies(self, cookie_list) -> tuple[str, str]:
+        auth_token = ""
+        ct0 = ""
+        if not cookie_list:
+            return auth_token, ct0
+        for item in cookie_list:
+            try:
+                if hasattr(item, "items"):
+                    for k, morsel in item.items():
+                        val = getattr(morsel, "value", morsel)
+                        val_str = str(val or "").strip()
+                        if k == "auth_token" and len(val_str) >= 20 and not auth_token:
+                            auth_token = val_str
+                        elif k == "ct0" and val_str and not ct0:
+                            ct0 = val_str
+            except Exception:
+                continue
+        return auth_token, ct0
+
+    def _run_webview_login(self):
+        """在桌面客户端内部创建登录子窗口，实时捕获 Twitter (X) 登录 Cookie 后自动关闭"""
+        import webview
+
+        closed_evt = threading.Event()
+        login_win = None
+        orig_open_ext = webview.settings.get("OPEN_EXTERNAL_LINKS_IN_BROWSER", True)
+        captured_token = ""
+        captured_ct0 = ""
+
+        try:
+            webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = False
+            login_win = webview.create_window(
+                "登录 Twitter (X) 账号",
+                "https://x.com/i/flow/login",
+                width=520,
+                height=760,
+                resizable=True,
+                focus=True,
+            )
+            if login_win is None:
+                self._set_login_state("error", "无法创建应用内登录窗口", mode="webview")
+                return
+
+            self._active_login_window = login_win
+
+            def _on_closed():
+                closed_evt.set()
+
+            login_win.events.closed += _on_closed
+            login_win.events.closing += _on_closed
+
+            # 等待页面初步加载完成（最多 15 秒）
+            load_deadline = time.time() + 15.0
+            while time.time() < load_deadline:
+                if closed_evt.is_set() or self._login_cancel_evt.is_set():
+                    break
+                if login_win.events.loaded.wait(0.2):
+                    break
+
+            # 轮询检测 X 登录 Cookie，最长等待 10 分钟
+            poll_deadline = time.time() + 600.0
+            token_found_at = 0.0
+            while time.time() < poll_deadline:
+                if closed_evt.is_set() or self._login_cancel_evt.is_set():
+                    break
+                try:
+                    cur_url = (login_win.get_current_url() or "").lower()
+                    if "x.com" in cur_url or "twitter.com" in cur_url:
+                        raw_cookies = login_win.get_cookies()
+                        tok, c0 = self._extract_webview_twitter_cookies(raw_cookies)
+                        if tok:
+                            captured_token = tok
+                            if c0:
+                                captured_ct0 = c0
+                                break
+                            if token_found_at == 0.0:
+                                token_found_at = time.time()
+                            elif time.time() - token_found_at >= 2.0:
+                                break
+                except Exception:
+                    pass
+                time.sleep(1.0)
+        except Exception as err:
+            if not self._login_cancel_evt.is_set():
+                self._set_login_state("error", f"应用内登录窗口异常: {err}", mode="webview")
+                self.log(f"应用内登录窗口异常: {err}", "error")
+            return
+        finally:
+            self._active_login_window = None
+            webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = orig_open_ext
+            if login_win is not None and captured_token and not closed_evt.is_set():
+                try:
+                    login_win.destroy()
+                except Exception:
+                    pass
+
+        if captured_token:
+            self._finish_captured_login(captured_token, captured_ct0, "webview")
+        elif self._login_cancel_evt.is_set():
+            self._set_login_state("cancelled", "已取消登录", mode="webview")
+        elif closed_evt.is_set():
+            self._set_login_state("cancelled", "登录窗口已关闭，未检测到有效登录凭据", mode="webview")
+            self.log("登录窗口已关闭，未检测到有效登录凭据", "warning")
+        else:
+            self._set_login_state("cancelled", "登录等待超时，请重试", mode="webview")
+
+    def _run_chrome_login(self):
+        """在独立 Chrome 窗口中打开登录页，实时轮询登录 Cookie 并在成功后自动关闭保存"""
+        if self.is_running:
+            self.stop()
+            deadline = time.time() + 5.0
+            while time.time() < deadline:
+                if not self.is_running and (self.thread is None or not self.thread.is_alive()):
+                    break
+                time.sleep(0.2)
+
+        os.makedirs(config.PROFILE_DIR, exist_ok=True)
+        self._clean_lingering_locks()
+        captured_token = ""
+        captured_ct0 = ""
+        closed_evt = threading.Event()
+
+        try:
+            with sync_playwright() as p:
+                browser_context = config.launch_persistent_context_with_fallback(
+                    p,
+                    config.PROFILE_DIR,
+                    log_fn=self.log,
+                    headless=False,
+                    args=[
+                        "--disable-blink-features=AutomationControlled",
+                        "--no-sandbox",
+                    ],
+                )
+                browser_context.on("close", lambda *_: closed_evt.set())
+                page = browser_context.pages[0] if browser_context.pages else browser_context.new_page()
+                page.on("close", lambda *_: closed_evt.set())
+                page.goto("https://x.com/i/flow/login", timeout=45000, wait_until="domcontentloaded")
+
+                poll_deadline = time.time() + 600.0
+                token_found_at = 0.0
+                while time.time() < poll_deadline:
+                    if closed_evt.is_set() or self._login_cancel_evt.is_set():
+                        break
+                    try:
+                        open_pages = [pg for pg in browser_context.pages if not pg.is_closed()]
+                        if not open_pages:
+                            closed_evt.set()
+                            break
+                        for ck in browser_context.cookies(["https://x.com", "https://twitter.com"]):
+                            cname = ck.get("name", "")
+                            cval = (ck.get("value") or "").strip()
+                            if cname == "auth_token" and len(cval) >= 20 and not captured_token:
+                                captured_token = cval
+                            elif cname == "ct0" and cval and not captured_ct0:
+                                captured_ct0 = cval
+                        if captured_token:
+                            if captured_ct0:
+                                break
+                            if token_found_at == 0.0:
+                                token_found_at = time.time()
+                            elif time.time() - token_found_at >= 2.0:
+                                break
+                    except Exception:
+                        pass
+                    time.sleep(1.0)
+
+                try:
+                    browser_context.close()
+                except Exception:
+                    pass
+        except Exception as err:
+            if not self._login_cancel_evt.is_set():
+                self._set_login_state("error", f"启动或监听 Chrome 登录失败: {err}", mode="chrome")
+                self.log(f"Chrome 登录异常: {err}", "error")
+            return
+
+        if captured_token:
+            self._finish_captured_login(captured_token, captured_ct0, "chrome")
+        elif self._login_cancel_evt.is_set():
+            self._set_login_state("cancelled", "已取消登录", mode="chrome")
+        elif closed_evt.is_set():
+            self._set_login_state("cancelled", "Chrome 登录窗口已关闭，未检测到有效登录凭据", mode="chrome")
+            self.log("Chrome 登录窗口已关闭，未检测到有效登录凭据", "warning")
+        else:
+            self._set_login_state("cancelled", "登录等待超时，请重试", mode="chrome")
+
+    def start_interactive_login(self, mode: str = "auto") -> dict:
+        """启动应用内登录窗口（或独立 Chrome 窗口），自动检测并保存登录态"""
+        with self._login_lock:
+            if self._login_thread and self._login_thread.is_alive():
+                cur = dict(self._login_state)
+                cur["webview_available"] = self._is_webview_available()
+                return cur
+
+            req_mode = (mode or "auto").strip().lower()
+            if req_mode == "chrome":
+                resolved_mode = "chrome"
+            elif self._is_webview_available():
+                resolved_mode = "webview"
+            else:
+                resolved_mode = "chrome"
+
+            self._login_cancel_evt.clear()
+            msg = (
+                "已打开应用内登录窗口，完成 Twitter (X) 登录后将自动识别并关闭窗口..."
+                if resolved_mode == "webview"
+                else "已打开独立 Chrome 登录窗口，完成 Twitter (X) 登录后将自动识别并关闭窗口..."
+            )
+            self._login_state = {
+                "status": "waiting",
+                "mode": resolved_mode,
+                "message": msg,
+                "account_handle": "",
+                "is_premium": False,
+                "updated_at": time.time(),
+            }
+            target = self._run_webview_login if resolved_mode == "webview" else self._run_chrome_login
+            t = threading.Thread(target=target, daemon=True)
+            self._login_thread = t
+
+        self.log(msg, "info")
+        t.start()
+        return self.get_login_status()
+
     def logout_twitter(self, clear_browser_profile: bool = True) -> dict:
         """退出当前 Twitter (X) 账号登录，清除 Cookie/CDP 配置与本地浏览器登录态"""
+        self.cancel_interactive_login()
+        self._set_login_state("idle", "", mode="")
         prev_handle = (getattr(config, "TWITTER_ACCOUNT_HANDLE", "") or self._my_handle_cache or "").strip().lstrip("@")
 
         if self.is_running:

@@ -77,11 +77,10 @@
                   :title="status.account_handle ? ('当前账号 @' + status.account_handle + (status.is_premium ? ' (X Premium 会员，无 280 字符限制)' : ' (普通账号，280 字符上限)')) : '配置或管理 Twitter (X) 登录凭证'"
                   class="flex items-center space-x-2 px-3.5 py-1.5 text-xs font-medium rounded-lg bg-[#1a2233] hover:bg-[#253047] text-slate-200 border border-[#2c3954] transition shadow-sm">
             <span>🔑 登录 Twitter (X)</span>
-            <span v-if="(status.has_auth_token || status.has_browser_profile) && status.is_premium" class="inline-flex items-center px-1.5 py-0.2 text-[10px] bg-amber-500/20 text-amber-300 rounded-full border border-amber-500/40 font-semibold">👑 会员</span>
-            <span v-else-if="status.has_auth_token" class="inline-flex items-center px-1.5 py-0.2 text-[10px] bg-emerald-500/20 text-emerald-400 rounded-full border border-emerald-500/30">已配置</span>
+            <span v-if="(status.has_auth_token || status.account_handle) && status.is_premium" class="inline-flex items-center px-1.5 py-0.2 text-[10px] bg-amber-500/20 text-amber-300 rounded-full border border-amber-500/40 font-semibold">👑 会员</span>
+            <span v-else-if="status.has_auth_token || status.account_handle" class="inline-flex items-center px-1.5 py-0.2 text-[10px] bg-emerald-500/20 text-emerald-400 rounded-full border border-emerald-500/30">已登录</span>
             <span v-else-if="status.use_cdp" class="inline-flex items-center px-1.5 py-0.2 text-[10px] bg-sky-500/20 text-sky-300 rounded-full border border-sky-500/30">CDP 接管</span>
-            <span v-else-if="status.has_browser_profile" class="inline-flex items-center px-1.5 py-0.2 text-[10px] bg-emerald-500/20 text-emerald-400 rounded-full border border-emerald-500/30">已登录</span>
-            <span v-else class="inline-flex items-center px-1.5 py-0.2 text-[10px] bg-amber-500/20 text-amber-400 rounded-full border border-amber-500/30">未配置</span>
+            <span v-else class="inline-flex items-center px-1.5 py-0.2 text-[10px] bg-amber-500/20 text-amber-400 rounded-full border border-amber-500/30">未登录</span>
           </button>
 
           <!-- ⚙️ 参数设置 -->
@@ -3157,20 +3156,20 @@
         <div class="p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs"
              :class="isTwitterLoggedIn ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-amber-500/10 border-amber-500/30 text-amber-300'">
           <div class="flex flex-wrap items-center gap-2">
-            <span>{{ status.has_auth_token ? '● 已配置 Cookie 授权' : (status.use_cdp ? '● 已启用本地 Chrome (CDP) 接管' : (status.has_browser_profile ? '● 已通过 Chrome 窗口登录' : '○ 尚未登录 / 未配置授权')) }}</span>
+            <span>{{ (status.has_auth_token || status.account_handle) ? '● 已登录 Twitter (X)' : (status.use_cdp ? '● 已启用本地 Chrome (CDP) 接管' : '○ 尚未登录 Twitter (X)') }}</span>
             <span v-if="status.account_handle" class="font-mono text-sky-300 font-semibold">@{{ status.account_handle }}</span>
             <span v-else-if="status.has_auth_token" class="font-mono text-slate-400">({{ status.token_preview }})</span>
-            <span v-if="(status.has_auth_token || status.has_browser_profile) && status.is_premium"
+            <span v-if="(status.has_auth_token || status.account_handle) && status.is_premium"
                   class="px-2 py-0.5 rounded-full text-[11px] bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold">
               👑 X Premium 会员 · 无 280 字符限制
             </span>
-            <span v-else-if="status.has_auth_token || status.has_browser_profile"
+            <span v-else-if="status.has_auth_token || status.account_handle"
                   class="px-2 py-0.5 rounded-full text-[11px] bg-slate-800/80 text-slate-300 border border-slate-700">
               ⚪ 普通账号 · 280 字符上限
             </span>
           </div>
           <div v-if="isTwitterLoggedIn" class="flex items-center gap-2">
-            <button v-if="status.has_auth_token || status.has_browser_profile" type="button" @click="checkAccountMembership" :disabled="checkingMembership"
+            <button v-if="status.has_auth_token || status.account_handle" type="button" @click="checkAccountMembership" :disabled="checkingMembership"
                     class="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-[#182030] hover:bg-[#232f48] text-slate-200 border border-[#2a3752] transition disabled:opacity-50">
               {{ checkingMembership ? '检测中...' : '🔍 重新检测会员' }}
             </button>
@@ -3179,7 +3178,31 @@
               {{ loggingOut ? '正在退出...' : '🚪 退出登录' }}
             </button>
           </div>
-          <span v-else class="text-[11px] opacity-80">请在下方粘贴凭据即可秒登</span>
+          <span v-else class="text-[11px] opacity-80">可点击下方窗口直接登录或粘贴 Cookie</span>
+        </div>
+
+        <!-- 实时登录状态与结果反馈横幅 -->
+        <div v-if="loginSession.status && loginSession.status !== 'idle'"
+             class="p-3 rounded-xl border flex items-center justify-between gap-3 text-xs"
+             :class="{
+               'bg-sky-500/10 border-sky-500/30 text-sky-200': loginSession.status === 'waiting' || loginSession.status === 'verifying',
+               'bg-emerald-500/10 border-emerald-500/30 text-emerald-300': loginSession.status === 'success',
+               'bg-amber-500/10 border-amber-500/30 text-amber-300': loginSession.status === 'cancelled',
+               'bg-rose-500/10 border-rose-500/30 text-rose-300': loginSession.status === 'error'
+             }">
+          <div class="flex items-center gap-2 min-w-0">
+            <span v-if="loginSession.status === 'waiting' || loginSession.status === 'verifying'"
+                  class="w-2 h-2 rounded-full bg-sky-400 animate-ping shrink-0"></span>
+            <span v-else-if="loginSession.status === 'success'" class="shrink-0">✅</span>
+            <span v-else-if="loginSession.status === 'cancelled'" class="shrink-0">⚠️</span>
+            <span v-else class="shrink-0">❌</span>
+            <span class="leading-relaxed">{{ loginSession.message }}</span>
+          </div>
+          <button v-if="loginSession.status === 'waiting' || loginSession.status === 'verifying'"
+                  type="button" @click="cancelBrowserLogin"
+                  class="shrink-0 px-2.5 py-1 rounded-lg text-[11px] bg-[#182030] hover:bg-[#232f48] text-slate-300 border border-[#2a3752] transition">
+            取消登录
+          </button>
         </div>
 
         <!-- 方案 1：Cookie / auth_token 快速免登 -->
@@ -3217,10 +3240,17 @@
           </div>
         </div>
 
-        <!-- 方案 3：独立浏览器登录 -->
-        <div class="border-t border-[#1f293d] pt-3 flex items-center justify-end text-xs text-slate-400">
-          <button @click="triggerBrowserLogin" class="text-sky-400 hover:text-sky-300 underline text-xs">
-            打开 Chrome 窗口手动登录 ➜
+        <!-- 方案 3：应用内窗口直接登录 / 独立浏览器兜底 -->
+        <div class="border-t border-[#1f293d] pt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+          <button type="button" @click="triggerBrowserLogin('chrome')"
+                  :disabled="loginSession.status === 'waiting' || loginSession.status === 'verifying'"
+                  class="text-slate-400 hover:text-slate-200 underline text-[11px] disabled:opacity-40">
+            使用独立 Chrome 窗口登录
+          </button>
+          <button type="button" @click="triggerBrowserLogin('auto')"
+                  :disabled="loginSession.status === 'waiting' || loginSession.status === 'verifying'"
+                  class="bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white font-semibold text-xs px-3.5 py-1.5 rounded-lg transition shadow">
+            {{ (loginSession.status === 'waiting' || loginSession.status === 'verifying') ? '正在等待登录完成...' : '🪟 应用内窗口直接登录 ➜' }}
           </button>
         </div>
       </div>
@@ -5568,10 +5598,49 @@
           return Boolean(
             status.value.has_auth_token ||
             status.value.use_cdp ||
-            status.value.has_browser_profile ||
             status.value.account_handle
           );
         });
+
+        const loginSession = ref({
+          status: 'idle',
+          mode: '',
+          message: '',
+          account_handle: '',
+          is_premium: false
+        });
+        let loginPollTimer = null;
+
+        const stopLoginPolling = () => {
+          if (loginPollTimer) {
+            clearInterval(loginPollTimer);
+            loginPollTimer = null;
+          }
+        };
+
+        const startLoginPolling = () => {
+          stopLoginPolling();
+          const pollOnce = async () => {
+            try {
+              const res = await fetch(`/api/twitter/login/status?_t=${Date.now()}`, { cache: 'no-store' });
+              if (!res.ok) return;
+              const st = await res.json();
+              loginSession.value = st;
+              if (st.status === 'success') {
+                stopLoginPolling();
+                await fetchStatus();
+                settingsLoaded.value = false;
+                await fetchSettings();
+              } else if (st.status === 'cancelled' || st.status === 'error' || st.status === 'idle') {
+                stopLoginPolling();
+                await fetchStatus();
+              }
+            } catch (e) {
+              console.error('轮询登录状态失败:', e);
+            }
+          };
+          loginPollTimer = setInterval(pollOnce, 1000);
+        };
 
         const logoutTwitter = async () => {
           if (loggingOut.value) return;
@@ -5585,6 +5654,8 @@
             const res = await fetch('/api/twitter/logout', { method: 'POST' });
             const data = await res.json();
             if (res.ok) {
+              stopLoginPolling();
+              loginSession.value = { status: 'idle', mode: '', message: '', account_handle: '', is_premium: false };
               cookieInput.value = '';
               await fetchStatus();
               settingsLoaded.value = false;
@@ -5651,13 +5722,51 @@
           }
         };
 
-        const triggerBrowserLogin = async () => {
+        const triggerBrowserLogin = async (mode = 'auto') => {
           try {
-            await fetch('/api/twitter/login', { method: 'POST' });
-            alert('已弹出 Chrome 登录窗口，在网页中登录后直接关闭浏览器即可！');
-            showLoginModal.value = false;
+            const res = await fetch('/api/twitter/login', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ mode })
+            });
+            const data = await res.json();
+            if (res.ok) {
+              loginSession.value = data;
+              if (data.status === 'waiting' || data.status === 'verifying') {
+                startLoginPolling();
+              } else if (data.status === 'success') {
+                await fetchStatus();
+              }
+            } else {
+              loginSession.value = {
+                status: 'error',
+                mode,
+                message: data.detail || '启动登录窗口失败',
+                account_handle: '',
+                is_premium: false
+              };
+            }
           } catch (e) {
-            alert('启动登录窗口失败: ' + e);
+            loginSession.value = {
+              status: 'error',
+              mode,
+              message: '启动登录窗口失败: ' + e,
+              account_handle: '',
+              is_premium: false
+            };
+          }
+        };
+
+        const cancelBrowserLogin = async () => {
+          try {
+            const res = await fetch('/api/twitter/login/cancel', { method: 'POST' });
+            if (res.ok) {
+              loginSession.value = await res.json();
+            }
+          } catch (e) {
+            console.error('取消登录失败:', e);
+          } finally {
+            stopLoginPolling();
           }
         };
 
@@ -6203,10 +6312,12 @@
           checkingMembership,
           loggingOut,
           isTwitterLoggedIn,
+          loginSession,
           logoutTwitter,
           checkAccountMembership,
           submitCookie,
           triggerBrowserLogin,
+          cancelBrowserLogin,
           addTarget,
           deleteTarget,
           runTestGenerate,
